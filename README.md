@@ -6,25 +6,34 @@ Live at **https://parthjain.ca/Rigged-Outcomes/**. Why things are built the way 
 
 ---
 
+## The Idea
+
+Someone who knows how a prediction market will resolve before the public does can bet on the answer early. Rigged Outcomes finds those bets in a market's trades (big winning positions from new accounts, or from accounts that put almost everything on one market) and keeps a daily watchlist of markets where it could happen next.
+
+---
+
 ## Quick Start
 
 **Install dependencies** (Python 3.12, Node 24; run everything from the repo root):
 
 ```bash
 pip install -r requirements.txt     # requests, pandas, numpy, tzdata
-npm --prefix web install
-npm --prefix worker install
+npm --prefix web install            # the site's packages
+npm --prefix worker install         # the API's packages
 ```
 
-**Run it locally** (first-time setup of the local API: [`worker/README.md`](worker/README.md)):
+**Run it locally:**
 
 ```bash
-npm --prefix worker run dev         # the API and its local database at http://127.0.0.1:8788
-python3 -m backend.dev_server       # a local step function for the API to wake (docs/BACKEND.md)
-WATCHLIST_API_URL=http://localhost:8788 WATCHLIST_JOB_TOKEN=dev-job-token \
-  python3 -m backend.site originals # the 7 original markets into the local database
+cp worker/.dev.vars.example worker/.dev.vars   # once: the API's local settings (uncomment STEP_URL)
+npm --prefix worker run migrate:local          # once: the local database's tables
+npm --prefix worker run dev                    # the API at http://127.0.0.1:8788
+python3 -m backend.dev_server --port 9601      # the step function the API wakes
+export WATCHLIST_API_URL=http://localhost:8788 WATCHLIST_JOB_TOKEN=dev-job-token
+python3 -m backend.site originals              # once: the original markets into the local database
+python3 -m watchlist.sync catalog              # what visitors may add, mark or watch
 VITE_API_URL=http://localhost:8788 VITE_TURNSTILE_SITEKEY=1x00000000000000000000AA \
-  npm --prefix web run dev          # the site at http://localhost:5173
+  npm --prefix web run dev                     # the site at http://localhost:5173
 ```
 
 **Add a market by hand** (what "Add to main page" does; it saves to the API in `WATCHLIST_API_URL`):
@@ -33,17 +42,71 @@ VITE_API_URL=http://localhost:8788 VITE_TURNSTILE_SITEKEY=1x00000000000000000000
 python3 -m pipeline.add_market --condition-id 0x... --slug SLUG --outcome Yes [--dry-run]
 ```
 
-The original class project (the two Dash apps, `run.py`, the scripts and the CSVs in `data/`) lives on the `original-project` branch.
+**Make the Watchlist's lists** (they ask Gamma, Gemini and Google News):
+
+```bash
+python3 -m watchlist.upsets         # Recently closed: yesterday's list → web/public/data/closed.json
+python3 -m watchlist.opennow        # Open now → web/public/data/open.json
+```
+
+**Test it** (no test calls Gemini or touches the live site):
+
+```bash
+for t in tests/test_*.py; do python3 "$t" || break; done   # the Python tests
+npm --prefix worker test                                 # the API on a throwaway database
+node tests/end-to-end/scenarios/smoke.mjs                # one add through the whole stack in a browser (more in docs/BACKEND.md)
+```
+
+**Optional features** need `GEMINI_API_KEY`, in the environment or in `.env` in the folder above the repo: the [Watchlist](#watchlist) and the [insider score](#insider-score).
+
+Every push to `main` publishes the site to GitHub Pages (`.github/workflows/deploy.yml`) and deploys the step function on Vercel; the Worker is deployed by hand ([`docs/DEPLOY.md`](docs/DEPLOY.md)).
 
 ---
 
 ## What It Does
 
-1. **Fetches** all trades from Polymarket for a given market (Data API v2, via `pipeline/polymarket_api.py`)
-2. **Cleans** data by aggregating trades per user/outcome/side
-3. **Identifies** suspicious whales: big winning bets from brand-new accounts, or from accounts that staked almost everything on this one market
-4. **Visualizes** the result on the site (`web/`)
-5. **Watches** for new cases: a daily Watchlist page built from market text and the news
+1. **Fetches** every trade of a closed Polymarket market from Polymarket's Data API v2.
+2. **Cleans** the trades into positions: one row per wallet, outcome and side.
+3. **Identifies** suspicious whales: big winning bets from brand-new accounts, or from accounts that staked almost everything on this one market.
+4. **Visualizes** each market: a bet timeline with replay and visitors' markers, and the flagged traders.
+5. **Watches** for new cases: a daily list of open markets ending soon whose answer a few people will know first, and one of closed markets someone may have known early.
+6. **Adds** a closed market to the main page in minutes, from the Watchlist or by itself once a watched market closes.
+
+---
+
+## Engineering Highlights
+
+- **Polymarket client** (`pipeline/polymarket_api.py`): every fetch goes through Gamma and Data API v2, and a failed fetch raises instead of reading as "no trades", so a busy wallet is never scored as brand new.
+- **Whale histories** (`pipeline/scrape_insiders.py`): each whale's earlier trades are summed page by page as they arrive, so ten wallets at once take a few MB.
+- **Adds in steps** (`backend/add_steps.py`, `pipeline/add_market.py`): an add runs the pipeline in memory across Vercel calls under 300 s, checkpointing each batch of whales, and saves the page in D1, so the market shows with no site build.
+- **Job queue** (`worker/src/queue.ts`, `worker/src/cron.ts`): a Cloudflare Worker keeps every run and job in D1, an every-minute cron in Toronto time picks up any missed tick, and only the main lane saves the state, so saves never race.
+- **Step function** (`api/step.py`, `backend/runtime.py`): checks the Worker's signed wake-up, then runs each job to the call's deadline and reports it done, partial or later.
+- **Lists from the news** (`watchlist/opennow.py`, `watchlist/upsets.py`, `watchlist/steps.py`): word rules cut the markets before any model call, the models read only market text and headlines, and fixed rules check every answer and choose the cards. A busy model is waited out without blocking other work.
+- **End-to-end tests** (`tests/end-to-end/`): each scenario starts its own copy of the whole stack and clicks through it in a browser, with a stand-in for Gemini.
+
+---
+
+## Insider Score
+
+Optional. Gemini's Decisions API gives every whale a 0–100 score and a band from its timing, the odds it paid, its size and its account's history ([`docs/WALLET_RUBRIC.md`](docs/WALLET_RUBRIC.md)). The rubric is one file, [`rubric/wallet_rubric.toml`](rubric/wallet_rubric.toml): edit it, then run `python3 -m backend.rubric check` and `python3 -m backend.rubric score --all`.
+
+**Setup:** `WALLET_SCORES=on` and `GEMINI_API_KEY` in the Vercel project's settings.
+
+---
+
+## Watchlist
+
+Two daily lists made by free Gemini and Gemma models from market text and Google News headlines, with no prices, trades or wallets. **Open now** (`watchlist/opennow.py`) shows up to 3 open markets ending soonest whose answer a few people will know first; "Watch this market" adds one to the main page once it closes. **Recently closed** (`watchlist/upsets.py`) shows up to 3 of yesterday's closed markets someone may have known early; "Add to main page" analyzes one.
+
+**Setup:** `GEMINI_API_KEY`, in the environment or in `.env` in the folder above the repo.
+
+---
+
+## Backend
+
+A Cloudflare Worker and its D1 database (the API, job queue, schedule and everything published) wake a Vercel function that does the work in short steps, both on free plans; GitHub only builds the site ([`docs/BACKEND.md`](docs/BACKEND.md)). The daily run starts at 04:00 Toronto time, with a catch-up from 10:00 when work is left, and an add starts the moment it is clicked.
+
+**Setup:** [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
 ---
 
@@ -106,34 +169,31 @@ Whales are BUY positions on the winning outcome worth at least 0.1% of the marke
 
 Either sets `is_suspicious`; both at once is *critical* on the site. The "Leadup" period on the timeline shows who only appeared in the final hours.
 
-**Insider score** ([`docs/WALLET_RUBRIC.md`](docs/WALLET_RUBRIC.md)): every whale also gets a 0–100 score and a band from Gemini's Decisions API. It reads 12 factors (timing before the reveal, entry odds, size, concentration, account age and history, clustering with other fresh wallets) and answers the questions in [`rubric/wallet_rubric.toml`](rubric/wallet_rubric.toml). To change the rubric, edit that file: `python3 -m backend.rubric check`, then `score --all`.
-
 ---
 
-## Web Dashboard
-
-Vite + React + TypeScript + D3 in `web/`. Every market (the 7 original ones and those added later) and the Watchlist's lists come from the API as the page loads. Every push to `main` publishes the site to GitHub Pages (`.github/workflows/deploy.yml`); setup and fixes are in [`docs/DEPLOY.md`](docs/DEPLOY.md).
+## Routes
 
 | Route | Page |
 |---|---|
 | `#/` | Home: every market as a card |
-| `#/m/<name>` | Bet timeline with replay and visitors' markers; `/traders`: flagged traders |
-| `#/watchlist` | Open now and Recently closed (below) |
+| `#/m/<name>` | Bet timeline with replay and visitors' markers; `/traders`: flagged traders; `/score`: their insider scores |
+| `#/watchlist` | Open now and Recently closed |
 
 ---
 
-## Watchlist
+## Tech Stack
 
-Two daily lists made from market text and Google News headlines, read by free Gemini and Gemma models. No prices, trades or wallets. Every day and time is Toronto's.
+- **Analysis:** Python 3.12, pandas, NumPy, requests
+- **Site:** React 19, TypeScript, Vite, D3
+- **API, queue and storage:** Cloudflare Workers, D1
+- **Step function:** Vercel (Python)
+- **Models:** Gemini and Gemma on the free Gemini API (the Interactions and Decisions APIs)
+- **Bot check:** Cloudflare Turnstile
+- **Hosting:** GitHub Pages
+- **End-to-end tests:** Playwright with Chromium
 
-- **Open now** (`watchlist/opennow.py`): up to 5 open markets where a few people will know the answer first and this week's news shows a step, as the model reads it. A market whose answer is already public (a released game, film, show, album or book included) is dropped. "Watch this market" puts one on the site's watchlist: once it closes with a result, it is added to the main page by itself.
-- **Recently closed** (`watchlist/upsets.py`): 3 closed markets a day someone may have known early; "Add to main page" runs the analysis above on one, and it is on the main page within minutes.
-- **Backend** ([`docs/BACKEND.md`](docs/BACKEND.md)): a Cloudflare Worker and its D1 database (the API, the job queue, the schedule, everything published) wake a Vercel function that does the work in short steps. Both on free plans; nothing runs on GitHub but the site build.
-- **Schedule:** the daily run from 04:00 Toronto time, a catch-up from 10:00 only when work was left; an add starts the moment it is clicked.
+---
 
-**Run it locally** (the lists ask Gamma, Gemini and Google News; the key is `GEMINI_API_KEY` or `../.env`):
+## Credit
 
-```bash
-python3 -m watchlist.upsets             # Recently closed: today so far → web/public/data/closed.json
-python3 -m watchlist.opennow            # Open now → web/public/data/open.json
-```
+Market and trade data from [Polymarket](https://polymarket.com)'s Gamma and Data APIs, and headlines from Google News. Built on the original class project, whose Dash apps and CSVs are on the `original-project` branch.

@@ -261,7 +261,9 @@ def test_export_one_is_what_main_writes():
     index.json entry and markets/<name>.json that export.main() writes for the same market."""
     markets = [{"name": "tiny", "slug": "tiny-market", "output": "Tiny", "correct_outcome": "Yes"},
                {"name": "bare", "slug": "bare-market", "output": "Bare", "correct_outcome": "Yes"}]
-    with scratch_repo(markets, [_clean_rows("Yes"), _clean_rows("Yes")]) as tmp:
+    clean = _clean_rows("Yes")
+    clean.loc[0, ["contracts", "dollar_amount"]] = [3000, 1500.0]       # the whale its insiders row scores
+    with scratch_repo(markets, [clean, clean]) as tmp:
         pd.DataFrame([{"user_id": WALLET, "market_position": 1500.0, "lifetime_portfolio": 3000.0,
                        "prior_bet_count": 2, "portfolio_concentration": 50.0, "is_first_x": True, "Is_percent": False,
                        "is_suspicious": True, "target_trade_time": "2026-01-01T00:00:00+00:00", "market_title": "T?"}],

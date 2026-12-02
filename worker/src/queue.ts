@@ -367,7 +367,8 @@ function childRows(v: unknown, runKind: RunKind, at: number) {
  * POST /api/job/complete: the end of a step. done (with its results, spawned children, run_meta, or stop_run);
  * partial (queued again at once with its cursor; past partials_max: failed; a background job's partial sent with
  * gave_way while a foreground job is ready is not counted: it stopped for that job, not for want of time); later
- * (queued at run_after, at most two days on, the lane paused when asked; past laters_max: failed); error (retried
+ * (queued at run_after, at most two days on, the lane paused when asked; past laters_max: failed; a `waiting` later
+ * has its own cap (waiting_max), comes back no sooner than waiting_min_s and never pauses its lane); error (retried
  * with back-off; at max_attempts: failed). One D1 batch: the job's update guarded by its lease token, then
  * everything else guarded by the nonce that update wrote (so two copies of one complete count once), the ledger,
  * and the run's finish. A repeat (the job no longer leased, the same token) is 200 repeated and changes nothing;
@@ -420,14 +421,18 @@ export async function complete(ctx: Ctx): Promise<Response> {
     }
   } else if (outcome === "later") {
     const reason = oneOf(body.reason, "reason", C.later_reasons);
-    runAfter = Math.min(Math.max(int(body.run_after, "run_after"), at), at + MAX_LATER_S);
-    if (body.pause_lane_until !== undefined && body.pause_lane_until !== null) {
+    // a step waiting for its model to be free (watchlist/steps.py Gate): its own cap, never sooner than waiting_min_s,
+    // and never pausing the lane (the closed list shares it)
+    const waiting = reason === "waiting";
+    runAfter = Math.min(Math.max(int(body.run_after, "run_after"), at + (waiting ? C.retry.waiting_min_s : 0)), at + MAX_LATER_S);
+    if (!waiting && body.pause_lane_until !== undefined && body.pause_lane_until !== null) {
       pause = Math.min(Math.max(int(body.pause_lane_until, "pause_lane_until"), at), at + MAX_LATER_S);
     }
     laters++;
-    if (laters > C.retry.laters_max) {
+    const max = waiting ? C.retry.waiting_max : C.retry.laters_max;
+    if (laters > max) {
       state = "failed";
-      error = `waited ${C.retry.laters_max} times: ${reason}`;
+      error = `waited ${max} times: ${reason}`;
     }
   } else {
     error = oneLine(text(body.error, "error", 20_000));

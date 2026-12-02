@@ -81,8 +81,9 @@ Pushing `main` rebuilds the site and deploys the Python job on Vercel by itself.
 | `web/` | Push `main` |
 | `worker/` | `cd worker && npx wrangler deploy`. If there's a new file in `worker/migrations/`, run `npx wrangler d1 migrations apply rigged-outcomes --remote` first |
 | The Python job: `api/`, `backend/`, `watchlist/`, `pipeline/` | Push `main` |
+| Both `worker/` and the Python job | The Worker first, then push `main` |
 
-Before pushing, run the tests: `python3 tests/test_*.py`, `cd worker && npm test`, and the end-to-end tests in `tests/end-to-end/` (see its README).
+Before pushing, run the tests: `for t in tests/test_*.py; do python3 "$t" || break; done`, `cd worker && npm test`, and the end-to-end scenarios the change can reach ([BACKEND.md](BACKEND.md#run-and-test-it-locally)).
 
 ## Day to day
 
@@ -95,10 +96,13 @@ Before pushing, run the tests: `python3 tests/test_*.py`, `cd worker && npm test
 | Problem | Fix |
 |---|---|
 | See recent runs, failed steps and the budget | `python3 -m backend.status` |
+| A run's report says "the Worker runs an older contract" | `cd worker && npx wrangler deploy` |
 | See the API's errors | `cd worker && npx wrangler tail` |
 | See the job's log | `npx vercel logs --deployment <your-project>.vercel.app` |
 | Stop all work on Vercel | Set the Worker's `WAKE_SECRET` to a new random value. Set it back to resume |
 | Take a market off the main page | `python3 -m backend.site rm NAME` |
+| Rebuild every market page with the current code | `python3 -m backend.site migrate` |
+| Check every card matches its market page | `python3 -m backend.site check` |
 | Undo a bad save of a list | `python3 -m watchlist.blobs versions site:closed.json`, then `python3 -m watchlist.blobs restore site:closed.json <version>`. The same works for `site:open.json` and `state` |
 | Put the database back to an earlier time (up to 7 days) | `cd worker && npx wrangler d1 time-travel restore rigged-outcomes --timestamp <time>` |
 | A push broke the job | `npx vercel rollback` puts the previous deployment back. After a rollback, new pushes don't go live until you promote a good deployment with `npx vercel promote <url>` |

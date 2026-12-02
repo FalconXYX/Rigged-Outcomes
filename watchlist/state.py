@@ -60,11 +60,12 @@ must fix it) or an outside one (the API down, another run saved first),
 for the run's report (watchlist.problems).
 
 prune removes only what no list reads again: readings over 60 days old
-(the longest look back is the open list's 22-day step history; sooner, but
-never inside 23 days, if the file would grow past ANSWERS_MAX_BYTES), closed
-checks over 45 days old, and the bulky notes (the seen step
-headlines, the held-back stories) of open-list days over 16 days old, except
-the latest updated day's, which the next run reads.
+(the longest look back is the open list's 8-day step and "already out"
+history; sooner, but never inside 9 days, if the file would grow past
+ANSWERS_MAX_BYTES), closed checks over 45 days old, and the bulky notes (the
+stories searched, the held-back stories, older days' seen step headlines) of
+open-list days over 16 days old, except the latest updated day's, which the
+next run reads.
 """
 import argparse
 import glob
@@ -97,12 +98,14 @@ LATEST = {"open_runs.run_at": ("open_runs", "run_at"),
           "closed_checks.created_at": ("closed_checks", "created_at")}
 SITE_FILES = ("closed.json", "open.json")
 BACKUPS_KEPT = 3                  # local store copies a pull keeps (watchlist.db.bak-<UTC stamp>)
-ANSWERS_DAYS = 60                 # readings kept this long (the open list reads back 22 days at most)
+ANSWERS_DAYS = 60                 # readings kept this long (the open list reads back 8 days at most)
 ANSWERS_FLOOR_DAYS = K.LIVE_DAYS + 2
 ANSWERS_MAX_BYTES = 30_000_000    # past this, readings go sooner (never inside ANSWERS_FLOOR_DAYS)
-CHECKS_DAYS = 45                  # closed checks kept this long (a market closes once; the job recomputes 2 days)
+CHECKS_DAYS = 45                  # closed checks kept this long (a market closes once; a list reads 7 days back,
+                                  # and a list made again up to 7 more)
 RUN_NOTES_DAYS = 16               # open-list days older than this lose their bulky notes
-BULKY_INFO = ("awaiting", "seen_step_headlines", "held_back_stories")   # "awaiting": older days' notes
+BULKY_INFO = ("searched", "held_back_stories",              # the open list reads "searched" 14 days back
+              "awaiting", "seen_step_headlines")             # older days' notes
 # a reading that found a story answered is kept: it keeps the story off the open list for good
 KEEP_ANSWERED = "COALESCE(json_extract(data, '$.answered'), 0) = 0"
 PATIENT_WAITS = (2, 8, 30, 60, 120, 300, 300)  # seconds before each retry of a call here (sync.Client): ~14 min

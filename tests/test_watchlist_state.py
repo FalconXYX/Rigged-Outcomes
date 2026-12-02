@@ -448,7 +448,7 @@ def test_prune():
     for day, status in (("2026-10-20", "updated"), ("2026-10-21", "not updated today")):
         store.save_open_day(conn, day, status, to_epoch(f"{day}T04:00:00Z"), [],
                             info={"awaiting": [1], "seen_step_headlines": ["a"], "held_back_stories": ["b"],
-                                  "new_today": 2})
+                                  "searched": ["c"], "new_today": 2})
     assert S.prune(conn, NOW, dry_run=True) == {"open_answers": 1, "closed_checks": 1, "open_runs notes": 2}
     assert len(rows(conn, "open_answers")) == 3                          # a dry run removes nothing
     assert S.prune(conn, NOW) == {"open_answers": 1, "closed_checks": 1, "open_runs notes": 2}
@@ -458,17 +458,19 @@ def test_prune():
     assert infos["2026-10-20"] == {"new_today": 2} and infos["2026-10-21"] == {"new_today": 2}
     assert infos["2026-11-13"]["seen_step_headlines"] == ["a"]          # a recent day keeps its notes
     assert S.prune(conn, NOW) == {"open_answers": 0, "closed_checks": 0, "open_runs notes": 0}
-    # the latest updated day keeps its notes however old it is (the next run reads its seen headlines)
+    # the latest updated day keeps its notes however old it is (the next run reads what it searched and held back)
     lone = store.connect(":memory:")
     store.save_open_day(lone, "2026-10-01", "updated", to_epoch("2026-10-01T04:00:00Z"), [],
-                        info={"seen_step_headlines": ["a"]})
+                        info={"searched": ["a"], "held_back_stories": ["b"]})
     assert S.prune(lone, NOW)["open_runs notes"] == 0
-    # a file that would grow too big loses readings sooner, but never inside the open list's 22-day look back
+    # a file that would grow too big loses readings sooner, but never inside the open list's 8-day look back
+    # (its step and "already out" histories)
+    assert S.ANSWERS_FLOOR_DAYS == 9 and S.K.LIVE_DAYS + 1 == S.K.HELD_BACK_DAYS + 1 == 8
     big = store.connect(":memory:")
-    for d in (40, 30, 24, 22, 1):
-        store.save_open_answer(big, "s", f"d{d}", "open-step-1", 1, {"pad": "x" * 1000}, created_at=NOW - d * DAY)
+    for d in (40, 30, 10, 8, 1):
+        store.save_open_answer(big, "s", f"d{d}", "open-step-2", 1, {"pad": "x" * 1000}, created_at=NOW - d * DAY)
     S.prune(big, NOW, max_answer_bytes=10)
-    assert {r["headlines_sha1"] for r in rows(big, "open_answers")} == {"d22", "d1"}
+    assert {r["headlines_sha1"] for r in rows(big, "open_answers")} == {"d8", "d1"}
 
 
 def test_prune_leaves_the_next_days_cards_as_they_were():

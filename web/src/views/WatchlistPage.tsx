@@ -1,17 +1,29 @@
-import { Fragment, useEffect, useMemo, useRef, type CSSProperties, type MouseEvent } from "react";
+import { Fragment, useEffect, useMemo, useRef, type MouseEvent } from "react";
 import type { ClosedData, ClosedDay, ClosedPick } from "../types";
 import { bareSlug, useClosed, useIndex, useOpen } from "../lib/data";
-import { calDate, fmtCalDay, fmtInt, fmtLongDate, fmtUSD, fmtWeekDay, torontoClock, torontoDay } from "../lib/format";
+import {
+  calDate,
+  fmtCalDay,
+  fmtDayAt,
+  fmtInt,
+  fmtLongDate,
+  fmtUSD,
+  fmtWeekDay,
+  torontoClock,
+  torontoDay,
+} from "../lib/format";
 import { closeSheet, setQuery, useQuery } from "../lib/router";
 import { ErrorNote, Loading, Select } from "../components/ui";
 import { OpenNow, isOpenKey } from "./watchlist/OpenNow";
 import { AddToMain, CardAdd } from "./watchlist/controls";
 import {
+  COLS,
   Chevron,
+  FewNote,
+  FillCells,
   MoreButton,
   NewsList,
   Panel,
-  colsFor,
   dateOnly,
   daysBetween,
   ms,
@@ -24,15 +36,17 @@ import "./watchlist.css";
 // The watchlist. On top, "Open now" (watchlist/OpenNow.tsx): open markets
 // where a few people will know the answer first and the news shows them
 // moving toward it. Below, the recently closed ones (watchlist/upsets.py):
-// one day at a time, that day's 3 markets worth a look as possible insider
-// cases, each a card under a rule in its verdict's colour. "Details" on a
-// card in either section opens the rest in a panel of its own under the
-// card's row (watchlist/shared.tsx), as a history step, so Back closes it. On
-// each card, beside "Details", and again in its panel, a visitor can add a
-// closed market to the main page, or put an open one on the site's watchlist
-// (watchlist/controls.tsx, through the site's API). Older days are a pick away.
-// `?day=` and `?open=` hold the state (one card open on the whole page). Days
-// and times are Toronto's (the backend counts each Toronto day).
+// one list at a time, the best 3 markets worth a look as possible insider
+// cases among those that closed in the 7 days ending on the list's day
+// (fewer when fewer qualify, never padded), each a card under a rule in its
+// verdict's colour. "Details" on a card in either section opens the rest in
+// a panel of its own under the card's row (watchlist/shared.tsx), as a
+// history step, so Back closes it. On each card, beside "Details", and again
+// in its panel, a visitor can add a closed market to the main page, or put
+// an open one on the site's watchlist (watchlist/controls.tsx, through the
+// site's API). Older lists are a pick away. `?day=` (a list's day) and
+// `?open=` hold the state (one card open on the whole page). Days and times
+// are Toronto's (the backend counts Toronto days).
 
 const shortId = (p: ClosedPick) => p.condition_id.slice(0, 12);
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -148,10 +162,11 @@ const FOLD = 4;
 
 /**
  * A closed card, top to bottom: the verdict in its colour (the card's top
- * rule is the same colour), the question, how it resolved and when the news
- * broke against the close, what happened (two lines), the three checks with
- * their marks in the verdict's colour; at the foot "Details" and "+ Add to
- * main page" (watchlist/controls.tsx).
+ * rule is the same colour) and, across from it, the day the market closed;
+ * the question, how it resolved and when the news broke against the close,
+ * what happened (two lines), the three checks with their marks in the
+ * verdict's colour; at the foot "Details" and "+ Add to main page"
+ * (watchlist/controls.tsx).
  */
 function Card({ p, open, onMain, onClose }: { p: ClosedPick; open: boolean; onMain: string | null; onClose: () => void }) {
   const id = shortId(p);
@@ -164,7 +179,13 @@ function Card({ p, open, onMain, onClose }: { p: ClosedPick; open: boolean; onMa
       // while shut it opens from anywhere on it, unless the click ended a text selection
       onClick={() => !open && !window.getSelection()?.toString() && openPanel(id)}
     >
-      <p className="cl-verdict label">{VERDICT[p.verdict][0]}</p>
+      <p className="cl-verdict label">
+        <span>{VERDICT[p.verdict][0]}</span>
+        <span className="visually-hidden">, </span>
+        <time className="cl-closed" dateTime={torontoDay(p.closed)}>
+          Closed {fmtDayAt(p.closed)}
+        </time>
+      </p>
       <h3 className="cl-card-title">{p.question}</h3>
       <p className="cl-outcome">
         Resolved <b>{p.winner}</b>
@@ -374,7 +395,7 @@ function DayPicker({ data, day }: { data: ClosedData; day: ClosedDay }) {
           const so = cutOf(data, d).short;
           // the chosen day shows just its date (the header has its counts); the others say if they hold a potential case
           if (d === day) return { value: d.day, label: `${dayShort(d.day)}${so && ` (${so})`}` };
-          const n = d.picks.filter((p) => p.verdict === "potential case").length;
+          const n = d.picks.slice(0, COLS).filter((p) => p.verdict === "potential case").length;
           return { value: d.day, label: `${dayShort(d.day)}${so && ` (${so})`}${n ? ` · ${plural(n, "potential case")}` : ""}` };
         })}
         onChange={(v) => go(days.find((d) => d.day === v))}
@@ -390,6 +411,8 @@ function DayPicker({ data, day }: { data: ClosedData; day: ClosedDay }) {
 
 function HowPicked({ data }: { data: ClosedData }) {
   const r = data.rules;
+  // a list from before windows covered its own day alone
+  const days = r.window_days && r.window_days > 1 ? `in these ${plural(r.window_days, "day")}` : "on this day";
   return (
     <details className="cl-more cl-dayinfo">
       <summary>
@@ -397,12 +420,14 @@ function HowPicked({ data }: { data: ClosedData }) {
         <Chevron />
       </summary>
       <p>
-        Markets that closed on this day (Toronto time) with at least {fmtUSD(r.min_volume)} traded, leaving out games,
-        prices, weather, elections, public counts, mention markets and releases kept secret until a set time. A model reads
-        each one with the news about it, never prices or trades, and answers three questions: could a small group know
-        first, was the outcome a surprise, and was it kept quiet until it came out. Each day shows {fmtInt(r.per_day)}: a
-        market added to the main page from the list or on the site's watchlist first, then the potential cases, the weaker
-        ones and the closest of the rest.
+        Markets that closed {days} (Toronto time) with at least {fmtUSD(r.min_volume)} traded, leaving out games, prices,
+        weather, elections and live votes, public counts, mention markets, releases kept secret until a set time and
+        markets where nothing happened. A
+        model reads each one with the news about it, never prices or trades, and calls it a potential case when a small
+        group held the answer before the public and it came out at one moment, such as an announcement, a strike or a
+        reveal. Each list shows the best {fmtInt(r.per_day)}, one per story: a market added to the main page from the
+        list or on the site's watchlist first, then the potential cases and the weaker ones, the biggest surprise and
+        the fewest public signs it was coming first.
       </p>
     </details>
   );
@@ -422,46 +447,78 @@ const ClosedTitle = () => (
   </h2>
 );
 
+/** A list counted over a window of days (it has window_from): only ever counted once its last day was over. */
+const isWindow = (d: ClosedDay) => typeof d.window_from === "string";
+
 /**
- * A day counted before it was over stops at the run that counted it: its
- * counted_at (in a file from before days carried one, the file's
- * generated_at) falls on the day itself. While that day lasts in Toronto its counts
- * are "so far"; once it is over they say where they stop, "by 04:17" (the
- * run's time), so a partial count never reads as a whole day, the file's
- * last day or an older one whose next run failed. `short` goes in the day
- * picker, `long` after "closed" in a sentence.
+ * The picks a list shows: 3 at most, whatever it holds. A list from before
+ * windows (no window_days) was topped up with "not a case" picks; as the
+ * backend now does, one shows only for a market on the main page or watched,
+ * and the fill cells say how many qualify.
+ */
+function shownPicks(d: ClosedDay, mainSlugs: Map<string, string>): ClosedPick[] {
+  const keep = (p: ClosedPick) => !!d.window_days || p.verdict !== "not a case" || !!p.watched || mainSlugs.has(p.slug);
+  return d.picks.filter(keep).slice(0, COLS);
+}
+
+/**
+ * A list's days in words: in the header "Nov 19–25" (across a month's end
+ * "Oct 29 – Nov 4"), in a sentence "from Nov 19 to 25". A list from before
+ * windows, or one whose window is its own day, is just that day: "Nov 25",
+ * "on Nov 25".
+ */
+function spanOf(d: ClosedDay): { short: string; words: string } {
+  const from = d.window_from && d.window_from < d.day ? d.window_from : null;
+  if (!from) return { short: fmtCalDay(d.day), words: `on ${fmtCalDay(d.day)}` };
+  const sameMonth = from.slice(0, 7) === d.day.slice(0, 7);
+  const to = sameMonth ? String(Number(d.day.slice(8, 10))) : fmtCalDay(d.day);
+  return { short: `${fmtCalDay(from)}${sameMonth ? "–" : " – "}${to}`, words: `from ${fmtCalDay(from)} to ${to}` };
+}
+
+/**
+ * A day of a list from before windows that was counted before it was over
+ * stops at the run that counted it: its counted_at (in a file from before
+ * days carried one, the file's generated_at) falls on the day itself. While
+ * that day lasts in Toronto its counts are "so far"; once it is over they say
+ * where they stop, "by 04:17" (the run's time), so a partial count never
+ * reads as a whole day. `short` goes in the day picker, `long` after
+ * "closed" in a sentence. A window list is always whole.
  */
 type Cut = { short: string; long: string };
 
 function cutOf(data: ClosedData, d: ClosedDay): Cut {
   const run = d.counted_at ?? data.generated_at;
-  // counted on a later day than its own: the whole day
-  if (!run || torontoDay(run) !== d.day) return { short: "", long: "" };
+  // a window list, or a day counted on a later day than its own: the whole day
+  if (isWindow(d) || !run || torontoDay(run) !== d.day) return { short: "", long: "" };
   if (d.day === torontoDay()) return { short: "so far", long: " so far" };
   const by = torontoClock(run);
   return { short: `by ${by}`, long: ` by ${by} ET` };
 }
 
 /**
- * The day shown: `?day=`; else the day of the closed card `?open=` names (a
- * shared link made before a newer day came in still opens its card); else by
- * default the newest day, unless that is today's partial day with fewer
- * picks than a full one: then the day before (today is one step away).
+ * The list shown: `?day=`; else the newest list holding the closed card
+ * `?open=` names (a shared link made before a newer list came in still opens
+ * its card); else the newest list (in a file from before windows, the newest
+ * whole day: one counted before it was over is a step away).
  */
-function chosenDay(data: ClosedData, day: string | undefined, open?: string): ClosedDay | undefined {
-  const fallback =
-    data.days.find((d) => !(d.day === data.partial_day && d.picks.length < data.rules.at_least)) ?? data.days[0];
+function chosenDay(
+  data: ClosedData,
+  mainSlugs: Map<string, string>,
+  day: string | undefined,
+  open?: string,
+): ClosedDay | undefined {
   return (
     data.days.find((d) => d.day === day) ??
-    (open ? data.days.find((d) => d.picks.some((p) => shortId(p) === open)) : undefined) ??
-    fallback
+    (open ? data.days.find((d) => shownPicks(d, mainSlugs).some((p) => shortId(p) === open)) : undefined) ??
+    data.days.find((d) => !cutOf(data, d).short) ??
+    data.days[0]
   );
 }
 
 /** `data` null: no closed list yet (a missing file), which reads like a list with no day in it. */
 function ClosedSection({ data, mainSlugs }: { data: ClosedData | null; mainSlugs: Map<string, string> }) {
   const query = useQuery();
-  const day = data ? chosenDay(data, query.day, query.open) : undefined;
+  const day = data ? chosenDay(data, mainSlugs, query.day, query.open) : undefined;
   if (!data || !day)
     return (
       <>
@@ -470,10 +527,15 @@ function ClosedSection({ data, mainSlugs }: { data: ClosedData | null; mainSlugs
       </>
     );
   const dayCut = cutOf(data, day).long;
-  const n = day.picks.length;
-  const many = n >= 4;
+  const span = spanOf(day);
+  // 3 at most on screen, whatever a list holds (one an older count published with more, or a kept copy)
+  const picks = shownPicks(day, mainSlugs);
+  const n = picks.length;
+  // fewer than a full row: the empty columns (or, on a narrow screen, a line under the cards) say so
+  const few = `${n === 1 ? "Only 1 market qualifies" : `Only ${fmtInt(n)} markets qualify`} ${span.words}${dayCut}.`;
   // a card opened from a link that names no day, on a day other than the default: closing it stays on its day
-  const keepDay = !data.days.some((d) => d.day === query.day) && day !== chosenDay(data, undefined) ? day.day : null;
+  const keepDay =
+    !data.days.some((d) => d.day === query.day) && day !== chosenDay(data, mainSlugs, undefined) ? day.day : null;
   const close = (p: ClosedPick) => closeSheet(shortId(p), { open: null, ...(keepDay ? { day: keepDay } : {}) });
   return (
     <>
@@ -482,7 +544,7 @@ function ClosedSection({ data, mainSlugs }: { data: ClosedData | null; mainSlugs
           <ClosedTitle />
           <ul className="meta-line label cl-meta tabular">
             {VERDICTS.map((v) => {
-              const k = day.picks.filter((p) => p.verdict === v).length;
+              const k = picks.filter((p) => p.verdict === v).length;
               return k ? (
                 <li key={v}>
                   <b>{fmtInt(k)}</b> {k === 1 ? VERDICT[v][0].toLowerCase() : VERDICT[v][1]}
@@ -490,7 +552,7 @@ function ClosedSection({ data, mainSlugs }: { data: ClosedData | null; mainSlugs
               ) : null;
             })}
             <li>
-              <b>{fmtInt(day.closed_markets)}</b> markets closed{dayCut}
+              <b>{fmtInt(day.closed_markets)}</b> markets closed{isWindow(day) ? ` ${span.short}` : dayCut}
             </li>
             <li>Times ET</li>
           </ul>
@@ -499,8 +561,8 @@ function ClosedSection({ data, mainSlugs }: { data: ClosedData | null; mainSlugs
       </header>
 
       {n ? (
-        <div className="cl-cards" data-many={many || undefined} style={{ "--cols": colsFor(n) } as CSSProperties}>
-          {day.picks.map((p) => {
+        <div className="cl-cards">
+          {picks.map((p) => {
             const open = query.open === shortId(p);
             const onMain = mainSlugs.get(p.slug) ?? null;
             return (
@@ -510,10 +572,13 @@ function ClosedSection({ data, mainSlugs }: { data: ClosedData | null; mainSlugs
               </Fragment>
             );
           })}
+          {/* a short row: its empty columns say why, the first in words */}
+          <FillCells n={n} why={few} />
         </div>
       ) : (
-        <p className="cl-empty">No markets made the list on this day.</p>
+        <p className="cl-empty">No market qualifies {span.words}{dayCut}.</p>
       )}
+      {n > 0 && n < COLS && <FewNote why={few} />}
 
       <HowPicked data={data} />
     </>
@@ -532,13 +597,10 @@ export function WatchlistPage() {
     () => new Map((index.data?.markets ?? []).map((m) => [bareSlug(m.slug), m.name] as const)),
     [index.data],
   );
-  // with no open list, its placeholder's ghosts take the closed cards' columns, so the two rows line up
-  const query = useQuery();
-  const cols = colsFor((data.data ? chosenDay(data.data, query.day, query.open)?.picks.length : 0) ?? 0);
   return (
     <div className="container wl-page">
       <h1 className="wl-title">Watchlist</h1>
-      <OpenNow data={open.status === "ready" ? open.data : undefined} cols={cols} />
+      <OpenNow data={open.status === "ready" ? open.data : undefined} />
       <section className="wl-closed" aria-labelledby="wl-closed-title">
         {data.status !== "ready" && <ClosedTitle />}
         {data.status === "loading" && <Loading />}

@@ -1,12 +1,13 @@
 /* ── Watchlist page ────────────────────────────────────────────────────
    Two sections, one family of cards. On top, "Open now": the latest list of
-   3-5 open markets (watchlist/OpenNow.tsx), the page's lead, each card under
-   an indigo rule; a still placeholder while there is none. Below, "Recently
-   closed": one day's 3-5 closed markets, each card under a rule in its
-   verdict's colour. Each is a row of cards (one column on a phone). A card's
-   foot holds "Details" and its action ("Watch this market", "+ Add to main
-   page"). "Details" opens a panel of its own under the card's row (under the
-   card on a phone; watchlist/shared.tsx); one is open at a time. */
+   up to 3 open markets (watchlist/OpenNow.tsx), the page's lead, each card
+   under an indigo rule; a still placeholder while there is none. Below,
+   "Recently closed": one list of up to 3 closed markets, each card under a
+   rule in its verdict's colour. Each is a row of cards (one column on a
+   phone). A card's foot holds "Details" and its action ("Watch this market",
+   "+ Add to main page"). "Details" opens a panel of its own under the card's
+   row (under the card on a phone; watchlist/shared.tsx); one is open at a
+   time. */
 
 .wl-page {
   display: grid;
@@ -109,20 +110,13 @@
   text-wrap: pretty;
 }
 
-/* "Only 2 markets qualify today. …" */
-.op-few {
-  font-size: var(--fs-sm);
-  line-height: 1.5;
-  color: var(--text-3);
-}
-
-/* No list: ghost cards in the open cards' shape and the closed cards'
+/* No list: three ghost cards in the open cards' shape and the cards'
    columns, dashed, empty and still. Each spans 3 rows of the grid and shares
    them (subgrid), so the message in the middle one lines up with the
    others' bars. */
 .wl-ghosts {
   display: grid;
-  grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -134,10 +128,6 @@
   padding: 14px 16px;
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius);
-}
-
-.wl-ghosts[data-many] .wl-ghost {
-  padding-inline: 12px;
 }
 
 .wl-ghost-head,
@@ -266,17 +256,18 @@
 
 /* ── the cards ─────────────────────────────────────────────────────── */
 
-/* --cols (inline) is the day's card count, at least 3, so one card never
-   stretches across the page. Each card spans its rows of this grid and
-   shares them (subgrid), so each part lines up across the row whatever its
-   length: a closed card's 6 (verdict, title, outcome, what happened, checks,
+/* Three columns, a whole list (COLS in watchlist/shared.tsx), so one card
+   never stretches across the page; a short row's empty columns are fill
+   cells. Each card spans its rows of this grid and shares them (subgrid), so
+   each part lines up across the row whatever its length: a closed card's 6
+   (verdict and close date, title, outcome, what happened, checks,
    "Details"), an open card's 4 (title, quote, who knows first, "Details").
-   An open card's panel comes right after it in the markup and spans the
-   whole row; `dense` lets the cards after it fill the row first, so the
-   panel lands under the row (under the card on a phone). */
+   A card's panel comes right after it in the markup and spans the whole
+   row; `dense` lets the cards after it fill the row first, so the panel
+   lands under the row (under the card on a phone). */
 .cl-cards {
   display: grid;
-  grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   grid-auto-flow: row dense;
   gap: 12px;
 }
@@ -330,11 +321,6 @@
   transition: border-color var(--dur) var(--ease);
 }
 
-/* 4-5 cards: a little less padding */
-.cl-cards[data-many] .cl-card {
-  padding-inline: 14px;
-}
-
 .cl-card:hover {
   border-color: var(--border-strong);
   border-top-color: var(--vc, var(--accent));
@@ -348,9 +334,19 @@
   cursor: default;
 }
 
-/* "POTENTIAL CASE", in the verdict's colour */
+/* "POTENTIAL CASE", in the verdict's colour; across from it "CLOSED NOV 21"
+   in the label's grey */
 .cl-verdict {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
   color: var(--vc-ink);
+}
+
+.cl-closed {
+  color: var(--text-3);
+  white-space: nowrap;
 }
 
 .cl-card-title {
@@ -361,15 +357,6 @@
   color: var(--text);
   text-wrap: balance;
   overflow-wrap: anywhere;
-}
-
-/* narrow cards (4-5 in a row): a size smaller, four lines at most */
-.cl-cards[data-many] .cl-card-title {
-  font-size: 17px;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-  overflow: hidden;
 }
 
 /* "Resolved Yes · news broke 17 h before the market closed" */
@@ -648,9 +635,10 @@ a.op-quote:hover .op-quote-text {
   color: var(--accent);
 }
 
-/* a row of 1 or 2 cards: the empty columns, dashed, say why (wide screens;
-   narrower ones show the sentence under the cards instead) */
-.op-fill {
+/* a row of 1 or 2 cards, in either section: the empty columns, dashed, say
+   why, at the cards' height (an open card's 4 rows, a closed card's 6); wide
+   screens only, narrower ones show the sentence under the cards instead */
+.wl-fill {
   grid-row: span 4;
   display: grid;
   align-content: center;
@@ -660,14 +648,20 @@ a.op-quote:hover .op-quote-text {
   border-radius: var(--radius);
 }
 
-.op-fill p {
+.wl-closed .wl-fill {
+  grid-row: span 6;
+}
+
+.wl-fill p,
+.wl-few {
   font-size: var(--fs-sm);
   line-height: 1.5;
   color: var(--text-3);
   text-wrap: pretty;
 }
 
-.op-few[data-fill] {
+/* "Only 2 markets qualify today." under the cards */
+.wl-few {
   display: none;
 }
 
@@ -698,11 +692,6 @@ a.op-quote:hover .op-quote-text {
   border-radius: var(--radius);
   background: var(--surface);
   animation: wl-fade var(--dur) var(--ease) both;
-}
-
-/* 4-5 cards: the cards' narrower padding */
-.cl-cards[data-many] .wl-panel {
-  padding-inline: 14px;
 }
 
 @keyframes wl-fade {
@@ -1210,29 +1199,17 @@ a.op-quote:hover .op-quote-text {
 
 /* ── narrower screens ──────────────────────────────────────────────── */
 
-/* three columns; the ghosts keep the three nearest the message */
-@media (max-width: 1199px) {
-  .cl-cards,
-  .wl-ghosts {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .wl-ghost[data-pos="far"] {
-    display: none;
-  }
-}
-
 @media (max-width: 899px) {
   .cl-cards,
   .wl-ghosts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .op-fill {
+  .wl-fill {
     display: none;
   }
 
-  .op-few[data-fill] {
+  .wl-few {
     display: block;
   }
 

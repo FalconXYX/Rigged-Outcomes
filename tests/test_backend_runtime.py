@@ -7,8 +7,8 @@ stand-in handlers. No network, a few seconds.
 
 Covers: a call claiming and completing jobs until its lane is empty, `spent` and usage going to the ledger, the
 deadline (no claim under min_claim_left_s, left_s on the claim, a kind whose need_s does not fit never claimed),
-partial from a returned cursor and from OutOfTime at the last checkpoint, later (a handler's, Polymarket not
-answering), error text with every secret cut out, a lost lease (no complete), the job's own /tmp folder removed
+partial from a returned cursor and from OutOfTime at the last checkpoint, later (a handler's, a step waiting for
+its model with no pause asked, Polymarket not answering), error text with every secret cut out, a lost lease (no complete), the job's own /tmp folder removed
 afterwards, checkpoints and completes split under 256 KB, children and stop_run, continuing, two calls in one
 process keeping their deadlines apart, api/step.py's whole path with a signed wake-up, and a background step's
 give_way (the flag from a checkpoint's answer and never back, every_s asking with a read-only checkpoint only when
@@ -114,6 +114,28 @@ def test_partial_later_and_errors():
         assert secret not in err["error"], err["error"]
     assert err["error"].startswith("RuntimeError: failed with key=[redacted]") and len(err["error"]) <= 500
     assert w.job("add.fetch")["attempt"] == 1
+
+
+def test_a_step_waiting_for_its_model_asks_for_no_pause():
+    """A step waiting for its model to be free (watchlist/steps.py Gate) raises Later(t, "waiting"): it goes out with
+    no pause_lane_until, so the lane goes on (the closed list shares it), and the job comes back at t."""
+    w = F.FakeWorker()
+    rid = w.add_run("daily", "2026-11-30")
+    for kind in ("daily.begin", "open.walk", "open.name", "open.news"):
+        w.job(kind, run=rid)["state"] = "done"
+    sent = []
+
+    def read(ctx):
+        sent.append(ctx.now() + 600)
+        raise outcomes.Later(sent[0], "waiting")
+
+    got = F.serve(w, "model", handlers={"open.read": read})
+    c = w.completes[-1]
+    assert got == {"lane": "model", "jobs": 1} and c["job_id"] == f"{rid}|open.read|0", (got, c)
+    assert c["outcome"] == "later" and c["reason"] == "waiting" and c["pause_lane_until"] is None, c
+    assert c["run_after"] == int(sent[0]) and c["results"] == [] and c["run_meta"] == {}, c
+    j = w.job("open.read", run=rid)
+    assert j["state"] == "queued" and j["laters"] == 1 and j["attempt"] == 0 and j["run_after"] == c["run_after"], j
 
 
 def test_polymarket_not_answering_is_later():

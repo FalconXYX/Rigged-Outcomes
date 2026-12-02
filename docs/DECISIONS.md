@@ -10,6 +10,7 @@ Why Rigged Outcomes is built the way it is: one row per decision that still hold
 | A failed fetch raises; it is never read as "no trades" | The old fetcher scored busy wallets as brand new |
 | Buys at 99¢ or more are not whales | Paying 99¢ is collecting a payout, not an informed bet |
 | `pipeline/scrape_insiders.py` refuses a `correct_outcome` that contradicts `win_status` | A wrong outcome once picked superbowl's whales from the losing side |
+| One whale set per market, shared by its card, timeline and traders tab | Cards and pages disagreed on 10 of 12 markets |
 
 ## Both Watchlist lists
 
@@ -18,7 +19,7 @@ Why Rigged Outcomes is built the way it is: one row per decision that still hold
 | Models read market text and news headlines only: no prices, odds, trades or wallets | Price and whale ranking didn't work; wallet analysis is too heavy for a first pass |
 | Everything is free: no paid keys, no billing | A hard requirement |
 | The code fetches Google News RSS and hands Gemini the headlines, through the Interactions API | The free key has no web search, and `generateContent` returns 404 for it |
-| Markets with $10,000+ traded; word rules run before any model call | Enough markets a day, and election day cost 920 calls before the rules |
+| Markets with $10,000+ traded ($5,000+ for Recently closed); word rules run before any model call | Enough markets a day, and election day cost 920 calls before the rules |
 | Left out: games, prices, weather, elections, public counts, central banks, official statistics | Insider knowledge can't explain them, or they are under legal lock-up |
 | Targets: answers held by a small, loose group, often on any day | Firings, strikes, launches, rulings; the 7 featured markets all fit |
 | The code checks every model answer against what it gave the model | Models read; fixed rules choose the cards |
@@ -28,21 +29,25 @@ Why Rigged Outcomes is built the way it is: one row per decision that still hold
 | Decision | Why |
 |---|---|
 | A market's day is the Toronto day it closed, not its end date | 44% of large markets close before their end date |
-| Three questions: could a small group know, was it a surprise, was it kept quiet | The verdict is made to agree with the answers |
+| A case: a small group held the answer and it came out at one moment; surprise only ranks | Requiring surprise acted as the rejected long-shot rule |
 | `gemini-3-flash-preview`, with `gemini-3.5-flash-lite` when busy | `gemini-3.8-flash` allows only 20 requests a day |
-| Exactly 3 a day, topped up with the closest of the rest | The user asked for 3 a day |
+| Up to 3 of yesterday's closes, each checked 3+ hours after closing, made at 04:00; never padded | The user asked for three from the last 24 hours |
+| A ban, firing or transfer counts even when tagged sports | Rulings and personnel picks are insider cases; games are not |
+| Two news searches per market; code decides what is old news | One search missed reports, and the model misjudged old news |
 | A date ladder, or markets settled by the same news, count once | One story never fills two places |
 
 ## Open now
 
 | Decision | Why |
 |---|---|
-| Pick open markets from this week's news, before any betting | Insider betting comes in the final hours, so the list has to predict it |
-| Five places: 1–3 new steps, 4 gone quiet, 5 an answer due within 3 days | Fresh news leads; a quiet story and a dated reveal still get a place |
+| The 3 target markets due soonest; a news step moves one up but isn't needed | The user asked for three ending soon; requiring a step left too few |
+| A step needs a news agency, a national outlet or two outlets, and two readings that agree | Reposts and misreadings put the wrong cards first |
+| One card per story, with Polymarket's own question and deadline | One story filled several places, and rewording changed meanings |
 | One search, one step reading and one "already out" check per story, capped by the budget | Open now should cost little |
 | Steps are read by `gemma-4-31b-it` | Its own free allowance, separate from Gemini's |
 | The model decides the steps; no one approves a card | The user asked for no review step |
-| Every card is re-checked each day; a released game, film, show, album or book counts as out | An answer already public must never show (GTA VI) |
+| A busy model is retried every 10 minutes; step readings wait 2 hours at most | A busy Gemma can't hold the list all day |
+| Every card is re-checked each day; a released game, film, show, album or book counts as out, as does a called-off event | An answer already public must never show (GTA VI) |
 
 ## Data and the site
 
@@ -68,6 +73,7 @@ Why Rigged Outcomes is built the way it is: one row per decision that still hold
 | Wake-ups are signed, and a firewall rule denies the rest | Junk traffic never invokes the function |
 | A 30-day ledger slows, then stops, work at 50%, 65% and 80% of the allowance | Going over pauses the Vercel project for 30 days |
 | `scripts/watchlist-mac.sh` runs the daily lists on a Mac | For days Google News or Polymarket refuse Vercel |
+| The daily run's deadline is 23:00 | Open now may wait all day for a busy model |
 
 ## Tried and rejected
 

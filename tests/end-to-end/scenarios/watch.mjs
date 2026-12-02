@@ -4,9 +4,11 @@
 // wakes the local Vercel for, and the watched markets wait for the next daily run (watch.check, once a day), made
 // by the Worker's cron at 04:00 Toronto (the Worker's clock moved to the next 04:00).
 //
-// The stack's seed has live open cards only, and no card in the backend's state (open_cards), so on top of it this
-// adds four Open now cards whose markets have already closed, the way the open list stores them (the state
-// pulled, the cards stored for today and yesterday, the state and site:open.json pushed, the catalog sent):
+// The stack's seed has two live open cards on yesterday's list (seed.py --open-days-ago 1), so on top of it this
+// adds four Open now cards whose markets have already closed, the way the open list stores them (the state pulled,
+// the cards stored, the state and site:open.json pushed, the catalog sent), on two days' lists of at most 3 as the
+// open list publishes them: the unclear card joins yesterday's list with the live ones (a person watches what it
+// shows), then today's list comes in with W1, W2 and the ladder (the person opens the page again and watches them):
 //
 //   W1      the first closed pick's market as its own story: watched, never clicked. The daily run should add
 //           it, and its Recently closed card read "On the main page →"
@@ -129,8 +131,10 @@ async function nextDaily(stack, after) {
   return { id: `daily:${day}`, day };
 }
 
-// The four extra Open now cards (see the top), stored the way the open list stores its cards. Run in a stack
-// workspace after `watchlist.state pull`; prints one JSON line last.
+// The four extra Open now cards (see the top), stored the way the open list stores its cards, on two days' lists of
+// at most 3 (opennow.open_doc cuts every day to 3): round 1 adds the unclear card to yesterday's list, with the
+// seed's two live cards (seed.py --open-days-ago 1); round 2 is today's list, W1, W2 and the ladder, as today's run
+// listed them. Run in a stack workspace after `watchlist.state pull`; prints one JSON line last.
 const CARDS_PY = String.raw`
 import json, os, sys
 sys.path.insert(0, os.getcwd())
@@ -138,14 +142,36 @@ from pipeline import polymarket_api
 from watchlist import filters, kinds, net, news, opennow, store, sync
 from watchlist.common import DAY, day_shift, local_bounds, local_day, local_iso, now_epoch
 
-net.install()
 arg = json.loads(sys.argv[1])
 now = now_epoch()
 today = local_day(now)
 yesterday = day_shift(today, -1)
 since = local_bounds(yesterday)[0]
 OPEN = os.path.join("web", "public", "data", "open.json")
+SAVED = "watch-cards.json"                      # round 2's cards, made in round 1
 doc = json.load(open(OPEN))
+conn = store.default_conn()
+version = (doc.get("rules") or {}).get("prompt_version")
+
+def listed(day, cards, run_at):
+    """The day's list in open.json (newest day first) and in the store, as its run saved it."""
+    assert len(cards) <= kinds.PER_DAY, len(cards)
+    days = [d for d in doc.get("days") or [] if d["day"] != day]
+    days.append({"day": day, "status": "updated", "run_at": run_at, "cards": cards, "new_today": len(cards),
+                 "held_back": 0})
+    doc["days"] = sorted(days, key=lambda d: d["day"], reverse=True)
+    with open(OPEN, "w") as f:
+        json.dump(doc, f, separators=(",", ":"))
+    store.save_open_day(conn, day, "updated", run_at, cards, version=version,
+                        info={"new_today": len(cards), "held_back": 0})
+
+if arg["round"] == 2:
+    cards = json.load(open(SAVED))
+    listed(today, cards, local_iso(now))
+    print(json.dumps({"today": [c["id"] for c in cards]}))
+    sys.exit(0)
+
+net.install()
 
 def heads(q):
     try:
@@ -156,14 +182,15 @@ def heads(q):
     return [{"title": h["title"], "source": h.get("source") or "", "published": h.get("published"), "url": h["url"],
              "step": i == 0, "on_card": i == 0} for i, h in enumerate(got)]
 
-def card(title, question, event_slug, end, event_ids, slugs):
+def card(title, question, event_slug, end, event_ids, slugs, day):
     f = kinds.file_event(title, question)
     k = f.kind if f is not None and f.kind in kinds.KINDS else "emergency_measure"
     hs = heads(title)
-    return {"id": opennow.story_key(title), "label": "new", "listed_since": today, "place": "new step", "kind": k,
+    until = (end or "")[:10] or None
+    question = opennow.clean_question(question, until)       # Polymarket's own question, as the open list tidies it
+    return {"id": opennow.story_key(title), "label": "new", "listed_since": day, "place": "new step", "kind": k,
             "group": (f.group if f is not None else None) or 1, "question": question,
-            "timing": {"kind": "any_day", "until": (end or "")[:10] or None, "last_step": None, "reveal": None,
-                       "reveal_note": None},
+            "timing": {"kind": "any_day", "until": until, "reveal": None, "reveal_note": None},
             "headline": hs[0] if hs else None,
             "who_knows": "If it happens, the few people deciding it will know before the public does.",
             "why_watched": kinds.KINDS[k].why, "other_side": None,
@@ -174,13 +201,13 @@ def with_head(ev):
     head = {k: ev.get(k) for k in ("id", "slug", "title")}
     return [m if filters.event_of(m) else dict(m, events=[head]) for m in ev.get("markets") or []]
 
-out, cards = {}, []
+out, today_cards = {}, []
 for name, p in (("w1", arg["picks"][0]), ("w2", arg["picks"][1])):
     m = polymarket_api.fetch_market(p["slug"])
     ev = filters.event_of(m)
-    c = card(m["question"], m["question"], ev.get("slug") or m["slug"], m.get("endDate"), [], [m["slug"]])
+    c = card(m["question"], m["question"], ev.get("slug") or m["slug"], m.get("endDate"), [], [m["slug"]], today)
     ch = sync.watched_choice([m])
-    cards.append(c)
+    today_cards.append(c)
     out[name] = {"story": c["id"], "question": c["question"], "pick": p["condition_id"],
                  "expect": ch and {"cid": ch["conditionId"].lower(), "slug": ch["slug"], "question": ch["question"]}}
 
@@ -205,8 +232,8 @@ for eid in ladder_events():
         continue
     first = sorted(ms, key=lambda x: x.get("endDate") or "")[0]
     c = card(ev["title"], first["question"], ev["slug"], first.get("endDate"), [str(ev["id"])],
-             [ev["slug"]] + [x["slug"] for x in ms if x.get("slug")][:20])
-    cards.append(c)
+             [ev["slug"]] + [x["slug"] for x in ms if x.get("slug")][:20], today)
+    today_cards.append(c)
     out["ladder"] = {"story": c["id"], "question": c["question"], "event": str(ev["id"]), "title": ev["title"],
                      "markets": len(ms), "open": sum(1 for x in ms if not x.get("closed")),
                      "cids": [str(x.get("conditionId")).lower() for x in ms],
@@ -220,6 +247,7 @@ def unclear_events():
         if not filters.winning_outcome(m):
             yield str(filters.event_of(m).get("id") or "")
 
+unclear = None
 for eid in unclear_events():
     try:
         ev = net.fetch_event(eid)
@@ -228,48 +256,53 @@ for eid in unclear_events():
     ms = with_head(ev)
     if not ms or any(not x.get("closed") for x in ms) or sync.watched_choice(ms) is not None:
         continue
-    c = card(ev["title"], ms[0]["question"], ev["slug"], ms[0].get("endDate"), [str(ev["id"])],
-             [ev["slug"]] + [x["slug"] for x in ms if x.get("slug")][:20])
-    cards.append(c)
-    out["unclear"] = {"story": c["id"], "question": c["question"], "event": str(ev["id"]), "title": ev["title"],
-                      "cids": [str(x.get("conditionId")).lower() for x in ms],
+    unclear = card(ev["title"], ms[0]["question"], ev["slug"], ms[0].get("endDate"), [str(ev["id"])],
+                   [ev["slug"]] + [x["slug"] for x in ms if x.get("slug")][:20], yesterday)
+    out["unclear"] = {"story": unclear["id"], "question": unclear["question"], "event": str(ev["id"]),
+                      "title": ev["title"], "cids": [str(x.get("conditionId")).lower() for x in ms],
                       "prices": [x.get("outcomePrices") for x in ms][:3]}
     break
 
-day = doc["days"][0] if doc.get("days") else None
-if day is None or day["day"] != today:
-    day = {"day": today, "status": "updated", "run_at": local_iso(now), "cards": [],
-           "new_today": 0, "held_back": 0}
-    doc["days"] = [day] + list(doc.get("days") or [])
-day["cards"] = list(day["cards"]) + cards
-day["new_today"] = len(day["cards"])
-with open(OPEN, "w") as f:
-    json.dump(doc, f, separators=(",", ":"))
-conn = store.default_conn()
-version = (doc.get("rules") or {}).get("prompt_version")
-store.save_open_day(conn, today, "updated", day["run_at"], day["cards"], version=version, info={})
-store.save_open_day(conn, yesterday, "updated", local_iso(now - DAY), [dict(c, listed_since=yesterday) for c in cards],
-                    version=version, info={})
+# round 1: yesterday's list, the seed's live cards and the unclear one; today's list waits for round 2
+live = next((d for d in doc.get("days") or [] if d["day"] == yesterday), None)
+if live is None:
+    raise SystemExit(f"the seed's open list is not yesterday's ({yesterday}): seed.py --open-days-ago 1")
+listed(yesterday, list(live["cards"]) + ([unclear] if unclear else []), live["run_at"])
+with open(SAVED, "w") as f:
+    json.dump(today_cards, f)
 print(json.dumps(out))
 `;
 
-/** The extra cards on the stack: stored, saved with site:open.json (the Worker serves it to the site), in the catalog. */
-async function addCards(stack) {
+/** The stack's state pulled into a workspace, one round of CARDS_PY run there (round 1 makes the cards), the state
+ * and site:open.json pushed and the catalog sent (the Worker serves the list and lets visitors watch its cards). */
+async function cardsRound(stack, round, ws) {
   const t = Date.now();
-  const py = join(stack.state, "watch-cards.py");
-  writeFileSync(py, CARDS_PY);
-  const step = async (argv, ws) => {
-    const res = await stack.python(argv, ws ? { ws } : {});
+  const step = async (argv, at) => {
+    const res = await stack.python(argv, at ? { ws: at } : {});
     if (res.code !== 0) throw new Error(`${argv.join(" ")} failed:\n${res.out.slice(-2500)}`);
     return res;
   };
-  const { ws } = await step(["-m", "watchlist.state", "pull"]);
-  const made = await step([py, JSON.stringify({ picks: stack.seed.picks, ladders: ["1124933", "1320204"], unclear: ["1336483"] })], ws);
-  const cards = JSON.parse(made.out.trim().split("\n").pop());
-  await step(["-m", "watchlist.state", "push", "--by", "local"], ws);
-  await step(["-m", "watchlist.sync", "catalog"], ws);
-  log(`added the closed-market cards in ${secs(t)} s: ${Object.entries(cards).map(([k, v]) => `${k} "${v.question}"`).join("; ")}`);
-  return cards;
+  const pulled = await step(["-m", "watchlist.state", "pull"], ws);
+  const py = join(stack.state, "watch-cards.py");
+  writeFileSync(py, CARDS_PY);
+  const made = await step([py, JSON.stringify({ round, picks: stack.seed.picks, ladders: ["1124933", "1320204"], unclear: ["1336483"] })], pulled.ws);
+  const out = JSON.parse(made.out.trim().split("\n").pop());
+  await step(["-m", "watchlist.state", "push", "--by", "local"], pulled.ws);
+  await step(["-m", "watchlist.sync", "catalog"], pulled.ws);
+  return { out, ws: pulled.ws, secs: secs(t) };
+}
+
+/** Round 1: the four closed-market cards made; the unclear one on yesterday's list with the seed's live cards. */
+async function addCards(stack) {
+  const { out, ws, secs: took } = await cardsRound(stack, 1, null);
+  log(`made the closed-market cards in ${took} s: ${Object.entries(out).map(([k, v]) => `${k} "${v.question}"`).join("; ")}; yesterday's list now has the seed's live cards${out.unclear ? " and the unclear one" : ""}`);
+  return { cards: out, ws };
+}
+
+/** Round 2: today's list, W1, W2 and the ladder (made in round 1), published as today's run would. */
+async function nextList(stack, ws) {
+  const { out, secs: took } = await cardsRound(stack, 2, ws);
+  log(`today's list published in ${took} s: ${out.today.length} card(s)`);
 }
 
 /** A self-contained scenario: an error in it is its FAIL row, and the part goes on. */
@@ -307,7 +340,7 @@ async function apiDown(page, stack) {
 // ---------- the main stack ----------
 
 async function main(browser) {
-  const opts = stackOptions({ "port-base": BASE, state: STATE("main"), quiet: !args.verbose, keep: args.keep, picks: 3, cards: 2 });
+  const opts = stackOptions({ "port-base": BASE, state: STATE("main"), quiet: !args.verbose, keep: args.keep, picks: 3, cards: 2, "open-days-ago": 1 });
   log(`starting a stack on ports ${BASE}-${BASE + 3}`);
   const stack = await startStack(opts);
   const from = rows.length;
@@ -318,7 +351,7 @@ async function main(browser) {
     log(`stack ready (state ${stack.state}); ${picks.length} closed pick(s), ${live.length} live open card(s)`);
     if (picks.length < 2 || live.length < 2) throw new Error(`the seed needs 2 picks and 2 open cards (it has ${picks.length} and ${live.length})`);
     const extra = await addCards(stack);
-    const { w1, w2, ladder, unclear } = extra;
+    const { w1, w2, ladder, unclear } = extra.cards;
 
     // A: the person's page, left open on the first pick's day; B: someone else's, open from the start
     const A = await openPage(browser, stack, picks[0].day);
@@ -326,15 +359,16 @@ async function main(browser) {
     log(`hedging words already on the page before any click (left out of the checks): ${[...baseline].join(", ") || "none"}`);
     const B = await openPage(browser, stack, picks[0].day);
     const shownA = {};
-    for (const [k, c] of Object.entries({ live0: live[0], live1: live[1], w1, w2, ladder, unclear })) {
+    for (const [k, c] of Object.entries({ live0: live[0], live1: live[1], unclear })) {
       if (!c) continue;
       shownA[k] = await openCard(A, c.question).isVisible();
     }
+    const cardsA = await A.locator("article.op-card").count();
     await row(
       "setup: the cards show with Watch this market",
-      'every Open now card shows "Watch this market"',
-      Object.entries(shownA).map(([k, v]) => `${k} ${v ? "shown" : "missing"}`).join(", ") + `; live0 face "${await face(openCard(A, live[0].question))}"`,
-      Object.values(shownA).every(Boolean) && /^Watch this market$/.test(await face(openCard(A, live[0].question))),
+      'yesterday\'s list (at most 3) shows the live cards and the unclear one, each with "Watch this market"',
+      Object.entries(shownA).map(([k, v]) => `${k} ${v ? "shown" : "missing"}`).join(", ") + `; ${cardsA} card(s); live0 face "${await face(openCard(A, live[0].question))}"`,
+      Object.values(shownA).every(Boolean) && cardsA <= 3 && /^Watch this market$/.test(await face(openCard(A, live[0].question))),
       A,
     );
 
@@ -522,14 +556,33 @@ async function main(browser) {
       await D.context().close();
     });
 
-    // 8. watch the four closed-market cards; W2's closed card also gets "Add to main page"
-    for (const c of [w1, w2, ladder, unclear]) {
-      if (!c) continue;
+    // 8. watch the four closed-market cards: the unclear one on yesterday's list, then today's list comes in (W1, W2
+    // and the ladder) and the person opens the page again to watch those; W2's closed card also gets "Add to main page"
+    const watchOn = async (c) => {
       const card = openCard(A, c.question);
       await card.getByRole("button", { name: "Watch this market" }).click();
       const on = await waitFace(card, /^Watching/);
       log(`watched "${c.question}" (${ms(on)}; API watching=${await watching(stack, c.story)})`);
+    };
+    if (unclear) await watchOn(unclear);
+    await nextList(stack, extra.ws);
+    await A.reload();
+    await A.locator("article.op-card").first().waitFor({ timeout: 30_000 });
+    await sleep(1500);
+    {
+      const shown = {};
+      for (const [k, c] of Object.entries({ w1, w2, ladder })) if (c) shown[k] = await openCard(A, c.question).isVisible();
+      const n = await A.locator("article.op-card").count();
+      const faces = await Promise.all([w1, w2, ladder].filter(Boolean).map((c) => face(openCard(A, c.question))));
+      await row(
+        "the next day's list shows its cards with Watch this market",
+        'today\'s list (at most 3) shows W1, W2 and the ladder, each with "Watch this market"',
+        `${Object.entries(shown).map(([k, v]) => `${k} ${v ? "shown" : "missing"}`).join(", ")}; ${n} card(s); faces ${faces.map((f) => `"${f}"`).join(", ")}`,
+        Object.values(shown).every(Boolean) && n <= 3 && faces.every((f) => /^Watch this market$/.test(f)),
+        A,
+      );
     }
+    for (const c of [w1, w2, ladder]) if (c) await watchOn(c);
     log(`the site's watchlist now: ${(await watchedNow(stack)).join(" | ")}`);
 
     let w2AddedAt = null;

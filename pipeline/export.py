@@ -3,7 +3,8 @@
 Export the analysis behind VisualizeBetTiming.py and VisualizeInsiders.py (the
 original Dash apps, on the original-project branch) as JSON for the web
 dashboard (web/). Every calculation here mirrors the Dash apps line for line so
-the numbers on the site match the Python output.
+the numbers on the site match the Python output, except which positions are
+whales (below).
 
     python3 -m pipeline.export   # data/*.csv -> web/public/data/ (CSVs from the original-project branch)
 
@@ -15,6 +16,15 @@ Timestamps are exported as epoch seconds of the US/Eastern wall clock read as
 if it were UTC (the Dash apps plot naive Eastern times). The frontend formats
 them with UTC formatters so every viewer sees Eastern time.
 
+One whale set per market (prepare_market, scrape_insiders.whale_set): the
+timeline's whales, the traders panel's rows and the index entry's counts are
+the same positions, so the main page's card and the market's page always show
+the same numbers. Until November 2026 the timeline kept the Dash app's own
+rule (every winning-side position over the threshold, SELL exits and
+near-certain buys included, less the early ones an IQR filter on first-trade
+time left out) while the traders panel showed whatever the insiders file
+held; the card and the page disagreed on most markets.
+
 export_one also takes a market's clean and insiders frames in memory (an
 added market's steps, backend/add_steps.py), giving the same page as from
 the files.
@@ -23,12 +33,15 @@ import json
 import math
 import os
 import time
+from collections import Counter
 from decimal import ROUND_HALF_UP, Decimal
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
+
+from pipeline import scrape_insiders
 
 MARKETS_FILE = "markets.json"
 OUT_DIR = os.path.join("web", "public", "data")
@@ -54,6 +67,12 @@ def to_secs(series):
 
 def ts_secs(ts):
     return int((ts - EPOCH) // pd.Timedelta(seconds=1))
+
+
+def page_time(when):
+    """An ISO time (no offset: UTC) the way a page carries its times (a timeline whale's t): epoch seconds of its
+    US/Eastern wall clock read as if it were UTC."""
+    return ts_secs(pd.to_datetime(str(when), utc=True).tz_convert(EASTERN).tz_localize(None))
 
 
 def r(x, nd=DP):
@@ -105,10 +124,11 @@ def get_net_profit(row):
 
 def prepare_market(m, data_dir="data", df=None):
     """Load one market's clean CSV (or take its frame, df: not changed) and
-    compute everything the timeline and the ranking fields share: the whale
-    threshold, the winner mask, the whale set (after the IQR time-outlier
-    filter, with the per-whale profit) and the crowd. Mirrors
-    VisualizeBetTiming.py."""
+    compute everything the timeline, the traders panel and the ranking
+    fields share: the whale threshold, the winner mask, the market's whale
+    set (scrape_insiders.whale_set: the positions its insiders file scores,
+    with the per-whale profit) and the crowd (every other position). Each
+    position is a whale or the crowd, once."""
     if df is None:
         df = pd.read_csv(os.path.join(data_dir, f"{m['output']}_clean.csv"))
     else:
@@ -122,39 +142,24 @@ def prepare_market(m, data_dir="data", df=None):
     market_title = df["market_title"].iloc[0] if "market_title" in df.columns else m["name"]
     highlighted = m.get("highlightedUsers", {})
 
-    # Whale / crowd split
+    # Whale / crowd split: the whales scrape_insiders scores (select_whales), no other rule
     total_vol = df["dollar_amount"].sum()
-    threshold = min(5000.0, 0.001 * total_vol)
-    if threshold < 1000:
-        threshold = 1000.0
+    threshold = scrape_insiders.whale_threshold(total_vol)
 
     correct_outcome = m.get("correct_outcome")
-    if correct_outcome and "outcome" in df.columns:
-        winner_mask = df["outcome"].astype(str).str.lower() == correct_outcome.lower()
+    if correct_outcome and "outcome" in df.columns and "win_status" in df.columns:
         # The clean file carries Gamma's resolution as win_status; a
         # correct_outcome that contradicts it would put the losing side on
         # the site (superbowl was configured that way once). scrape_insiders
         # refuses to score such a market; the export only warns.
-        if "win_status" in df.columns:
-            won = {str(o).lower() for o in df.loc[df["win_status"].astype(str).str.upper() == "WIN", "outcome"].unique()}
-            if won and correct_outcome.lower() not in won:
-                print(f"  ! {m['name']}: markets.json correct_outcome={correct_outcome!r} but the clean file marks "
-                      f"{sorted(won)} as WIN; the whales below are on the losing side")
-    else:
-        winner_mask = df["win_status"] == "WIN"
-    df["is_winner"] = winner_mask
-    whale_mask = df["is_winner"] & (df["dollar_amount"] >= threshold)
-
-    hi_mask = df["user_id"].isin(highlighted)
-    raw_whales = df[whale_mask | hi_mask].copy()
-    crowd = df[~(whale_mask | hi_mask)].copy()
-
-    if len(raw_whales) >= 4:
-        ts = raw_whales["first_trade"].astype("int64") // 10**9
-        q1, q3 = ts.quantile(0.25), ts.quantile(0.75)
-        whales = raw_whales[ts >= q1 - 1.5 * (q3 - q1)].copy()
-    else:
-        whales = raw_whales.copy()
+        won = {str(o).lower() for o in df.loc[df["win_status"].astype(str).str.upper() == "WIN", "outcome"].unique()}
+        if won and correct_outcome.lower() not in won:
+            print(f"  ! {m['name']}: markets.json correct_outcome={correct_outcome!r} but the clean file marks "
+                  f"{sorted(won)} as WIN; the whales below are on the losing side")
+    df["is_winner"] = scrape_insiders.winner_mask(df, correct_outcome)
+    in_set, _, _ = scrape_insiders.whale_set(df, threshold, highlighted)
+    whales = df[in_set].copy()
+    crowd = df[~in_set].copy()
 
     whales["display_dollar"] = whales.apply(
         lambda row: float(row["contracts"]) * float(row["avg_odds"])
@@ -324,6 +329,41 @@ def load_insiders(m, data_dir="data", df=None):
     return df
 
 
+def _position_keys(users, times, stakes):
+    """One key per whale position, the same in the clean file and in the insiders file: the wallet (lower case),
+    its first trade's epoch second (None when unreadable) and its stake to 6 dp (None when missing)."""
+    when = pd.to_datetime(pd.Series(list(times), dtype=object), utc=True, format="ISO8601", errors="coerce")
+    stake = pd.to_numeric(pd.Series(list(stakes), dtype=object), errors="coerce").round(6)
+    return [(str(u).strip().lower(), None if pd.isna(t) else int(t.timestamp()), None if pd.isna(s) else float(s))
+            for u, t, s in zip(users, when, stake)]
+
+
+def scored_rows(prep, insiders):
+    """The insiders rows of the market's whale set (prep.whales), in the insiders file's order: the traders panel
+    and the ranking fields show the scores of exactly the whales the timeline plots. A file scored under an older
+    whale rule (the 7 original markets' files also hold winning-side SELL rows and near-certain buys) keeps the
+    rows of today's set only. A row is matched to its whale by wallet, first trade and stake. None when there are
+    no insiders rows or none of them is a whale. Raises ValueError when a whale has no row: its page would count
+    a whale the traders panel never scored."""
+    if insiders is None:
+        return None
+    w = prep.whales
+    want = Counter(_position_keys(w["user_id"], w["first_trade_raw"], w["dollar_amount"]))
+    keep = []
+    for k in _position_keys(insiders["user_id"], insiders["target_trade_time"], insiders["market_position"]):
+        keep.append(want[k] > 0)
+        if keep[-1]:
+            want[k] -= 1
+    missing = [k for k, n in want.items() for _ in range(n)]
+    if missing:
+        u, t, s = missing[0]
+        first = f"{u} (first trade {pd.Timestamp(t, unit='s', tz='UTC').isoformat() if t is not None else '?'}, ${s})"
+        raise ValueError(f"{prep.m['name']}: {len(missing)} of its {len(w)} whales have no row in its insiders file, "
+                         f"{first} the first; score the market again before building its page")
+    rows = insiders[keep]
+    return rows if len(rows) else None
+
+
 def spectrum_key(user_id, trade_time):
     """A whale row's key in a rubric page part (backend/rubric/pipeline.page_key): "<user_id>@<epoch>"."""
     return f"{str(user_id).lower()}@{int(pd.to_datetime(trade_time, utc=True).timestamp())}"
@@ -480,8 +520,9 @@ def _lower_ids(series):
     return series.astype(str).str.lower()
 
 
-def build_ranking(prep, insiders):
-    """Per-market suspicion summary for index.json."""
+def build_ranking(prep, insiders, traders):
+    """Per-market suspicion summary for index.json. insiders: the whale set's scored rows (scored_rows), traders:
+    build_traders' panel of them."""
     named = len(prep.highlighted)
     if insiders is None:
         return {
@@ -493,8 +534,8 @@ def build_ranking(prep, insiders):
 
     flagged_ids = set(_lower_ids(insiders.loc[insiders["is_suspicious"] == True, "user_id"]))  # noqa: E712
 
-    # Net profit of the timeline whales (post-IQR, the dots on the chart) that
-    # belong to a flagged wallet — the same per-whale `profit` the site shows.
+    # Net profit of the market's whales (the dots on the chart) that belong to
+    # a flagged wallet — the same per-whale `profit` the site shows.
     w = prep.whales
     if len(w):
         flagged_win = float(w.loc[_lower_ids(w["user_id"]).isin(flagged_ids), "win_amount"].sum())
@@ -503,16 +544,80 @@ def build_ranking(prep, insiders):
     total_win = prep.total_market_winnings
     pct = (flagged_win / total_win * 100.0) if total_win > 0 else None
 
-    total_vol = insiders["market_position"].sum()
-    susp_vol = insiders.loc[insiders["is_suspicious"] == True, "market_position"].sum()  # noqa: E712
-    pct_suspicious = (susp_vol / total_vol * 100) if total_vol > 0 else 0
-
     return {
         "flaggedWinnings": rs(flagged_win, 0),
         "flaggedWinningsPct": rs(pct, 1) if pct is not None else None,
-        "flaggedWhaleCapitalPct": rs(pct_suspicious, 1),
+        # the traders panel's own Flagged capital, not worked out a second time
+        "flaggedWhaleCapitalPct": traders["pctSuspicious"],
         "namedWallets": named,
     }
+
+
+# ── The card against the page (python3 -m backend.site check, the tests) ─────
+
+def card_problems(entry, page):
+    """Each thing a market's index entry (its card on the main page, its page header before the page loads, the
+    home page's sort keys) says that its page (markets/<name>.json) doesn't, the page's figures computed the way
+    the site computes them: the Timeline tab's whale bettors and crowd (web/src/views/timeline/stats.ts, no
+    range), the Flagged traders tab's tiles (web/src/views/traders/model.ts), the card's preview (build_preview of
+    the page's own timeline and traders), the flagged winnings (the net profit of the page's whales whose wallet is
+    flagged) and, when scored, the Insider score's band counts. One line per difference; [] when they agree."""
+    out = []
+    tl, tr = page.get("timeline") or {}, page.get("traders")
+
+    def differ(what, card, here):
+        out.append(f"{what}: card {card!r}, page {here!r}")
+
+    span = tl.get("span") or {}
+    for what, key, here in (("title", "title", page.get("title")), ("outcome", "correctOutcome", page.get("correctOutcome")),
+                            ("first trade", "start", span.get("start")), ("last trade", "end", span.get("end")),
+                            ("volume", "totalVolume", tl.get("totalVolume")), ("positions", "positions", tl.get("positions")),
+                            ("events", "events", tl.get("events"))):
+        if entry.get(key) != here:
+            differ(what, entry.get(key), here)
+    dots = tl.get("whales") or []
+    for key in ("whaleCount", "traderWhales"):
+        if entry.get(key) is not None and entry[key] != len(dots):
+            differ(f"{key} (the Timeline tab's whale bettors)", entry[key], len(dots))
+    crowd = len((tl.get("crowdRows") or {}).get("t") or [])
+    if len(dots) + crowd != tl.get("positions"):
+        out.append(f"page: {len(dots)} whales and {crowd} crowd positions of {tl.get('positions')} positions")
+    rows = (tr or {}).get("traders") or []
+    if rows:
+        whales = entry.get("traderWhales") if entry.get("traderWhales") is not None else entry.get("whaleCount")
+        flagged = [t for t in rows if t.get("suspicious")]
+        total = sum(t.get("position") or 0 for t in rows)
+        capital = sum(t.get("position") or 0 for t in flagged) / total * 100 if total > 0 else 0.0
+        ids = {str(t["id"]).lower() for t in flagged}
+        won = sum(w.get("profit") or 0 for w in dots if str(w["id"]).lower() in ids)
+        winnings = tl.get("totalMarketWinnings") or 0
+        pct = won / winnings * 100 if winnings > 0 else None
+        if whales != len(rows):
+            differ("whales (the Flagged traders tab's total)", whales, len(rows))
+        if entry.get("flaggedAccounts") != len(flagged):
+            differ("flagged accounts", entry.get("flaggedAccounts"), len(flagged))
+        for key in ("pctSuspicious", "flaggedWhaleCapitalPct"):
+            if entry.get(key) is None or abs(entry[key] - capital) > 0.005:
+                differ(f"flagged capital % ({key})", entry.get(key), round(capital, 4))
+        if entry.get("flaggedWinnings") is None or abs(entry["flaggedWinnings"] - won) > 0.5:
+            differ("flagged winnings", entry.get("flaggedWinnings"), round(won, 4))
+        got = entry.get("flaggedWinningsPct")
+        if (got is None) != (pct is None) or (pct is not None and abs(got - pct) > 0.05):
+            differ("flagged winnings %", got, None if pct is None else round(pct, 4))
+    else:
+        for key in ("traderWhales", "flaggedAccounts", "pctSuspicious"):
+            if entry.get(key) is not None:
+                differ(key, entry[key], "no Flagged traders tab")
+    if tl and entry.get("preview") != build_preview(tl, tr):
+        out.append("preview: the card's chart is not drawn from the page's timeline")
+    bands = {b["id"]: b["count"] for b in (entry.get("spectrum") or {}).get("bands") or [] if b.get("count")}
+    scored = {}
+    for t in rows:
+        if t.get("spectrum"):
+            scored[t["spectrum"]["band"]] = scored.get(t["spectrum"]["band"], 0) + 1
+    if bands != scored:
+        differ("Insider score whales by band", bands, scored)
+    return out
 
 
 # ── Main ─────────────────────────────────────────────────────────────────────
@@ -524,7 +629,9 @@ def export_one(m, data_dir="data", clean=None, insiders=None, spectrum=None):
     from that and insiders (the insiders frame, None when it has none). "Add
     to main page" builds an added market's page this way (add_market.py).
     spectrum: the wallet rubric's page part for this market (build_traders);
-    the index entry then carries "spectrum" (spectrum_summary)."""
+    the index entry then carries "spectrum" (spectrum_summary). Raises
+    ValueError when a whale of the market has no row in its insiders file
+    (scored_rows)."""
     if clean is not None:
         prep = prepare_market(m, df=clean)
         insiders = load_insiders(m, data_dir, df=insiders) if insiders is not None else None
@@ -533,12 +640,16 @@ def export_one(m, data_dir="data", clean=None, insiders=None, spectrum=None):
         insiders = None
         if os.path.exists(os.path.join(data_dir, f"{m['output']}_insiders.csv")):
             insiders = load_insiders(m, data_dir)
+    insiders = scored_rows(prep, insiders)
 
     title, timeline = build_timeline(prep)
     traders = None
     if insiders is not None:
         t_title, traders = build_traders(insiders, spectrum)
         title = title or t_title
+        if traders["totalWhales"] != len(timeline["whales"]):         # scored_rows makes them one set
+            raise ValueError(f"{m['name']}: {traders['totalWhales']} scored whales but {len(timeline['whales'])} "
+                             f"on the timeline")
 
     payload = {
         "name": m["name"],
@@ -557,16 +668,16 @@ def export_one(m, data_dir="data", clean=None, insiders=None, spectrum=None):
         "end": timeline["span"]["end"],
         "totalVolume": timeline["totalVolume"],
         "positions": timeline["positions"],
-        # Timeline whales (after VisualizeBetTiming's IQR time-outlier filter).
+        # The market's whales (the timeline's dots, the Timeline tab's "Whale bettors").
         "whaleCount": len(timeline["whales"]),
-        # Whales scored in VisualizeInsiders (no IQR filter): the set that
-        # flaggedAccounts and pctSuspicious are computed over.
+        # The same whales as the traders panel scores them (its "Total whales"): the set flaggedAccounts and
+        # pctSuspicious are computed over. Equal to whaleCount; None when the market has no scores.
         "traderWhales": traders["totalWhales"] if traders else None,
         "flaggedAccounts": traders["flaggedAccounts"] if traders else None,
         "pctSuspicious": traders["pctSuspicious"] if traders else None,
         "events": timeline["events"],
         "preview": build_preview(timeline, traders),
-        **build_ranking(prep, insiders),
+        **build_ranking(prep, insiders, traders),
     }
     summary = spectrum_summary(traders, prep)
     if summary is not None:

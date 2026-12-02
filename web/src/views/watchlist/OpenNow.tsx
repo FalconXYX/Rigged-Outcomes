@@ -1,21 +1,34 @@
-import { Fragment, type CSSProperties } from "react";
+import { Fragment } from "react";
 import type { OpenCard, OpenData } from "../../types";
 import { fmtDate, fmtDay, fmtDayAt, fmtInt, fmtStamp, torontoDay } from "../../lib/format";
 import { closeSheet, useQuery } from "../../lib/router";
-import { Chevron, MoreButton, NewsList, Panel, colsFor, ms, openPanel, panelId, plural } from "./shared";
+import {
+  COLS,
+  Chevron,
+  FewNote,
+  FillCells,
+  MoreButton,
+  NewsList,
+  Panel,
+  ms,
+  openPanel,
+  panelId,
+  plural,
+} from "./shared";
 import { CardWatch, WatchControl } from "./controls";
 
 // "Open now": markets still open where a few people will know the answer
 // before the public, and this week's news shows them moving toward it
-// (watchlist/opennow.py → open.json, served by the API). The latest list's 3-5 cards, in the
-// closed cards' grid, each under the section's indigo rule: the plain
-// question, the headline that put it on the list as a quote (a dated card
-// with no headline shows its date there instead: when the answer comes out
-// and why it is already decided), who knows first, and at the foot "Details"
-// and "Watch this market" (controls.tsx). No checks, counts, prices, odds or
-// red on them (red is the closed list's "Potential case"). "Details" opens
-// the rest in a panel of its own under the row (shared.tsx); `?open=` holds
-// which card is open across both sections, so only one ever is.
+// (watchlist/opennow.py → open.json, served by the API). The latest list's
+// cards (at most 3), in the closed cards' grid, each under the section's
+// indigo rule: Polymarket's question, the headline that put it on the list
+// as a quote (a dated card with no headline shows its date there instead:
+// when the answer comes out and why it is already decided), who knows
+// first, and at the foot "Details" and "Watch this market" (controls.tsx).
+// No checks, counts, prices, odds or red on them (red is the closed list's
+// "Potential case"). "Details" opens the rest in a panel of its own under
+// the row (shared.tsx); `?open=` holds which card is open across both
+// sections, so only one ever is.
 
 /** A string's FNV-1a hash in base 36: a short, stable id from a story key. */
 function hash(s: string): string {
@@ -182,9 +195,8 @@ const norm = (q: string) => q.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
  * this kind is watched, the other side if a headline denies the step; under
  * them since when it is listed, Polymarket and "Watch this market"
  * (controls.tsx) on a line of its own. On the right the recent news as a
- * plain list, folded when long, the card's headline always shown (the last
- * 14 days, plus every step, which on a gone-quiet card can be up to 21 days
- * old), and whether the answer is reported out yet.
+ * plain list, folded when long, the card's headline always shown, and
+ * whether the answer is reported out yet.
  */
 function Details({ c, day }: { c: OpenCard; day: string }) {
   const k = openKey(c);
@@ -271,65 +283,65 @@ function HowPicked({ data }: { data: OpenData }) {
       </summary>
       <p>
         Polymarket markets with at least ${fmtInt(r.min_volume)} traded whose answer a few people learn before the public
-        (no games, prices, weather, elections, public counts, mention markets or scheduled releases). A market is listed
-        when headlines from the last 7 days show those people taking a concrete step toward the answer, such as talks or a
-        search for a candidate, as read by a model that never sees prices or trading. One of the {fmtInt(r.per_day)} places goes to a market whose
-        last step is {fmtInt(r.fresh_days + 1)} to {fmtInt(r.live_days)} days old, and one to an answer decided in advance
-        that comes out within {plural(r.dated_days, "day")}. A market leaves the list once its answer is public, which
-        includes the game, film, show, album or book it is about coming out.
+        (no games, prices, weather, elections, public counts, mention markets or scheduled releases). A market qualifies
+        when a news agency, a national outlet or two outlets within three days report those people taking a concrete
+        step toward the answer in the last {plural(r.live_days, "day")}, such as talks or a search for a candidate, as
+        read by a model that never sees prices or trading. The best {fmtInt(Math.min(r.per_day, COLS))} are shown, one
+        card per story, and one place can
+        go to an answer decided in advance that comes out within {plural(r.dated_days, "day")}. A market leaves the list
+        once its answer is public, which includes the game, film, show, album or book it is about coming out.
       </p>
     </details>
   );
 }
 
-/** The ghost cards' places, by distance from the one with the message: narrower screens keep the nearest. */
-const ghostPos = (i: number, m: number) => (i === m ? "msg" : i === m - 1 ? "prev" : i === m + 1 ? "next" : "far");
+/** The ghost cards, the message in the middle: narrower screens keep it and the one after it. */
+const GHOSTS = ["prev", "msg", "next"] as const;
 
 /**
- * No list to show: ghost cards in the open cards' shape and the closed cards'
- * columns (a label, a question, the headline row, the sentence), still and
- * faint, the middle one saying why. Nothing in them is data.
+ * No list to show: three ghost cards in the open cards' shape (a question,
+ * the headline row, the sentence), still and faint, the middle one saying
+ * why. Nothing in them is data.
  */
-function Ghosts({ cols, msg }: { cols: number; msg: string }) {
-  const m = Math.floor((cols - 1) / 2);
+function Ghosts({ msg }: { msg: string }) {
   return (
-    <div className="wl-ghosts" data-many={cols >= 4 || undefined} style={{ "--cols": cols } as CSSProperties}>
-      {Array.from({ length: cols }, (_, i) => {
-        const pos = ghostPos(i, m);
-        return (
-          <div key={i} className="wl-ghost" data-pos={pos} aria-hidden={pos !== "msg" || undefined}>
-            {pos === "msg" ? (
-              <p className="wl-ghost-head wl-ghost-msg">{msg}</p>
-            ) : (
-              <span className="wl-ghost-head">
-                <span className="wl-bone" data-w="xs" />
-                <span className="wl-bone" data-w="l" />
-              </span>
-            )}
-            <span className="wl-ghost-line" aria-hidden>
+    <div className="wl-ghosts">
+      {GHOSTS.map((pos) => (
+        <div key={pos} className="wl-ghost" data-pos={pos} aria-hidden={pos !== "msg" || undefined}>
+          {pos === "msg" ? (
+            <p className="wl-ghost-head wl-ghost-msg">{msg}</p>
+          ) : (
+            <span className="wl-ghost-head">
               <span className="wl-bone" data-w="xs" />
-              <span className="wl-bone" data-w="m" />
-            </span>
-            <span className="wl-ghost-who" aria-hidden>
               <span className="wl-bone" data-w="l" />
-              <span className="wl-bone" data-w="s" />
             </span>
-          </div>
-        );
-      })}
+          )}
+          <span className="wl-ghost-line" aria-hidden>
+            <span className="wl-bone" data-w="xs" />
+            <span className="wl-bone" data-w="m" />
+          </span>
+          <span className="wl-ghost-who" aria-hidden>
+            <span className="wl-bone" data-w="l" />
+            <span className="wl-bone" data-w="s" />
+          </span>
+        </div>
+      ))}
     </div>
   );
 }
 
 /**
  * The open section. `data`: undefined while loading, null when there is no
- * list yet (a quiet placeholder holds the place). `cols`: the closed cards'
- * columns, which the placeholder's ghosts take.
+ * list yet (a quiet placeholder holds the place).
  */
-export function OpenNow({ data, cols }: { data: OpenData | null | undefined; cols: number }) {
+export function OpenNow({ data }: { data: OpenData | null | undefined }) {
   const query = useQuery();
   const day = data?.days[0];
-  const n = day?.cards.length ?? 0;
+  // 3 at most on screen, whatever a list holds (one published before the cap, or the copy this browser kept)
+  const cards = day?.cards.slice(0, COLS) ?? [];
+  const n = cards.length;
+  // the new cards among those shown (a list from before the cap counted its five places' new ones), as open_doc does
+  const fresh = day ? Math.min(day.new_today, cards.filter((c) => c.label === "new").length) : 0;
   // missed today's run: the pipeline said so, or no run since yesterday's
   const stale = !!day && (day.status === "not updated today" || Date.now() - ms(day.run_at) > STALE_MS);
   const lastRun = data?.days.find((d) => d.status === "updated")?.run_at ?? day?.run_at;
@@ -359,7 +371,7 @@ export function OpenNow({ data, cols }: { data: OpenData | null | undefined; col
               </li>
               {!stale && (
                 <li>
-                  <b>{fmtInt(day.new_today)}</b> new {current ? "today" : `on ${onDay(day.day, day.day)}`}
+                  <b>{fmtInt(fresh)}</b> new {current ? "today" : `on ${onDay(day.day, day.day)}`}
                 </li>
               )}
               <li>Updated {fmtStamp(stale ? (lastRun ?? day.run_at) : day.run_at)}</li>
@@ -373,13 +385,13 @@ export function OpenNow({ data, cols }: { data: OpenData | null | undefined; col
       )}
 
       {data === null || (data && !day) ? (
-        <Ghosts cols={cols} msg="Open markets worth watching will appear here." />
+        <Ghosts msg="Open markets worth watching will appear here." />
       ) : day && n === 0 ? (
-        <Ghosts cols={cols} msg={none} />
+        <Ghosts msg={none} />
       ) : (
         day && (
-          <div className="cl-cards" data-many={n >= 4 || undefined} style={{ "--cols": colsFor(n) } as CSSProperties}>
-            {day.cards.map((c) => {
+          <div className="cl-cards">
+            {cards.map((c) => {
               const open = query.open === openKey(c);
               return (
                 <Fragment key={c.id}>
@@ -389,20 +401,12 @@ export function OpenNow({ data, cols }: { data: OpenData | null | undefined; col
               );
             })}
             {/* a short row: its empty columns say why, the first in words */}
-            {Array.from({ length: colsFor(n) - n }, (_, i) => (
-              <div key={`fill-${i}`} className="op-fill" aria-hidden={i > 0 || undefined}>
-                {i === 0 && <p>{few}</p>}
-              </div>
-            ))}
+            <FillCells n={n} why={few} />
           </div>
         )
       )}
 
-      {data && day && n > 0 && n < data.rules.at_least && (
-        <p className="op-few" data-fill={colsFor(n) > n || undefined}>
-          {few}
-        </p>
-      )}
+      {data && day && n > 0 && n < COLS && <FewNote why={few} />}
 
       {data && day && <HowPicked data={data} />}
     </section>

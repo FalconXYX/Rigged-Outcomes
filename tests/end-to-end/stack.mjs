@@ -22,11 +22,17 @@
 // (py/sitecustomize.py). With --scores the step function also gets WALLET_SCORES=on (an add goes on to the wallet
 // rubric's wallets.score) and the Decisions API stand-in's mode file, <state>/gemini-mode, starting at the mode
 // given (answer, quota, busy or fallback, then any of the switches polymarket and refuse; a scenario changes it
-// with stack.gemini("answer refuse")).
+// with stack.gemini("answer refuse")). Every stack's Python also gets the Gemini stand-in's models file,
+// <state>/models.txt, empty at start (every model request gets today's 429 "per day"): a scenario has a model answer
+// Open now's check and prompts in a mode of its own with stack.models({"gemma-4-31b-it": "busy",
+// "gemini-3.5-flash-lite": "free"}) (free, busy, slow N, free-for N, refused or quota), read on the next call.
+// --named files each seeded Open now card's event with a person's names (seed.py --named), so a daily run has step
+// readings and "already out" checks to ask.
 //
 //   node tests/end-to-end/stack.mjs --port-base 9500 [--state DIR] [--bot-fail] [--daily] [--no-cron]
 //                                   [--picks N] [--cards N] [--big N] [--crowd N] [--min DOLLARS] [--days N] [--max-s S]
-//                                   [--open-days-ago N] [--scores answer|quota|busy|fallback] [--quiet] [--keep]
+//                                   [--open-days-ago N] [--unlikely] [--named] [--scores answer|quota|busy|fallback]
+//                                   [--quiet] [--keep]
 //
 // stays up until Ctrl-C. Scenarios import startStack() instead.
 
@@ -59,11 +65,38 @@ function modeLine(spec) {
   return [mode, ...switches].join(" ");
 }
 
-/** The mode file written whole (a call reading it never sees it half written). */
+/** A mode file (the Decisions stand-in's, the models file) written whole (a call reading it never sees it half written). */
 function writeMode(file, line) {
   writeFileSync(`${file}.tmp`, `${line}\n`);
   renameSync(`${file}.tmp`, file);
 }
+
+/**
+ * The Gemini stand-in's per-model modes (py/sitecustomize.py's models file), for Open now's check that its model is
+ * free and its three prompts; slow and free-for take a number (seconds; prompts).
+ */
+export const MODEL_MODES = ["free", "busy", "slow", "free-for", "refused", "quota"];
+
+/**
+ * The models file's lines for {model: "mode [N]"} ("gemma-4-31b-it busy", "gemma-4-31b-it free-for 2"), or an error
+ * naming what is wrong with one.
+ */
+export function modelLines(spec) {
+  const lines = [];
+  for (const [model, value] of Object.entries(spec ?? {})) {
+    if (!/^[A-Za-z0-9_.:/-]+$/.test(model)) throw new Error(`"${model}" is not a model name`);
+    const [mode, n, ...rest] = String(value).trim().toLowerCase().split(/\s+/);
+    if (!MODEL_MODES.includes(mode)) throw new Error(`${model}'s mode must be one of ${MODEL_MODES.join(", ")} (got "${value}")`);
+    const counted = mode === "slow" || mode === "free-for";
+    if (counted && !(n !== undefined && n !== "" && Number.isFinite(Number(n)) && Number(n) >= 0)) throw new Error(`${model}: "${mode}" takes a number (got "${value}")`);
+    if ((!counted && n !== undefined) || rest.length) throw new Error(`${model}: one mode${counted ? " and its number" : ""} only (got "${value}")`);
+    lines.push(`${model} ${mode}${counted ? ` ${Number(n)}` : ""}`);
+  }
+  return lines;
+}
+
+/** Where the stand-in counts a free-for model's prompts (py/sitecustomize.py _count). */
+const countFile = (modelsFile, model) => `${modelsFile}.count.${model.replace(/[^A-Za-z0-9_.-]/g, "_")}`;
 
 /** SQL that records a day's daily run as done (the stack's start: no full daily run unless asked for). */
 const dailyDone = (day, at) =>
@@ -114,11 +147,12 @@ const dailyAt = (dir) => /"daily_at":\s*"(\d\d:\d\d)"/.exec(readFileSync(join(di
  * Start a stack. Options: portBase (required), state (folder), botFail (Turnstile's always-failing keys), daily
  * (today's daily run not recorded as done: dailyRun() before the first tick has it made at any hour), cron
  * (default true: fire the trigger every minute), maxS (the step server's per-call limit), seed ({picks, cards,
- * big, crowd, min, days, openDaysAgo} or false), pyEnv (more environment for the step function's Python), scores
+ * big, crowd, min, days, openDaysAgo, unlikely, named} or false), pyEnv (more environment for the step function's Python), scores
  * (a Decisions stand-in mode: the step function gets WALLET_SCORES=on and the mode file), keep, quiet, log.
  * Returns the stack: its urls, vercel, cron, site, seed, python(), api(), status(), run(), runOf(), waitRun(), clock(),
- * dailyRun(), tick(), devTick(), sql(), stopApi()/startApi(), gemini(mode), geminiCalls(), polymarketCalls() and
- * stop({keepState}). Each stack stops only the processes it started, so several share one node process.
+ * dailyRun(), tick(), devTick(), sql(), stopApi()/startApi(), gemini(mode), models({model: mode}), geminiCalls(),
+ * polymarketCalls() and stop({keepState}). Each stack stops only the processes it started, so several share one
+ * node process.
  */
 export async function startStack(opts) {
   hook();
@@ -149,6 +183,10 @@ export async function startStack(opts) {
   for (const d of Object.values(dirs)) mkdirSync(d, { recursive: true });
   const modeFile = join(state, "gemini-mode");
   if (scores) writeMode(modeFile, scores);
+  // the Gemini stand-in's models file: empty, so every model request gets today's answer until models() says else
+  const modelsFile = join(state, "models.txt");
+  writeFileSync(modelsFile, "");
+  let modelSpec = {};
   const stackLog = join(dirs.logs, "stack.log");
   const print = opts.quiet ? () => {} : (opts.log ?? ((s) => console.log(s)));
   const say = (s) => {
@@ -227,12 +265,14 @@ export async function startStack(opts) {
     worker = await startWorker(workerOpts);
     say(`API ${worker.url} (D1 ${dirs.d1})`);
 
-    // what every Python process of the stack sees: the Gemini stand-in, bytecode and /tmp in the state folder
+    // what every Python process of the stack sees: the Gemini stand-in (and its models file), bytecode and /tmp in
+    // the state folder
     const pyEnv = {
       PYTHONPATH: [opts.pyPath, join(HERE, "py")].filter(Boolean).join(":"),
       PYTHONPYCACHEPREFIX: join(state, "pycache"),
       E2E_STUB: "1",
       E2E_LOG_DIR: dirs.logs,
+      E2E_MODELS_FILE: modelsFile,
       ...(opts.pyEnv ?? {}),
     };
     workspace(dirs.snap, dirs.step, REPO);
@@ -296,6 +336,8 @@ export async function startStack(opts) {
           ...(s.min ? ["--min", String(s.min)] : []),
           ...(s.days ? ["--days", String(s.days)] : []),
           ...(s.openDaysAgo ? ["--open-days-ago", String(s.openDaysAgo)] : []),
+          ...(s.unlikely ? ["--unlikely"] : []),
+          ...(s.named ? ["--named"] : []),
         ],
         { api: false, ws },
       );
@@ -309,7 +351,7 @@ export async function startStack(opts) {
         const res = await python(cmd, { ws });
         if (res.code !== 0) throw new Error(`${cmd.slice(1).join(" ")} failed:\n${res.out.slice(-2000)}`);
       }
-      say(`seeded ${seed.picks.length} closed pick(s) and ${seed.cards.length} open card(s) in ${secs(t)} s: ${seed.picks.map((p) => p.slug).join(", ")}`);
+      say(`seeded ${seed.picks.length} closed pick(s) and ${seed.cards.length} open card(s)${s.named ? " filed with a person's names" : ""} in ${secs(t)} s: ${seed.picks.map((p) => p.slug).join(", ")}`);
     })();
     const [b, og, sd] = await Promise.allSettled([build, originals, seeding]);
     if (b.status === "rejected") throw b.reason;
@@ -425,6 +467,23 @@ export async function startStack(opts) {
       say(`the Decisions stand-in now answers: ${line}`);
     };
 
+    /**
+     * The Gemini stand-in's answers per model from now on ({model: "mode [N]"}: MODEL_MODES), read on its next call:
+     * the models file written whole; a model left out gets today's 429 "per day" again. A free-for model whose line
+     * changed starts counting its prompts again. Returns the file's lines.
+     */
+    const models = (spec) => {
+      const lines = modelLines(spec);
+      const next = Object.fromEntries(lines.map((l) => [l.split(" ")[0], l]));
+      for (const m of new Set([...Object.keys(modelSpec), ...Object.keys(next)])) {
+        if (modelSpec[m] !== next[m]) rmSync(countFile(modelsFile, m), { force: true });
+      }
+      writeMode(modelsFile, lines.join("\n"));
+      modelSpec = next;
+      say(`the Gemini stand-in now answers: ${lines.join(", ") || "every model as by default (429 per day)"}`);
+      return lines;
+    };
+
     /** The Gemini stand-in's calls so far ({kind: "models" | "model" | "decisions", ...}). */
     const geminiCalls = () => {
       const f = join(dirs.logs, "gemini.jsonl");
@@ -464,6 +523,8 @@ export async function startStack(opts) {
       geminiCalls,
       polymarketCalls,
       gemini,
+      models,
+      modelsFile,
       say,
       stop,
     };
@@ -508,6 +569,8 @@ export function stackOptions(args) {
           min: args.min ? Number(args.min) : undefined,
           days: args.days ? Number(args.days) : undefined,
           openDaysAgo: args["open-days-ago"] ? Number(args["open-days-ago"]) : undefined,
+          unlikely: !!args.unlikely,
+          named: !!args.named,
         },
     scores: args.scores === true ? "answer" : args.scores || undefined,
     keep: !!args.keep,

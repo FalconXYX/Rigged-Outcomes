@@ -29,12 +29,14 @@ A Cloudflare Worker queues and schedules the work; a Vercel function does it in 
 
 1. From 04:00, the cron creates the day's `daily` run (15 jobs).
 2. `daily.begin` loads and prunes the state; `watch.check` sends watched markets that closed to the main page.
-3. **Recently closed:** scan closed markets, label them, search the news, judge, then `closed.publish` puts the day's 3 picks.
-4. **Open now:** walk the open markets, name the stories, search, read each for a step and for "already out", then `open.publish` puts the list. A story is a card when the reading marks a step; no one approves it.
+3. **Recently closed:** scan closed markets, label them, search the news, judge, then `closed.publish` puts yesterday's list (up to 3 picks).
+4. **Open now:** walk the open markets, name the stories, search, read each for a step and for "already out", then `open.publish` puts the 3 insider-type stories due soonest; a step moves one up, and no one approves a card.
 5. `daily.end` updates the catalog and reports the run.
 6. When work was left, a `catchup` run from 10:00 finishes the Open now readings.
 
 A run past its deadline starts nothing new; its final jobs publish what is there, so a day always has lists.
+
+Open now's model steps send a tiny test request first and, while the model is busy, retry every 10 minutes without blocking other work. Step readings give up after 2 hours; the catch-up reads them later.
 
 ## Jobs and lanes
 
@@ -52,7 +54,7 @@ A job goes `queued` → `leased` → `done`, `failed` or `cancelled`. Each step 
 |---|---|---|
 | `main` | Every job that saves the state, scans and publishing | One at a time, so saves never race |
 | `news` | Google News searches | One a second; pauses on a run of 429s |
-| `model` | Gemini and Gemma requests | Free-tier spacing; pauses while the model is busy |
+| `model` | Gemini and Gemma requests | Free-tier spacing; pauses while a model is busy (Open now's waits don't) |
 | `add` | Adding markets | An add never waits for the daily run |
 
 - One live job per lane, and one memory-heavy job across all lanes.
@@ -70,7 +72,7 @@ One Cron Trigger runs every minute. Each tick works out Toronto time and does wh
 | Every minute | The watchdog: expired leases, run deadlines, stuck adds, wake-ups |
 | Every 10 minutes | The budget level is recomputed |
 | 03:30 | Old rows are pruned |
-| 04:00 | The daily run (deadline 09:30) |
+| 04:00 | The daily run (deadline 23:00) |
 | 10:00 to 12:00 | A catch-up, only when the daily run left work |
 | Any time | An add starts at once |
 
@@ -121,8 +123,21 @@ One Cron Trigger runs every minute. Each tick works out Toronto time and does wh
 
 ## Run and test it locally
 
-- **Worker:** `npm --prefix worker run dev` serves the API at http://127.0.0.1:8788 on a local database (first-time setup: [`worker/README.md`](../worker/README.md)).
+- **Worker:** `npm --prefix worker run dev` serves the API at http://127.0.0.1:8788 on a local database (first-time setup: the README's [Quick Start](../README.md#quick-start)).
 - **Step function:** `python3 -m backend.dev_server` serves `api/step.py` locally the way Vercel does; point `STEP_URL` in `worker/.dev.vars` at it.
 - **Quick tests:** `python3 tests/test_<name>.py` for the Python side (seconds) and `npm --prefix worker test` for the Worker (about 15 s).
-- **End to end:** the whole path in a browser, faults included: [`tests/end-to-end/README.md`](../tests/end-to-end/README.md).
+- **End to end:** each scenario below starts its own copy of the stack (the Worker with its own D1 and cron, the step function, the built site, real Polymarket markets) and clicks through it in a browser. Run `node tests/end-to-end/scenarios/<file>`, side by side, one process per `--only` group; each stops after `E2E_CAP_MIN` minutes (default 60). They need playwright-core with Chromium.
 - No test calls Gemini, deploys, reads `.env`, or uses ports 8788 or 5173.
+
+| Scenario | Covers | Time |
+|---|---|---|
+| `smoke.mjs` | One add, until the page reads "On the main page →" | 1 min |
+| `add.mjs` | Adds: main, botfail, faults, daily | 1–10 min a group |
+| `watch.mjs` | "Watch this market" and the daily run adding it | 20 min |
+| `markers.mjs` | Timeline markers (again with `--bot-fail --port-base 9660`) | 2 min |
+| `lists.mjs` | Recently closed, in Toronto time | 10 min |
+| `schedule.mjs` | 04:00 Toronto, daylight saving, the catch-up, the budget | 4 min |
+| `score.mjs` | Insider scores: main, concurrency, quota, busy, killed, fallback, daily, large, faults | 0.5–13 min a group |
+| `wait.mjs` | Open now waiting for a free model: later, partway, allday, names, refused | 20–45 min a group |
+
+`node tests/end-to-end/stack.mjs --port-base 9700` starts a stack to click around in by hand.

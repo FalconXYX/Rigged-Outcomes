@@ -4,15 +4,16 @@ watchlist — the two lists on the site's Watchlist page (#/watchlist).
 The site's lists, published to the site's data (site:closed.json and
 site:open.json in the database, served by the Worker at /api/data/):
 
-  upsets   the Recently closed list (closed.json): each Toronto day's
-           closed markets worth a look as possible insider cases, 3 a day,
-           from word rules (kinds), AI labels (ai) and a check against the
-           news (judge).
+  upsets   the Recently closed list (closed.json): each day's list, the
+           best 3 at most of the markets that closed on that Toronto day
+           worth a look as possible insider cases, from word rules
+           (kinds), AI labels (ai) and a check against the news (judge).
   judge    that check: a news query per market, Google News headlines
            (news) and a model's verdict. No prices, trades or wallets.
-  opennow  the Open now list (open.json): open markets where a few people
-           will know the answer first and the news shows them moving
-           toward it.
+  opennow  the Open now list (open.json): each day, the 3 open markets
+           whose answer a few people will know before the public (the
+           user's kinds) and that end soonest; a step in this week's news
+           moves one up, and none is needed.
 
 The daily run that makes them (docs/BACKEND.md): queued jobs in the
 Worker's D1 database, run in steps on Vercel from 04:00 Toronto time:
@@ -44,7 +45,7 @@ Layers, bottom up (each imports only the ones above it):
            weather), resolution, event grouping, main-market choice, the
            open pool, series keys. No network.
   store    sqlite: AI labels, the closed list's checks, the open list's
-           pool, filings, readings, days, cards and reviews, meta.
+           pool, filings, readings, days and cards, meta.
   net      every Polymarket call the watchlist makes, behind one token
            bucket per endpoint family (<= 40 % of the documented limits):
            the open-event walk and the closed-market window.

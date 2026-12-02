@@ -11,7 +11,21 @@ featured cases), the filing of the review's corrected examples (the
 approved open-list proposal (2026-11-13)), the dated place, the odds and
 betting headline filter, step and leak words, source ranks, the word-for-word copy check, the card sentences
 (the proposal's own five cards; no sentence ever says "bet"), and that
-watchlist.upsets still uses the same rules.
+watchlist.upsets still uses the same rules. The 2026-11-26 fixes: a
+blockade lifted is a decision (filed before the strike rule), crypto
+headlines need the project acting and a token word, one outcome of an
+event must be named, election plurals and who becomes a mayor or prime
+minister, more public counts, "continues" only for continuation phrases,
+a streamer finishing a game left out, and the kind ranks. The three
+places: their rules, how strong a source is (the national trade press,
+the known repost aggregators, by the names Google News gives them, ABC's
+feed title being ABC News, the deciders' own words on the record) and
+the story-family vocabulary (countries and demonyms, Polymarket's tags
+with categories left out, the US and its President never a family).
+"Stay" or "remains" alone (a song, a noun, a quoted title) is no
+continuation phrase. A count over a period ("Number of North Korea
+Missile Tests in November 2026?") is a public count for both lists, never
+a level, a rank, or one decision or test within a month (2026-11-30).
 """
 import os
 import re
@@ -659,6 +673,13 @@ def test_odds_and_betting_headlines():
                            "Anadolu Agency"),
                           ("Marco Rubio Reportedly Considers Resigning as Secretary of State", "BetaNews")):
         assert not K.is_odds(title, source), title
+    # a percentage chance is odds even where a bare percentage stays (the closed list's judge, percent=False)
+    for title in ("Traders now see a 70% chance Trump fires Powell", "Markets price in 85% probability of a December cut",
+                  "Chance of a Fed cut rises to 70 percent", "A 60 per cent likelihood of a deal, analysts say"):
+        assert K.is_odds(title, "Reuters", percent=False), title
+    for title in ("Acme cuts prices 20%", "Banxico cuts its rate 25 basis points, a 4% fall since May",
+                  "US to take 10% stake in Intel"):
+        assert not K.is_odds(title, "Reuters", percent=False), title
 
 
 def test_step_and_leak_words():
@@ -666,6 +687,12 @@ def test_step_and_leak_words():
     assert K.has_step_words("Variational launches on mainnet ahead of $VAR token event")
     assert K.has_step_words("Stripe, Advent negotiate higher PayPal bid after $53 billion offer rejected")
     assert not K.has_step_words("Lutnick's longtime friendship with Trump may not save him")
+    # a no against a step orders a headline the same way (2026-11-29: CNN's rebuff was cut by the 12-headline cap)
+    for t in ("Israeli leadership rival Eisenkot rebuffs Netanyahu's power-sharing plan",
+              "Eisenkot rules out further talks with Netanyahu on forming unity government: Report",
+              "Globex rejects Acme's offer", "Jane Doe turns down Acme job", "Acme denies plans to sell"):
+        assert K.has_against_words(t), t
+    assert not K.has_against_words("Netanyahu offers Eisenkot first turn as PM in unity government")
     assert K.is_leak("White House discussing Howard Lutnick's future as Commerce secretary, people familiar say")
     assert K.is_leak("SpaceX and Tesla Talks on Record Merger Are Said to Progress")
     assert K.is_leak("EXCLUSIVE: US strikes on Iran could target individual leaders, officials say")
@@ -738,6 +765,249 @@ def test_headline_must_name_the_story():
     assert K.names_subject("DISCORD FILES FOR IPO", {"subject": "Discord"})
     # a kind that names who acts needs no outcome word
     assert "require" not in K.match_names("us_official", {"subject": "Howard Lutnick", "post": "the Commerce Department"})
+
+
+def test_a_blockade_lifted_is_a_decision_not_a_strike():
+    # "Iran blockade lifted before Iran-Oman Hormuz agreement?" resolves on the US government announcing the end
+    # of its blockade: filed as an order (the US decides), before the rule that reads "blockade" as a strike
+    for t in ("Iran blockade lifted before Iran-Oman Hormuz agreement?", "Iran blockade lifted before US x Iran ceasefire ends?",
+              "US announces end of Iranian blockade by...?", "Will the US lift its blockade of Iran by December 31?",
+              "Will the naval blockade of Venezuela end by...?"):
+        f = _filed(t)
+        assert (f.kind, f.group, f.place) == ("emergency_measure", 1, "any_day"), (t, f)
+    # imposing a blockade is still military action
+    for t, q in (("China blockades Taiwan by...?", "Will China blockade Taiwan by December 31, 2026?"),
+                 ("Will the US blockade Cuba by...?", "Will the US blockade Cuba by December 31?")):
+        assert _filed(t, q).kind == "planned_strike_or_op", t
+
+
+def test_counter_strike_is_a_game_not_a_strike():
+    # "Counter-Strike 2" read as a strike filed the Esports Game of the Year as planned_strike_or_op (2026-11-29); it
+    # is The Game Awards' jury prize, and a military counter-strike is still a strike
+    for t in ("Will Counter-Strike 2 Win the 2026 Esports Game of the Year Award?",
+              "Will Counter Strike 2 win Esports Game of the Year?"):
+        f = _filed(t)
+        assert (f.kind, f.place) == ("jury_prize", "dated"), (t, f)
+    assert _filed("Will Counter-Strike: Global Offensive return?").kind != "planned_strike_or_op"
+    for t in ("Will Iran launch a counter-strike on Israel by December 31?", "US strikes Iran by February 28, 2026?",
+              "Saudi coalition strike in Yemen on November 18?", "Israel counter strike on Iran by November 30?"):
+        assert _filed(t).kind == "planned_strike_or_op", t
+    assert _filed("The Game Awards 2026: Game of the Year").kind == "jury_prize"
+
+
+def test_crypto_headlines_need_the_project_acting_and_a_token_word():
+    base = K.match_names("token_launch_or_airdrop", {"subject": "Base", "short": "Base"},
+                         "Will Base launch a token by December 31, 2026?")
+    # other projects launching on Base are not Base's token news (the cards of Nov 24-25)
+    for t in ("INJ Goes Live on Base with Aero and Seven Launch Partners", "Gotchi Battler Sets December 5 Launch on Base",
+              "Sjuul Follings: AX1 token launches through Clanker on Base", "Airdrop hunters flock to Base",
+              "Base network sets a record for daily transactions"):
+        assert not K.names_subject(t, base), t
+    for t in ("Base Explores a Potential Token Without Committing to an Immediate Launch",
+              "Coinbase's Base weighs a native token, Jesse Pollak says", "Base TGE date set for January"):
+        assert K.names_subject(t, base), t
+    coin = K.match_names("company_stablecoin_or_coin", {"subject": "Amazon", "what": "a stablecoin"})
+    assert K.names_subject("Amazon weighs launching a stablecoin for its stores", coin)
+    assert not K.names_subject("Stablecoin issuer Circle partners with Amazon", coin)
+    listing = K.match_names("exchange_listing", {"subject": "Extended", "other": "Binance"})
+    assert K.names_subject("Binance to list Extended after its TGE", listing)
+    assert not K.names_subject("Extended rallies as traders pile in", listing)
+    # other kinds keep the plain test
+    assert K.names_subject("Gotchi Battler Sets December 5 Launch on Base",
+                           K.match_names("ipo_filing", {"subject": "Base"}))
+
+
+def test_one_outcome_must_be_named():
+    huang = {"subject": "Jensen Huang", "short": "Huang", "outcome": ["Jensen Huang", "Huang"]}
+    assert K.names_subject("Trump floats Huang pardon as Justice Department ducks questions", huang)
+    assert not K.names_subject("Trump says Diddy pardon is not on the table", huang)
+    # a story the model has not named yet: its outcome's own name is all it needs, and all it has
+    unnamed = {"outcome": ["Jensen Huang"]}
+    assert K.names_subject("Trump says he would be willing to pardon Jensen Huang", unnamed)
+    assert not K.names_subject("Trump floats Huang pardon", unnamed) and not K.names_outcome("Trump pardons", unnamed)
+    # a named story still needs its subject: the exchange alone is not the project's listing
+    ext = dict(K.match_names("exchange_listing", {"subject": "Extended", "other": "Binance"}), outcome=["Binance"])
+    assert not K.names_subject("Binance lists three new tokens", ext)
+    assert K.names_subject("Binance to list Extended token", ext)
+    # a long outcome name counts when its long words are all there; a one-word name keeps the capitals rule
+    term = {"outcome": ["1+ Year Enrichment Moratorium"]}
+    assert K.names_outcome("US and Iran near a deal on a one-year enrichment moratorium", term)
+    assert not K.names_outcome("US and Iran near a deal on uranium", term)
+    assert K.names_outcome("Ramp files for an IPO", {"outcome": ["Ramp"]})
+    assert not K.names_outcome("Factories ramp up output", {"outcome": ["Ramp"]})
+    assert K.names_outcome("anything at all", {}) and K.names_outcome("anything", None)
+
+
+def test_elections_plurals_and_who_becomes_mayor_or_prime_minister():
+    for q in ("Will the Democrats win the 2026 midterm elections?", "Will the Republican Party hold exactly 45 Senate seats?",
+              "How many House seats will the Democrats win?", "Next Mayor of Los Angeles?", "Next Premier of Ontario?",
+              "Next Prime Minister of Japan?", "Who will become prime minister of Thailand?",
+              "Taipei Mayor Election Winner", "Will Ramaswamy win the Ohio primaries?", "Georgia Senate runoffs 2026?"):
+        assert K.ELECTION.search(q), q
+        assert K.closed_exclusion(q) == "election or vote", q
+    # a leader leaving office or charged is not an election: both lists keep it
+    for q in ("Will Netanyahu be out as Prime Minister by December 31?", "Starmer out as PM by...?",
+              "Will NYC Mayor Zohran Mamdani resign by...?", "Next Israeli Minister of Defense?",
+              "Will Arsenal win the 2026-27 English Premier League (EPL) Championship?") + FEATURED:
+        assert not K.ELECTION.search(q), q
+    assert _filed("Next Israeli Minister of Defense?").kind == "personnel_pick"
+
+
+def test_more_public_counts():
+    for q in ("Will Trump's approval rating hit 36% in 2026?",
+              'Will "Ebenezer" score at least 50 on the Rotten Tomatoes Tomatometer?',
+              "Will 'Wake Up Dead Man' be the top global Netflix movie this week?",
+              "Will Frankenstein top the streaming charts in November?",
+              "Will GTA VI first week sales exceed 25 million copies?",
+              "Will OpenRouter process 240T or more tokens the week of November 16?",
+              "Will Gemini Hydrogen debut with an HLE-Diamond score of 50% or higher?",
+              "Will Kimi K3.1 Pro debut at a score of at least 1470 by June 30, 2027?",
+              "Will Grok 5 top the LMArena leaderboard by December 31?", "Will Ludwig finish GTA VI by November 25?"):
+        assert K.PUBLIC_COUNT.search(q), q
+        assert K.closed_exclusion(q).startswith("counted"), q
+    for q in ("Will 1win launch a token by October 31, 2026?", "Gemini Carbon released by October 31, 2026?",
+              "Will Netflix acquire Warner Bros. Discovery by...?", "Tesla and SpaceX merger officially announced by Dec 31?",
+              "Will Jason or Lucia die in GTA VI?", "Will HLE be number 1 on the end of year Global Power Rankings?",
+              "Next Claude Opus (5.6+) released by November 30?") + FEATURED:
+        assert not K.PUBLIC_COUNT.search(q), q
+
+
+def test_a_count_over_a_period_is_a_public_count():
+    # Nov 29: "Number of North Korea Missile Tests in November 2026?" (its markets "exactly 2 tests") was a
+    # weapons_test candidate at rank 12 of Open now: a count over a month builds up in public, each test reported as
+    # it happens. The rule reads a question or title that opens "Number of ... in <a period>" (or "# of ..."); the
+    # closed list and the open pool both read it (kinds.closed_exclusion)
+    nk = "Number of North Korea Missile Tests in November 2026?"
+    for q, title in (("Will there be exactly 2 North Korea tests in November 2026?", nk),
+                     ("Will there be 4 or more North Korea tests in November 2026?", nk),
+                     ("Will there be fewer than 3 ChatGPT outages in November 2026?",
+                      "# of ChatGPT Outage Days in November 2026?"),
+                     ("Number of Trump executive orders in 2026: 200 or more?", ""),
+                     ("Will Trump sign 10 or more executive orders this week?", "Number of executive orders signed this week?"),
+                     ("Will there be exactly 3 strikes during Q1 2027?", "The number of US strikes on Yemen during Q1 2027?"),
+                     ("Will 2 or more ships be seized by December 31?", "Number of ships Iran seizes by December 31?")):
+        assert K.closed_exclusion(q, title).startswith("counted"), (q, title)
+        assert up.closed_reason(q, title).startswith("counted"), (q, title)
+    # not a count over a period: a level ("the number of troops"), a rank ("number 1"), "number one", one decision
+    # or one test within a month, the featured cases
+    for q, title in (("Will the number of US troops in Germany fall below 30,000 in 2026?", "US troops in Germany"),
+                     ("Will HLE be number 1 on the end of year Global Power Rankings?", ""),
+                     ("Number one pick in the 2027 NFL draft?", ""),
+                     ("Will North Korea conduct a nuclear test in November 2026?", "North Korea nuclear test in 2026?"),
+                     ("Will Trump pardon Jane Roe in November?", "Who will Trump pardon in 2026?"),
+                     ("Will the number of countries recognizing Palestine reach 160 by 2027?", ""),
+                     ("Will Netflix acquire Warner Bros. Discovery by...?", "Number of the Beast remake announced?")) + \
+            tuple((q, "") for q in FEATURED):
+        assert K.closed_exclusion(q, title) is None, (q, title)
+
+
+def test_continues_is_a_continuation_phrase():
+    for q in ("US x Iran ceasefire continues through November 8?", "Will Netanyahu remain prime minister through 2026?",
+              "Will Powell stay in office as Fed chair through May?", "Will the Israel x Hamas ceasefire hold through December 31?",
+              "Strait of Hormuz remains closed through November 30?", "Will there be no next Google Gemini Pro model release by November 1, 2026?"):
+        assert K.happened_side(q) == "no", q
+    # bare "hold", "keep" and "still" happen on a Yes (the closed list's Nov 18 Senate-seats candidate)
+    for q in ("Will Trump hold a press conference by November 30?", "Will the Republican Party hold exactly 45 Senate seats?",
+              "Will Apple keep the iPhone 18 under $1,000?", "Will Trump still attend the G20?", "Maduro out by January 31, 2026?"):
+        assert K.happened_side(q) == "yes", q
+    # only the phrases: "stays" or "remains" in office, in power, as a role, through or until a date, open, closed or
+    # in place; "continues" through, until or past. A song called "Stay", "the remains of" and a quoted title are none
+    for q in ("Will Zelensky remain president of Ukraine until 2027?", "Will Starmer stay as prime minister?",
+              "Will the government stay open through November 30?", "Will the ceasefire continue past December 1?",
+              "Will Trump remain in power?", "Will the embargo remain in place until March?"):
+        assert K.happened_side(q) == "no", q
+    for q in ('Will "Stay" be the first song at the Super Bowl halftime show?', "Will Stay be the first song played?",
+              "Will the remains of Amelia Earhart be found by December 31?", "Will Trump continue to post on Truth Social?",
+              'Will "The Situation Remains Open Through 2026" win Best Album?'):
+        assert K.happened_side(q) == "yes", q
+
+
+def test_a_streamer_finishing_a_game_is_not_a_finished_work():
+    # settled on a public livestream anyone can watch: left out, never the dated finished_content
+    for t in ("Will Ludwig finish GTA VI by November 25?", "TheBurntPeanut finishes GTA VI by...?",
+              "Will Jynxzi beat GTA 6 by December 1?", "ohnePixel completes GTA VI by...?"):
+        f = _filed(t)
+        assert f.how == "excluded" and f.kind == "builds up in public", (t, f)
+    for t in ("Will Jason or Lucia die in GTA VI?", 'Will "Mo Bamba" by Sheck Wes be on the radio in GTA VI at launch?'):
+        assert (_filed(t).kind, _filed(t).place) == ("finished_content", "dated"), t
+
+
+def test_kind_ranks():
+    # the user's insider-prone kinds first, whatever their group (a court ruling or a charge is group 2); crypto last
+    assert K.CORE_KINDS <= set(K.KINDS) and K.CRYPTO_KINDS <= set(K.KINDS) and not K.CORE_KINDS & K.CRYPTO_KINDS
+    assert {_filed(q).kind for q in FEATURED} <= K.CORE_KINDS
+    for kind in ("court_ruling", "charge_or_arrest", "pardon_or_release", "merger_acquisition", "personnel_pick",
+                 "us_official", "planned_strike_or_op", "ai_model_release", "jury_prize", "show_setlist"):
+        assert K.kind_rank(kind) == 0, kind
+    assert K.group_of("court_ruling") == K.group_of("charge_or_arrest") == 2
+    for kind in ("token_launch_or_airdrop", "company_stablecoin_or_coin", "exchange_listing"):
+        assert K.kind_rank(kind) == 2, kind
+    for kind in ("ipo_filing", "candidacy_or_party", "bankruptcy_failure", "clash", "space_launch", None):
+        assert K.kind_rank(kind) == 1, kind
+    assert {K.kind_rank(k) for k in K.KINDS} == {0, 1, 2}
+
+
+def test_the_three_places_rules():
+    # the user: "Cap sections at three"; a step this week can take a place, one card per decider
+    assert (K.PER_DAY, K.AT_LEAST, K.LIVE_DAYS, K.FRESH_DAYS, K.DATED_DAYS, K.HELD_BACK_DAYS) == (3, 3, 7, 3, 3, 7)
+    assert K.MAX_PER_DECIDER == 1 and K.CORROBORATE_HOURS == 72
+    for gone in ("FRESH_PLACES", "STAY_DAYS"):                # no place is kept for new steps, a quiet story or a stay
+        assert not hasattr(K, gone), gone
+
+
+def test_how_strong_a_source_is():
+    # the national trade press counts as a national outlet; a tabloid, a regional paper or a blog does not
+    for s in ("CNBC", "The Hollywood Reporter", "Variety", "The Information", "The Times of Israel", "Haaretz"):
+        assert K.source_rank(s) == 1, s
+    for s in ("New York Post", "Kalkine India", "Mediaite", "Times Now", "Android Headlines", "News On AIR"):
+        assert K.source_rank(s) == 2, s
+    # known repost aggregators: a step from one counts only beside a second outlet
+    for s in ("EnergyNow.com", "EnergyNow", "DD News", "AOL", "Yahoo Finance", "Yahoo", "MSN"):
+        assert K.is_aggregator(s), s
+    # ... by the names Google News really gives them, a feed's tagline and a country's site included
+    for s in ("NewsBreak: Local News & Alerts", "AOL.co.uk", "AOL.ca", "Yahoo Sports", "Yahoo Entertainment",
+              "Yahoo News UK", "msn.com", "MSN.com", "MSN UK"):
+        assert K.is_aggregator(s), s
+    # ... and the reposting and retelling sites in the stored headlines of 2026-11-29 (EnergyNow carried three of
+    # Iran-Oman's four steps)
+    for s in ("energynews.pro", "TradingView", "NewsCord", "Big News Network.com", "Inshorts", "BigGo Finance",
+              "finance.biggo.com", "Breakingthenews.net", "EnergyNow.ca"):
+        assert K.is_aggregator(s), s
+    for s in ("ABC News", "Reuters", "Bloomberg", "Crypto Briefing", "MSNBC", "Yahooligans", "Shipping Telegraph",
+              "Energy Voice"):
+        assert not K.is_aggregator(s), s
+    # ABC's feed by its whole title is ABC News, a national outlet (and one outlet with "ABC News", never two)
+    abc = "ABC News - Breaking News, Latest News and Videos"
+    assert not K.is_aggregator(abc) and K.source_rank(abc) == 1 and K.plain_source(abc) == "ABC News"
+    # the deciders' own words on the record; a leak word makes it a report
+    assert K.is_on_record("Trump says he would be willing to pardon Jensen Huang")
+    assert K.is_on_record("Lula confirms he will name a woman to the Supreme Court")
+    assert not K.is_on_record("Israeli officials say strike on Iran was ordered")
+    assert not K.is_on_record("Nvidia Sizes Up Arm CEO Haas in Search for Huang Successor")
+
+
+def test_story_family_vocabulary():
+    # the countries a market's words name, one name each, a demonym as its country; never the US
+    assert K.place_names("Who will attend a round of US-Iran peace talks by December 31?") == {"iran"}
+    assert K.place_names("Next Israeli Minister of Defense?") == {"israel"}
+    assert K.place_names("Saudi Arabia military action against Iran by...?") == {"saudi arabia", "iran"}
+    assert K.place_names("North Korean missile test by...?") == {"north korea"}
+    assert K.place_names("Will the United States strike Venezuela?") == {"venezuela"}
+    assert K.place_names("Will Michael Jordan buy a team?") == set() and K.place_names("Tesla and SpaceX merger") == set()
+    # Polymarket's tags: a topic or a name stays, a category goes (every word a category's), and so does a dated one
+    assert K.tag_names("U.S. x Iran") == {"u.s. x iran", "iran"} and K.tag_names("Iran Ceasefire") == {"iran ceasefire", "iran"}
+    assert K.tag_names("Jensen Huang") == {"jensen huang"} and K.tag_names("South Africa") == {"south africa"}
+    for tag in ("Politics", "Geopolitics", "Middle East", "Peace Deal", "Big Tech", "Trump", "Trump Presidency",
+                "Military Strikes", "2028 Election", "Earn 3.25%", "United States", "Blockade", "Courts",
+                # categories the real pool's tags join unrelated stories by (an arrest, a firing and a release; Kraken's
+                # IPO and a token's listing), 2026-11-26
+                "arrest", "arrested", "Post Election", "exchange", "Crypto Listings", "AI Benchmarks", "deportation",
+                "US House of Representatives", "Department of Justice", "SCOTUS", "Court Cases"):
+        assert K.tag_names(tag) == set(), tag
+    for tag, keys in (("OpenAI", {"openai"}), ("Andrew Tate", {"andrew tate"}), ("Riemann Hypothesis",
+                                                                                  {"riemann hypothesis"})):
+        assert K.tag_names(tag) == keys, tag
+    assert {"us", "the us", "trump", "the president", "the white house"} <= K.GENERIC_NAMES
 
 
 def test_story_merges_and_deciders():

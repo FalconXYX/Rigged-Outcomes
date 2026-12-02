@@ -12,7 +12,7 @@
 //   missed day     the cron silent for a whole day: that day's run is recorded "missed", and the next day's
 //                  starts at 04:00
 //   04:00 Toronto  on the days the clocks change (2027-03-14 and 2027-11-07): nothing at 03:59, the daily run at
-//                  04:00 Toronto with its 09:30 deadline; the newer run cancels the older one still queued
+//                  04:00 Toronto with its 23:00 deadline; the newer run cancels the older one still queued
 //   catch-up       10:00 Toronto: a catch-up only after a daily run that left work, none otherwise
 //
 //   node tests/end-to-end/scenarios/schedule.mjs [--port-base 9580] [--state DIR] [--shots DIR] [--headed]
@@ -148,15 +148,15 @@ try {
     await stack.tick();
     const got = await stack.run(`daily:${day}`);
     const deadline = got?.run.deadline;
-    const want = torontoAt(day, "09:30");
+    const want = torontoAt(day, "23:00");
     const prev = await runState(older);
     notes.push(
-      `${day}: 03:59 Toronto (${new Date((at4 - 60) * 1000).toISOString().slice(11, 16)} by the trigger's UTC) ${early ?? "no run"}; 04:00 Toronto (${new Date(at4 * 1000).toISOString().slice(11, 16)}) ${got?.run.state ?? "no run"}, deadline ${deadline === want ? "09:30 Toronto" : deadline}; the older ${older} ${prev}`,
+      `${day}: 03:59 Toronto (${new Date((at4 - 60) * 1000).toISOString().slice(11, 16)} by the trigger's UTC) ${early ?? "no run"}; 04:00 Toronto (${new Date(at4 * 1000).toISOString().slice(11, 16)}) ${got?.run.state ?? "no run"}, deadline ${deadline === want ? "23:00 Toronto" : deadline}; the older ${older} ${prev}`,
     );
     ok4 &&= early === null && ["queued", "running"].includes(got?.run.state) && deadline === want && prev === "cancelled" && toronto(at4).minutes === 240;
     older = `daily:${day}`;
   }
-  report.row("the daily run starts at 04:00 Toronto, daylight saving included", "nothing at 03:59 Toronto, the day's run at 04:00 Toronto (08:00 UTC in summer time, 09:00 in winter) with a 09:30 deadline; the newer run cancels the older one still queued", notes.join("; "), ok4);
+  report.row("the daily run starts at 04:00 Toronto, daylight saving included", "nothing at 03:59 Toronto, the day's run at 04:00 Toronto (08:00 UTC in summer time, 09:00 in winter) with a 23:00 deadline; the newer run cancels the older one still queued", notes.join("; "), ok4);
 
   // ── the catch-up: only after a run that left work ──
   const withWork = "2027-11-07";

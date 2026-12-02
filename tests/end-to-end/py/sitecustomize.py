@@ -6,8 +6,30 @@ reach:
   Gemini     generativelanguage.googleapis.com is answered here, never sent: the models list (the setup check's
              key check) gets one model; a model request gets 429 "quota per day" (each model is then skipped
              for the rest of the process, so a full run's lists end quickly without model answers), or with
-             E2E_GEMINI=busy 503 "overloaded" (the job's long busy waits). Each call is one line in
-             $E2E_LOG_DIR/gemini.jsonl.
+             E2E_GEMINI=busy 503 "overloaded" (the job's long busy waits; a daily run's Open now then waits for its
+             model until it stops waiting, 22:00 on the Worker's clock), unless the models file below says
+             otherwise. Each call is one line in $E2E_LOG_DIR/gemini.jsonl; a model request's line also has its
+             model, the mode that answered it (null: the answer above), its prompt ("probe", "names", "steps",
+             "out" or "other"), the sha1 of its input (16 hex characters) and worker_at (the Worker's clock while
+             a step runs, backend.outcomes.now()).
+  Models     the file $E2E_MODELS_FILE (stack.mjs: <state>/models.txt, empty at start; stack.models() writes it),
+             read on every call: one line a model, "<model> <mode> [N]". For a model with a line, Open now's
+             check that its model is free (the probe, "Reply with the word ok.") and Open now's three prompts
+             (names, a step reading, "already out") are answered as its mode says; every other request (the
+             closed list's, a label's, the rubric's) and every model with no line get the answer above, so the
+             closed list runs as it always does:
+               free        after FREE_S, a 200 in the Interactions shape: the probe "ok", names {"names": []}, a
+                           step reading "other_event" for each numbered headline, "already out" "none" for each
+                           market
+               busy        503 with Retry-After: 30, "<model> is currently experiencing high demand, ..." (what
+                           Google answered on 2026-11-30)
+               slow N      no answer for min(N, the request's timeout) seconds: then a read timeout when N reaches
+                           the timeout, else the free answer
+               free-for N  free for the first N prompts asked of the model (its probes not counted), then busy,
+                           probes included; the count is <models file>.count.<model>, kept under a lock, since
+                           the step server runs several instance processes
+               refused     403 "API key not valid"
+               quota       the 429 "per day" above, stated outright
   Decisions  the wallet rubric's scorer (POST .../v1beta/decisions) is answered as the file $E2E_GEMINI_MODE_FILE
              says, read on every call (a scenario switches it while its stack runs): its first word is the mode,
                answer    answers made from the facts in the request's input (a fresh wallet that bought hours
@@ -37,6 +59,7 @@ import time
 
 DECIDE_S = 1.0                       # how long the stand-in takes to answer a Decisions request
 FALLBACK_S = 2.0                     # and a fallback request (8 wallets)
+FREE_S = 1.0                         # and a free model (the models file), each request
 
 if os.environ.get("E2E_STUB") == "1":
     try:
@@ -77,16 +100,172 @@ if os.environ.get("E2E_STUB") == "1":
             except OSError:
                 pass
 
-        def _answer(request, status, body):
+        def _answer(request, status, body, headers=None):
             r = requests.models.Response()
             r.status_code = status
             r._content = json.dumps(body).encode()
             r.headers["Content-Type"] = "application/json; charset=UTF-8"
+            r.headers.update(headers or {})
             r.url = request.url
             r.request = request
-            r.reason = {200: "OK", 400: "Bad Request", 429: "Too Many Requests"}.get(status, "Service Unavailable")
+            r.reason = {200: "OK", 400: "Bad Request", 403: "Forbidden",
+                        429: "Too Many Requests"}.get(status, "Service Unavailable")
             r.encoding = "utf-8"
             return r
+
+        def _quota(request):
+            """Today's answer to a model request: 429 "per day" (the model is out for the day)."""
+            return _answer(request, 429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED",
+                                                    "message": "You exceeded your current quota: "
+                                                               "generate_content_free_tier_requests, limit: 0 per day"}})
+
+        # ── the models file: Open now's checks and prompts answered per model ──
+
+        MODEL_MODES = ("free", "busy", "slow", "free-for", "refused", "quota")
+        _PROBE = "Reply with the word ok."            # watchlist/ai.py PROBE_PROMPT
+        _NUMBERED = re.compile(r"^\[(\d+)\] ", re.M)   # a step reading's headlines (opennow._numbered)
+        _MARKET_ID = re.compile(r"^### Market id=(.+?)\s*$", re.M)
+
+        def _models():
+            """{model: (mode, N or None)} from the models file ({} without one), read on every call."""
+            path = os.environ.get("E2E_MODELS_FILE")
+            if not path:
+                return {}
+            try:
+                with open(path, encoding="utf-8") as f:
+                    lines = f.read().splitlines()
+            except OSError:
+                return {}
+            out = {}
+            for line in lines:
+                w = line.split()
+                if len(w) < 2 or w[1].lower() not in MODEL_MODES:
+                    continue
+                try:
+                    n = float(w[2]) if len(w) > 2 else None
+                except ValueError:
+                    continue
+                out[w[0]] = (w[1].lower(), n)
+            return out
+
+        def _prompt_of(text):
+            """Which request an input is: Open now's probe, names, step reading or "already out", else "other"
+            (the labels prompt also has "### Market id=", but starts "You label prediction markets")."""
+            if text.strip() == _PROBE:
+                return "probe"
+            if text.startswith("You fill in names"):
+                return "names"
+            if "\nMarket question: " in text:
+                return "steps"
+            if text.startswith("You read news headlines") and "### Market id=" in text:
+                return "out"
+            return "other"
+
+        def _call(request):
+            """(model, input text) of a model request's JSON body."""
+            try:
+                body = json.loads(request.body or b"{}")
+            except ValueError:
+                body = {}
+            body = body if isinstance(body, dict) else {}
+            text = body.get("input")
+            return str(body.get("model") or ""), text if isinstance(text, str) else json.dumps(text)
+
+        def _fields(request, mode=None):
+            """What a model request's gemini.jsonl line adds: its model, the mode that answered it (None: today's
+            answer), its prompt, the sha1 of its input and the Worker's clock (while a step runs)."""
+            model, text = _call(request)
+            try:
+                from backend.outcomes import now as worker_now     # the step's clock: the Worker's
+                at = worker_now()
+            except Exception:
+                at = None
+            return {"model": model, "mode": mode, "prompt": _prompt_of(text),
+                    "sha1": hashlib.sha1(text.encode("utf-8")).hexdigest()[:16], "worker_at": at}
+
+        def _count(model, take):
+            """The prompts asked of `model` in free-for mode so far (its probes not counted), one more when take:
+            <models file>.count.<model>, under a lock (the step server's instances are processes of their own)."""
+            import fcntl
+            path = f"{os.environ['E2E_MODELS_FILE']}.count.{re.sub(r'[^A-Za-z0-9_.-]', '_', model)}"
+            fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                raw = os.read(fd, 64).decode("ascii", "replace").strip()
+                n = int(raw) if raw.isdigit() else 0
+                if take:
+                    n += 1
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    os.ftruncate(fd, 0)
+                    os.write(fd, str(n).encode("ascii"))
+                return n
+            finally:
+                os.close(fd)                                     # and the lock with it
+
+        def _free(request, model, prompt, text):
+            """A free model's answer, in the Interactions shape (watchlist.ai.output_text reads it)."""
+            if prompt == "probe":
+                out = "ok"
+            elif prompt == "names":
+                out = json.dumps({"names": []})
+            elif prompt == "steps":
+                out = json.dumps({"headlines": [{"n": int(n), "who_acts": "", "what": "", "category": "other_event"}
+                                                for n in _NUMBERED.findall(text)]})
+            else:
+                out = json.dumps({"answers": [{"id": i, "already_out": "none", "already_out_status": "none"}
+                                              for i in _MARKET_ID.findall(text)]})
+            return _answer(request, 200, {"status": "completed", "model": model, "steps": [
+                {"type": "model_output", "content": [{"type": "text", "text": out}]}]})
+
+        def _busy(request, model):
+            return _answer(request, 503, {"error": {"code": 503, "message": (
+                f"{model} is currently experiencing high demand, spikes in demand are usually temporary. "
+                "Please try again later.")}}, headers={"Retry-After": "30"})
+
+        def _by_model(request, kwargs):
+            """The models file's answer to a model request, or None when it has none for it (no line for its
+            model, or a prompt other than Open now's): the request then gets today's answer."""
+            model, text = _call(request)
+            line = _models().get(model)
+            prompt = _prompt_of(text)
+            if line is None or prompt == "other":
+                return None
+            mode, n = line
+            extra, mode_now = {}, mode
+            if mode == "free-for":
+                if prompt == "probe":                         # free while some of the N prompts are left
+                    count = _count(model, take=False)
+                    free = count < (n or 0)
+                else:                                         # this prompt's number: the first N are free
+                    count = _count(model, take=True)
+                    free = count <= (n or 0)
+                extra["count"] = count
+                mode_now = "free" if free else "busy"
+            if mode_now == "slow":
+                timeout = kwargs.get("timeout")
+                if isinstance(timeout, tuple):
+                    timeout = timeout[-1]
+                wait = float(n or 0) if timeout is None else min(float(n or 0), float(timeout))
+                time.sleep(wait)
+                if timeout is not None and float(n or 0) >= float(timeout):
+                    _note("model", request, None, timed_out=round(wait, 1), **_fields(request, mode))
+                    raise requests.exceptions.ReadTimeout(f"e2e: {model} gave no answer within {timeout} s",
+                                                          request=request)
+                _note("model", request, 200, **_fields(request, mode), **extra)
+                return _free(request, model, prompt, text)
+            if mode_now == "free":
+                time.sleep(FREE_S)
+                _note("model", request, 200, **_fields(request, mode), **extra)
+                return _free(request, model, prompt, text)
+            if mode_now == "busy":
+                _note("model", request, 503, **_fields(request, mode), **extra)
+                return _busy(request, model)
+            if mode_now == "refused":
+                _note("model", request, 403, **_fields(request, mode))
+                return _answer(request, 403, {"error": {"code": 403, "message": "API key not valid. Please pass a "
+                                                                                "valid API key."}})
+            _note("model", request, 429, **_fields(request, mode))   # quota: today's answer, stated outright
+            return _quota(request)
 
         # ── the Decisions API stand-in ──
 
@@ -296,7 +475,7 @@ if os.environ.get("E2E_STUB") == "1":
                         row[qid] = {k: (0.6 if k == best else rest) if len(ks) > 1 else 1.0 for k in ks}
                 wallets.append(row)
             time.sleep(FALLBACK_S)
-            _note("model", request, 200, rubric=True, wallets=len(wallets))
+            _note("model", request, 200, rubric=True, wallets=len(wallets), **_fields(request))
             return _answer(request, 200, {"status": "completed", "model": body.get("model"), "steps": [
                 {"type": "model_output", "content": [{"type": "text", "text": json.dumps({"wallets": wallets})}]}]})
 
@@ -315,14 +494,16 @@ if os.environ.get("E2E_STUB") == "1":
                     got = _fallback(request)
                     if got is not None:
                         return got
+                if request.method == "POST":
+                    got = _by_model(request, kwargs)
+                    if got is not None:
+                        return got
                 if os.environ.get("E2E_GEMINI") == "busy":
-                    _note("model", request, 503)
+                    _note("model", request, 503, **_fields(request))
                     return _answer(request, 503, {"error": {"code": 503, "status": "UNAVAILABLE",
                                                             "message": "The model is overloaded. Please try again later."}})
-                _note("model", request, 429)
-                return _answer(request, 429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED",
-                                                        "message": "You exceeded your current quota: "
-                                                                   "generate_content_free_tier_requests, limit: 0 per day"}})
+                _note("model", request, 429, **_fields(request))
+                return _quota(request)
             if host in _POLYMARKET and os.environ.get("E2E_GEMINI_MODE_FILE"):
                 if "polymarket" in _mode()[1]:
                     _pm(request, 503)

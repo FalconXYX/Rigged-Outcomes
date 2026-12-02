@@ -13,7 +13,10 @@ year after a day, date source, a past reveal), the prompt (fallback
 clauses, valuation ladders, version), batching, the client's retry /
 fallback / key handling against a scripted HTTP session (which errors skip
 a model and which do not), the busy streak's long pauses (from a request's
-second try), and label_markets' cache (id + rules sha1, prompt version,
+second try), the client's count of busy failures and a gated client's
+skipped wait after its last try, the probe (one request of a 5-word prompt
+with no retry or wait: free, busy, quota, refused, gone or error, the key
+in no field), and label_markets' cache (id + rules sha1, prompt version,
 refresh, save=False, an id the answer left out, a refused batch split in
 halves). The key is a fake set in the module; a test that
 would reach the network fails instead. Dates are judged against a fixed
@@ -567,6 +570,171 @@ def test_client_gives_up_and_never_leaks_the_key():
         c401 = client([FakeResp(401, {"error": {"message": "API key not valid"}}), batch_reply([])])
         raises(lambda: c401.generate("p"), ai.GeminiError)
         assert len(c401.session.calls) == 1                               # a refused key stops at once
+
+
+class _Tick:
+    """A stand-in for ai's time module: monotonic() moves only when a fake answer takes time; sleep() fails."""
+
+    def __init__(self):
+        self.t = 1000.0
+
+    def monotonic(self):
+        return self.t
+
+    def sleep(self, s):
+        raise AssertionError(f"slept {s} s")
+
+
+def _no_sleep(s):
+    raise AssertionError(f"slept {s} s")
+
+
+def test_a_probe_reads_free_busy_and_the_rest():
+    # one request of the 5-word prompt, no retry and no wait: free on any answer within 30 s, busy on what waiting
+    # may cure, the rest for what it cannot (the daily quota, a refused key, a gone model, a refused request)
+    from watchlist import problems
+    tick = _Tick()
+
+    def after(seconds, resp):
+        def answer(body):
+            tick.t += seconds
+            return resp
+        return answer
+    gone_400 = "models/gemini-3.5-flash-lite is not found for API version v1beta, or is not supported for this method."
+    cases = [
+        (after(1.0, batch_reply([])), "free", 200, None),
+        (after(0.2, FakeResp(200, {"status": "completed", "steps": [{"type": "thought"}]})), "free", 200, None),
+        (after(0.5, FakeResp(503, {"error": {"message": f"high demand key={FAKE_KEY}"}},
+                             headers={"Retry-After": "30"})), "busy", 503, None),
+        (requests.Timeout("slow"), "busy", None, "no answer within 30 s"),
+        (requests.ConnectionError("reset"), "busy", None, None),
+        (FakeResp(408, {"error": {"message": "request timeout"}}), "busy", 408, None),
+        (FakeResp(429, {"error": {"message": "Quota exceeded: requests per minute. Please retry in 3s"}}),
+         "busy", 429, None),
+        (FakeResp(429, {"error": {"message": "Quota exceeded: requests per day"}}), "quota", 429, None),
+        (FakeResp(401, {"error": {"message": "API key not valid"}}), "refused", 401, "API key not valid"),
+        (FakeResp(403, {"error": {"message": "API key not valid. Please pass a valid API key."}}), "refused", 403,
+         None),
+        (FakeResp(404, {"error": {"message": "model not found"}}), "gone", 404, None),
+        (FakeResp(400, {"error": {"message": gone_400}}), "gone", 400, None),
+        (FakeResp(400, {"error": {"message": "Request contains an invalid argument."}}), "error", 400, None),
+    ]
+    noted = []
+    old_time, old_note, old_gone = ai.time, problems.note, set(ai._GONE)
+    ai.time, problems.note = tick, (lambda msg, *a, **k: noted.append(msg))
+    ai._GONE.clear()
+    try:
+        with fake_key():
+            for answer, result, status, why in cases:
+                script = answer if callable(answer) else [answer]
+                c = ai.Client(models=("gemini-3.5-flash-lite", "gemini-3.1-flash-lite"), session=FakeSession(script),
+                              sleep=_no_sleep, min_interval=0)
+                p = c.probe()
+                assert p["result"] == result and p["status"] == status and p["model"] == ai.MODELS[0], (result, p)
+                assert len(c.session.calls) == 1, result                          # one request, no retry
+                call = c.session.calls[0]
+                assert call["json"] == c.body(ai.MODELS[0], ai.PROBE_PROMPT) and call["timeout"] <= 30
+                assert call["url"] == ai.URL and call["headers"] == {"x-goog-api-key": FAKE_KEY}
+                assert FAKE_KEY not in json.dumps(p), p                           # the key is only in the header
+                assert c.stats["probes"] == 1 and c.stats["requests"] == 0 and c.stats["busy"] == 0, c.stats
+                assert c.skip == set()
+                if why is not None:
+                    assert p["why"] == why, p
+                if result != "free":
+                    assert p["why"] and len(p["why"]) <= 120, p
+            # the times and Retry-After: the request's wall time, and the header when it is numeric
+            c = ai.Client(session=FakeSession(after(1.0, batch_reply([]))), sleep=_no_sleep, min_interval=0)
+            assert c.probe()["seconds"] == 1.0
+            c = ai.Client(session=FakeSession(after(0.5, FakeResp(503, {"error": {"message": "x"}},
+                                                                   headers={"Retry-After": "30"}))),
+                          sleep=_no_sleep, min_interval=0)
+            p = c.probe()
+            assert p["seconds"] == 0.5 and p["retry_after"] == 30.0 and "<key>" not in (p["why"] or "")
+            c = ai.Client(session=FakeSession([FakeResp(503, {"error": {"message": "x"}},
+                                                        headers={"Retry-After": "soon"})]), sleep=_no_sleep,
+                          min_interval=0)
+            assert c.probe()["retry_after"] is None
+            # the first model not skipped; every one skipped: the first
+            c = ai.Client(session=FakeSession([batch_reply([])]), sleep=_no_sleep, min_interval=0)
+            c.skip = {ai.MODELS[0]}
+            assert c.probe()["model"] == ai.MODELS[1] and c.session.calls[0]["json"]["model"] == ai.MODELS[1]
+            c = ai.Client(models=("m1", "m2"), session=FakeSession([batch_reply([])]), sleep=_no_sleep,
+                          min_interval=0)
+            c.skip = {"m1", "m2"}
+            assert c.probe()["model"] == "m1"
+            # a gone model is reported once (as generate does), whatever the number of probes
+            c = ai.Client(models=("gone-model",), session=FakeSession(lambda body: FakeResp(
+                404, {"error": {"message": "model not found"}})), sleep=_no_sleep, min_interval=0)
+            assert c.probe()["result"] == c.probe()["result"] == "gone"
+            assert len([m for m in noted if "gone-model" in m]) == 1, noted
+            # the key in an error is scrubbed out of why
+            c = ai.Client(session=FakeSession([FakeResp(500, {"error": {"message": f"boom key={FAKE_KEY}"}})]),
+                          sleep=_no_sleep, min_interval=0)
+            assert "<key>" in c.probe()["why"]
+        # no key: refused, and nothing is sent
+        old_env, old_file = os.environ.pop("GEMINI_API_KEY", None), ai.ENV_FILE
+        ai.ENV_FILE = os.path.join(tempfile.gettempdir(), "no-such-dir-ro", ".env")
+        try:
+            c = ai.Client(session=FakeSession([]), sleep=_no_sleep, min_interval=0)
+            p = c.probe()
+            assert p["result"] == "refused" and p["status"] is None and "GEMINI_API_KEY" in p["why"], p
+            assert c.session.calls == [] and c.stats["probes"] == 0 and c.stats["requests"] == 0
+        finally:
+            ai.ENV_FILE = old_file
+            if old_env is not None:
+                os.environ["GEMINI_API_KEY"] = old_env
+    finally:
+        ai.time, problems.note = old_time, old_note
+        ai._GONE.clear()
+        ai._GONE.update(old_gone)
+    assert ai.PROBE_PROMPT == "Reply with the word ok." and ai.PROBE_TIMEOUT_S == 30
+
+
+def test_the_client_counts_busy_failures_and_can_skip_the_last_wait():
+    # busy: a timeout, a network error, 408, a 429 that is not the daily quota, a 5xx; nothing else
+    from watchlist import problems
+    counted = [requests.Timeout("slow"), requests.ConnectionError("reset"),
+               FakeResp(408, {"error": {"message": "request timeout"}}),
+               FakeResp(429, {"error": {"message": "Quota exceeded: requests per minute"}}),
+               FakeResp(500, {"error": {"message": "internal"}}), FakeResp(503, {"error": {"message": "busy"}})]
+    not_counted = [batch_reply([]), FakeResp(200, {"status": "completed", "steps": [{"type": "thought"}]}),
+                   FakeResp(429, {"error": {"message": "Quota exceeded: requests per day"}}),
+                   FakeResp(404, {"error": {"message": "model not found"}}),
+                   FakeResp(400, {"error": {"message": "Request contains an invalid argument."}}),
+                   FakeResp(401, {"error": {"message": "API key not valid"}}),
+                   FakeResp(403, {"error": {"message": "permission denied"}})]
+    old_note = problems.note
+    problems.note = lambda msg, *a, **k: None
+    try:
+        with fake_key():
+            for answer, n in [(a, 1) for a in counted] + [(a, 0) for a in not_counted]:
+                c = client([answer], models=("m",), retries=1)
+                try:
+                    c.generate("p")
+                except ai.GeminiError:
+                    pass
+                assert c.stats["busy"] == n, (answer, c.stats)
+            # a gated client (retries=2, wait_after_last=False): two 503s, one wait of 30 s between them, none after
+            slept = []
+            busy = lambda: FakeResp(503, {"error": {"message": "high demand"}}, headers={"Retry-After": "30"})  # noqa
+            c = ai.Client(models=("m",), retries=2, wait_after_last=False, session=FakeSession([busy(), busy()]),
+                          sleep=slept.append, min_interval=0)
+            e = raises(lambda: c.generate("p"), ai.GeminiError)
+            assert e.status == 503 and slept == [30.0] and c.stats["busy"] == 2, (slept, c.stats)
+            # the default waits after the last try too (today's behaviour for every other caller)
+            slept = []
+            c = ai.Client(models=("m",), retries=2, session=FakeSession([busy(), busy()]), sleep=slept.append,
+                          min_interval=0)
+            raises(lambda: c.generate("p"), ai.GeminiError)
+            assert slept == [30.0, 30.0], slept
+            # a network error's wait is skipped after the last try in the same way
+            slept = []
+            c = ai.Client(models=("m",), retries=2, wait_after_last=False, sleep=slept.append, min_interval=0,
+                          session=FakeSession([requests.ConnectionError("a"), requests.ConnectionError("b")]))
+            raises(lambda: c.generate("p"), ai.GeminiError)
+            assert slept == [2.0] and c.stats["busy"] == 2, slept
+    finally:
+        problems.note = old_note
 
 
 def test_api_key_from_environment_or_env_file():

@@ -18,7 +18,8 @@
 //           watched_choice picks
 //   unclear a real market that closed 50-50: it waits
 //
-// Then, on the same stack: watch / stop watching (card face and details panel), reload, a second browser
+// Each card's "Polymarket ↗" is checked on both days' lists (lib/scenario.mjs polymarketLinks). Then, on the same
+// stack: watch / stop watching (card face and details panel), reload, a second browser
 // context, quick toggles, and the Worker down (the browser's requests to the API refused); and on a second
 // stack with Turnstile's always-failing keys, the bot check failing.
 //
@@ -35,7 +36,7 @@ import { join } from "node:path";
 import { launch } from "../lib/browser.mjs";
 import { addGoesWrong, showsUnless } from "../lib/outcome.mjs";
 import { secs, sleep, until } from "../lib/proc.mjs";
-import { Report } from "../lib/scenario.mjs";
+import { Report, polymarketLinks } from "../lib/scenario.mjs";
 import { dayShift, torontoAt } from "../lib/toronto.mjs";
 import { parseArgs, stackOptions, startStack } from "../stack.mjs";
 
@@ -182,7 +183,7 @@ def heads(q):
     return [{"title": h["title"], "source": h.get("source") or "", "published": h.get("published"), "url": h["url"],
              "step": i == 0, "on_card": i == 0} for i, h in enumerate(got)]
 
-def card(title, question, event_slug, end, event_ids, slugs, day):
+def card(title, question, event_slug, end, event_ids, slugs, day, market_slug=None):
     f = kinds.file_event(title, question)
     k = f.kind if f is not None and f.kind in kinds.KINDS else "emergency_measure"
     hs = heads(title)
@@ -194,7 +195,8 @@ def card(title, question, event_slug, end, event_ids, slugs, day):
             "headline": hs[0] if hs else None,
             "who_knows": "If it happens, the few people deciding it will know before the public does.",
             "why_watched": kinds.KINDS[k].why, "other_side": None,
-            "polymarket": {"question": question, "other_dates": [], "url": f"https://polymarket.com/event/{event_slug}"},
+            "polymarket": {"question": question, "other_dates": [], "url": f"https://polymarket.com/event/{event_slug}",
+                           "slug": market_slug},      # the market its question names, as opennow.build_card keeps it
             "headlines": hs, "checked_at": local_iso(now), "event_ids": event_ids, "slugs": slugs}
 
 def with_head(ev):
@@ -205,7 +207,8 @@ out, today_cards = {}, []
 for name, p in (("w1", arg["picks"][0]), ("w2", arg["picks"][1])):
     m = polymarket_api.fetch_market(p["slug"])
     ev = filters.event_of(m)
-    c = card(m["question"], m["question"], ev.get("slug") or m["slug"], m.get("endDate"), [], [m["slug"]], today)
+    c = card(m["question"], m["question"], ev.get("slug") or m["slug"], m.get("endDate"), [], [m["slug"]], today,
+             market_slug=m["slug"])
     ch = sync.watched_choice([m])
     today_cards.append(c)
     out[name] = {"story": c["id"], "question": c["question"], "pick": p["condition_id"],
@@ -232,7 +235,7 @@ for eid in ladder_events():
         continue
     first = sorted(ms, key=lambda x: x.get("endDate") or "")[0]
     c = card(ev["title"], first["question"], ev["slug"], first.get("endDate"), [str(ev["id"])],
-             [ev["slug"]] + [x["slug"] for x in ms if x.get("slug")][:20], today)
+             [ev["slug"]] + [x["slug"] for x in ms if x.get("slug")][:20], today, market_slug=first.get("slug"))
     today_cards.append(c)
     out["ladder"] = {"story": c["id"], "question": c["question"], "event": str(ev["id"]), "title": ev["title"],
                      "markets": len(ms), "open": sum(1 for x in ms if not x.get("closed")),
@@ -257,7 +260,8 @@ for eid in unclear_events():
     if not ms or any(not x.get("closed") for x in ms) or sync.watched_choice(ms) is not None:
         continue
     unclear = card(ev["title"], ms[0]["question"], ev["slug"], ms[0].get("endDate"), [str(ev["id"])],
-                   [ev["slug"]] + [x["slug"] for x in ms if x.get("slug")][:20], yesterday)
+                   [ev["slug"]] + [x["slug"] for x in ms if x.get("slug")][:20], yesterday,
+                   market_slug=ms[0].get("slug"))
     out["unclear"] = {"story": unclear["id"], "question": unclear["question"], "event": str(ev["id"]),
                       "title": ev["title"], "cids": [str(x.get("conditionId")).lower() for x in ms],
                       "prices": [x.get("outcomePrices") for x in ms][:3]}
@@ -371,6 +375,17 @@ async function main(browser) {
       Object.values(shownA).every(Boolean) && cardsA <= 3 && /^Watch this market$/.test(await face(openCard(A, live[0].question))),
       A,
     );
+    {
+      // the seed's live cards are from before the open list kept the market's slug: they link to their event's page
+      const got = await polymarketLinks(A, stack);
+      await row(
+        "setup: every card links to its market on Polymarket",
+        'each closed and open card shows "Polymarket ↗", opening in a new tab: a closed pick\'s own market, an open card\'s market its question names (the unclear card), or its event\'s page for a card from before the slug (the live ones)',
+        `${got.closed} closed and ${got.open} open card(s), ${got.market} open on a market's own page; ${got.wrong.length ? `wrong: ${got.wrong.join("; ")}` : "every link right"}`,
+        got.closed > 0 && got.open > 0 && !got.wrong.length,
+        A,
+      );
+    }
 
     // 1. watch then stop watching, on the card's face
     {
@@ -581,6 +596,14 @@ async function main(browser) {
         Object.values(shown).every(Boolean) && n <= 3 && faces.every((f) => /^Watch this market$/.test(f)),
         A,
       );
+      const got = await polymarketLinks(A, stack);
+      await row(
+        "the next day's list: every card links to its market on Polymarket",
+        "W1, W2 and the ladder, which carry their market's slug, each link to that market's own page in a new tab; the closed cards to theirs",
+        `${got.closed} closed and ${got.open} open card(s), ${got.market} open on a market's own page; ${got.wrong.length ? `wrong: ${got.wrong.join("; ")}` : "every link right"}`,
+        got.open > 0 && got.market === got.open && !got.wrong.length,
+        A,
+      );
     }
     for (const c of [w1, w2, ladder]) if (c) await watchOn(c);
     log(`the site's watchlist now: ${(await watchedNow(stack)).join(" | ")}`);
@@ -609,6 +632,7 @@ async function main(browser) {
 
     // 9. the daily run, with the person's page left open on the first pick's day
     await A.reload();
+    const reloadAt = Date.now(); // the open page reads the index again within REFRESH_MS (5 min) of this (web/src/lib/data.ts)
     await A.locator("article.op-card").first().waitFor({ timeout: 30_000 });
     const w1Closed = closedCard(A, picks[0].question);
     const beforeRun = { w1Face: await face(w1Closed), w1Open: await face(openCard(A, w1.question)) };
@@ -623,7 +647,9 @@ async function main(browser) {
     let w1Seen = null;
     let ended = null;
     const watcher = (async () => {
-      while (!ended || Date.now() - ended < 180_000) {
+      // 180 s after the runs end, and until the page's next read of the index when W1 still isn't shown: a short
+      // daily run can end before that read comes
+      while (!ended || Date.now() - ended < 180_000 || (w1Seen == null && Date.now() - reloadAt < 330_000)) {
         if (w1Seen == null && /On the main page/.test(await face(w1Closed))) w1Seen = Date.now();
         await sleep(3000);
       }
@@ -632,7 +658,7 @@ async function main(browser) {
     await addsIdle(stack).catch(() => null);
     ended = Date.now();
     const daily = done?.run ?? (await stack.run(next.id))?.run;
-    log(`the daily run ended ${daily?.state} after ${daily?.finished_at ? daily.finished_at - daily.started_at : "?"} s; the page stays open 180 s more`);
+    log(`the daily run ended ${daily?.state} after ${daily?.finished_at ? daily.finished_at - daily.started_at : "?"} s; the page stays open 180 s more (longer while its next read of the index is due)`);
     await watcher;
     const after = (await addRunsAll(stack)).filter((r) => !addsBefore.has(r.id));
     const w1Run = after.find((r) => r.slot.startsWith(`${w1.expect?.cid}:`));
@@ -660,7 +686,7 @@ async function main(browser) {
     await row(
       "W1 page left open through the daily run",
       'the open Watchlist page\'s W1 Recently closed card reads "On the main page →" by itself within minutes of the publish',
-      `before the run "${beforeRun.w1Face}"; ${w1Seen ? `"On the main page →" ${secs(published ?? ended, w1Seen)} s after the publish` : `still "${openLeft.w1Face}" 180 s after the runs ended`}; its Open now card "${openLeft.w1Open}"; hedging: ${hRun.join(", ") || "none"}`,
+      `before the run "${beforeRun.w1Face}"; ${w1Seen ? `"On the main page →" ${secs(published ?? ended, w1Seen)} s after the publish` : `still "${openLeft.w1Face}" when the wait ended (180 s after the runs, and past the page's next read of the index)`}; its Open now card "${openLeft.w1Open}"; hedging: ${hRun.join(", ") || "none"}`,
       w1Seen != null && published != null && w1Seen - published < 5 * 60_000 && !hRun.length,
       A,
     );

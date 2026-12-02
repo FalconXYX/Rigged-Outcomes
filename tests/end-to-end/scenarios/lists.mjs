@@ -18,6 +18,8 @@
 //               published with 5 now has 3 (the page shows 3 cards for it); the page opens on the newest list, its
 //               header names the list's days ("markets closed Nov 25", "Nov 23–25" for a longer window); every card
 //               of it and of the crowded list shows its close date, a day of its list
+//   links       every card the page opens with, Recently closed and Open now, links to its market on Polymarket in
+//               a new tab (lib/scenario.mjs polymarketLinks)
 //   toronto     with the browser in Tokyo and in UTC, every page (home, a market, the Watchlist)
 //               shows Toronto days and times ("ET") and never "UTC"; Open now's "Updated" time is the run's in
 //               Toronto; the daily run's day is Toronto's
@@ -32,7 +34,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launch } from "../lib/browser.mjs";
 import { secs, sleep } from "../lib/proc.mjs";
-import { Report, norm, runLine } from "../lib/scenario.mjs";
+import { Report, norm, polymarketLinks, runLine } from "../lib/scenario.mjs";
 import { dayShift, toronto } from "../lib/toronto.mjs";
 import { parseArgs, stackOptions, startStack } from "../stack.mjs";
 
@@ -168,6 +170,31 @@ try {
         picker === newest?.day && spanOk && inWindow && crowdIn,
     );
     if (shown !== 3 || !inWindow || !crowdIn || !spanOk) await report.shot(page, "three");
+  }
+
+  // links: each card of both lists links to its market on Polymarket, in a new tab (the page as it opens, and the
+  // crowded list, which has 3 closed cards whatever yesterday's holds)
+  {
+    const seen = [];
+    let closedCards = 0;
+    const wrong = [];
+    for (const [what, hash] of [["the page as it opens", "#/watchlist"], ...(crowdDay ? [[crowdDay, `#/watchlist?day=${crowdDay}`]] : [])]) {
+      await page.goto(`${stack.urls.site}${hash}`);
+      await page.reload();
+      await page.locator(".wl-closed article.cl-card, .wl-closed .cl-empty").first().waitFor({ timeout: 60_000 });
+      await sleep(1500);
+      const got = await polymarketLinks(page, stack);
+      closedCards += got.closed;
+      seen.push(`${what}: ${got.closed} closed and ${got.open} open card(s), ${got.market} open on a market's own page`);
+      wrong.push(...got.wrong.map((w) => `${what}: ${w}`));
+    }
+    report.row(
+      "every card links to its market on Polymarket",
+      'each Recently closed and Open now card shows "Polymarket ↗", opening in a new tab: a closed pick\'s own market, an open card\'s market its question names (its event\'s page for a whole event or a card from before)',
+      `${seen.join("; ")}; ${wrong.length ? `wrong: ${wrong.join("; ")}` : "every link right"}`,
+      closedCards > 0 && !wrong.length,
+    );
+    if (wrong.length) await report.shot(page, "links");
   }
 
   // toronto: no UTC anywhere, times in ET, in Tokyo and in UTC

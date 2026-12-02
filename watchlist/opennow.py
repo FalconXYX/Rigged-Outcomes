@@ -2305,10 +2305,13 @@ def polymarket_block(story, now):
     (deadlines a day apart are one, same_deadlines, and none is the card's
     own), the link, the rules of what it asks (that market's, or the
     event's), and that market's end (end_ts: Polymarket's endDate, epoch
-    seconds; None when it has none). A story whose events hold no market is
-    asked by its head's. Merging the card's own deadline with another
-    market's a day later made "Trump meets with Kim Jong Un by December 31,
-    2026?" due January 1 (Nov 29), its "in 2026" market ending a day later."""
+    seconds; None when it has none). slug: that market's own, so the card
+    links to the market its question names (None for a whole event, whose
+    title the question is: its link is the event's). A story whose events
+    hold no market is asked by its head's. Merging the card's own deadline
+    with another market's a day later made "Trump meets with Kim Jong Un by
+    December 31, 2026?" due January 1 (Nov 29), its "in 2026" market ending
+    a day later."""
     ms = story_markets(story, now) or [m for e in story["events"] for m in e["markets"]] or \
         list(story["head"].get("markets") or [])
     first = card_market(story, ms, now)
@@ -2320,7 +2323,7 @@ def polymarket_block(story, now):
     question, rules = (ev["title"], ev.get("rules")) if whole(ev) else (first["question"], first.get("description"))
     return {"question": clean_question(question, until), "other_dates": dates, "until": until,
             "url": f"https://polymarket.com/event/{ev.get('slug') or ''}", "rules": rules or "",
-            "end_ts": first.get("end_ts")}
+            "end_ts": first.get("end_ts"), "slug": None if whole(ev) else first.get("slug") or None}
 
 
 def sentences(story, now=None):
@@ -2585,7 +2588,7 @@ def build_card(story, pick, label, listed_since, steps, reveal, now, checked_at=
         "headline": _out_headline(on_card, live, on_card) if on_card else None,
         "who_knows": text["who_knows"], "why_watched": text["why_watched"],
         "other_side": _out_headline(other, live, None) if other else None,
-        "polymarket": {k: pm[k] for k in ("question", "other_dates", "url")},
+        "polymarket": {k: pm[k] for k in ("question", "other_dates", "url", "slug")},
         "headlines": [_out_headline(h, live, on_card) for h in details],
         "checked_at": _iso_z(checked_at) if checked_at else None,
         "event_ids": ids, "slugs": slugs,

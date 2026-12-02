@@ -110,6 +110,28 @@ export function MoreButton({ id, open, panel, onToggle }: { id: string; open: bo
   );
 }
 
+/**
+ * "Polymarket ↗": the market on Polymarket in a new tab, as the market page
+ * links it. On a card's face it never opens the card's details; `name` (the
+ * card's question) tells a screen reader which market it is.
+ */
+export function PolymarketLink({ href, name, className }: { href: string; name?: string; className?: string }) {
+  return (
+    <a
+      className={`cl-link cl-ext${className ? ` ${className}` : ""}`}
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={(e) => e.stopPropagation()}
+    >
+      Polymarket <span aria-hidden>↗</span>
+      <span className="visually-hidden">
+        {name ? `: ${name}` : ""} (opens in a new tab)
+      </span>
+    </a>
+  );
+}
+
 /** px kept between the site header (or the screen's bottom) and what opening a panel scrolls to */
 const EDGE_GAP = 12;
 

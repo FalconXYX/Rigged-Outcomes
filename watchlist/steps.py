@@ -8,7 +8,9 @@ stops before it: a step that cannot finish its next request returns
 partial (its cursor), and the job is claimed again.
 
   daily.begin     the state pruned and saved; the run's work and time
-                  (result daily:work)
+                  (result daily:work); then the main page's markets built
+                  again where other code built their page or their card
+                  disagrees with it (backend.site.repair, within REPAIR_S)
   watch.check     each watched card's markets on Polymarket, once a day: one
                   that closed with a result goes to the main page
                   (POST /api/job/requests; the Worker starts its add run)
@@ -96,6 +98,10 @@ GATE_STOP_S = {"open.name": 3600, "open.read": 3600, "open.out": 600}   # waitin
 GATE_WAIT_MAX_S = {"open.read": 2 * 3600}
 GATE_LABEL = {"open.name": "Open now's names", "open.read": "Open now's step readings",
               "open.out": "Open now's \"already out\" checks"}
+# the most daily.begin spends building the main page's markets again (repair_pages): the lists start at most this
+# much later, and only on a day with pages to build again (a deploy that changed the page code); what is left waits
+# for the next run
+REPAIR_S = 150
 
 
 # ── the context ──────────────────────────────────────────────────────────────
@@ -622,6 +628,30 @@ def daily_begin(ctx):
     st.save(lambda conn: state.prune(conn, now))
     ctx.checkpoint(results=[{"key": "daily:work", "value": {"now": now, "day": local_day(now), "work": work}}])
     log(f"daily run {local_day(now)}: {len(work['watched'])} watched card(s)")
+    repair_pages(ctx)
+
+
+def repair_pages(ctx):
+    """The main page's markets built again where other code built their page, or their card disagrees with it
+    (backend.site.repair), for REPAIR_S of the step at most. Each market it could not build again is a line of the
+    run's report; nothing here fails the step, so the lists never wait on it longer. Returns repair's answer (None
+    when it failed)."""
+    from backend import site
+    start = float(ctx.left())
+
+    def left():
+        return min(float(ctx.left()), REPAIR_S - (start - float(ctx.left())))
+    try:
+        got = site.repair(ctx.api, now=int(ctx.now()), left=left)
+    except Exception as e:                                   # the lists go on whatever happened here
+        note(ctx, f"main page: the repair of its markets stopped ({type(e).__name__}: {e})")
+        return None
+    for name, why in got["failed"].items():
+        note(ctx, f"main page: {name} could not be rebuilt and keeps its card and page ({why})")
+    log(f"main page: {got['markets']} market(s), {len(got['rebuilt'])} built again"
+        + (f", {len(got['failed'])} could not be" if got["failed"] else "")
+        + (f", {len(got['left'])} left for the next run" if got["left"] else ""))
+    return got
 
 
 def watch_check(ctx):

@@ -9,6 +9,7 @@ import {
   fmtLongDate,
   fmtUSD,
   fmtWeekDay,
+  polymarketMarket,
   torontoClock,
   torontoDay,
 } from "../lib/format";
@@ -24,6 +25,7 @@ import {
   MoreButton,
   NewsList,
   Panel,
+  PolymarketLink,
   dateOnly,
   daysBetween,
   ms,
@@ -49,6 +51,8 @@ import "./watchlist.css";
 // are Toronto's (the backend counts Toronto days).
 
 const shortId = (p: ClosedPick) => p.condition_id.slice(0, 12);
+/** The market itself on Polymarket (its own slug); its event's page when it has none. */
+const marketUrl = (p: ClosedPick) => (p.slug ? polymarketMarket(p.slug) : p.url);
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const dayShort = (day: string) => fmtWeekDay(calDate(day));
 
@@ -165,8 +169,8 @@ const FOLD = 4;
  * rule is the same colour) and, across from it, the day the market closed;
  * the question, how it resolved and when the news broke against the close,
  * what happened (two lines), the three checks with their marks in the
- * verdict's colour; at the foot "Details" and "+ Add to main page"
- * (watchlist/controls.tsx).
+ * verdict's colour; at the foot "Details", "Polymarket ↗" (the market, in a
+ * new tab) and "+ Add to main page" (watchlist/controls.tsx).
  */
 function Card({ p, open, onMain, onClose }: { p: ClosedPick; open: boolean; onMain: string | null; onClose: () => void }) {
   const id = shortId(p);
@@ -198,6 +202,7 @@ function Card({ p, open, onMain, onClose }: { p: ClosedPick; open: boolean; onMa
       </div>
       <div className="cl-card-foot">
         <MoreButton id={moreId(p)} open={open} panel={panelId(id)} onToggle={() => (open ? onClose() : openPanel(id))} />
+        <PolymarketLink href={marketUrl(p)} name={p.question} className="cl-card-pm" />
         <CardAdd p={p} onMain={onMain} />
       </div>
     </article>
@@ -343,9 +348,7 @@ function Details({ p, onMain, onClose }: { p: ClosedPick; onMain: string | null;
       foot={
         <>
           <AddToMain p={p} onMain={onMain} />
-          <a className="cl-link cl-ext" href={p.url} target="_blank" rel="noopener noreferrer">
-            Polymarket <span aria-hidden>↗</span>
-          </a>
+          <PolymarketLink href={marketUrl(p)} />
         </>
       }
     />

@@ -32,22 +32,23 @@ from backend.contract import BACKGROUND_KINDS, CONTRACT, JOB_KINDS, LIMITS, RUN_
 from watchlist import sync  # noqa: E402
 
 NAMES = re.compile("|".join(f"(?:{p})" for p in CONTRACT["blob_names"].values()))
+PREFIX = re.compile(r"^[a-z0-9:./_-]{0,60}$")          # the Worker's (worker/src/blobs.ts): "site:markets/" too
 BUDGET = {"level": "ok", "add_whales_left": 800, "open_searches": 300, "open_reads": 30, "open_out": 60}
 
 
 class Blobs(fake_api.FakeApi):
-    """fake_api.FakeApi with the backend's blob names (state, site:*, market:*, scratch:*)."""
+    """fake_api.FakeApi with the backend's blob names (state, site:*, market:*, scratch:*) and prefixes."""
 
     _swap = threading.Lock()
 
     def request(self, method, path, body=None):
         with Blobs._swap:
-            saved = fake_api.BLOB_NAME
-            fake_api.BLOB_NAME = NAMES
+            saved = fake_api.BLOB_NAME, fake_api.PREFIX
+            fake_api.BLOB_NAME, fake_api.PREFIX = NAMES, PREFIX
             try:
                 return super().request(method, path, body)
             finally:
-                fake_api.BLOB_NAME = saved
+                fake_api.BLOB_NAME, fake_api.PREFIX = saved
 
 
 class FakeWorker:

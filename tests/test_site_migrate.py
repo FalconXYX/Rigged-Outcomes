@@ -9,8 +9,9 @@ a card over a page it doesn't match, and a run that leaves a market out says so.
 
 Covers:
   - migrate builds every market again from its record and saves its page, its record and its index entry before
-    the next one starts: an API outage on the second market's record leaves the first market's card and page in
-    step, check names the second (its entry names another page version), and a second run serves both;
+    the next one starts (the markets saved by code from before the card check, each card over a page it doesn't
+    match): an API outage on the second market's record leaves the first market's card and page in step, check
+    names the second (its entry names another page version), and a second run serves both;
   - a market whose page can't be built (a whale with no score) is named and the command exits 1, its card and
     page left as they were, the other market served; a record saved by another job while its page was built is
     not overwritten, and named;
@@ -67,9 +68,20 @@ def stale(index, page):
     return dict(index, traderWhales=index["traderWhales"] + 2), page
 
 
+def put_old(c, entry, index, page, data, cid, added_at, code=None):
+    """A market as code from before the check saved it: put_market's page, record and index entry with no look at
+    the card against the page, and a record whose meta carries no fingerprint (code: the one it carries)."""
+    name = entry["name"]
+    v = blobs.put(c, site.page_blob(name), site.page_bytes(page), {"name": name, "condition_id": cid, "at": NOW})["version"]
+    meta = dict({"entry": entry, "condition_id": cid, "added_at": added_at, "by": "vercel", "v": v},
+                **({"fingerprint": code} if code else {}))
+    blobs.put_json(c, site.record_blob(name), {"entry": entry, "index": index, "data": data}, meta)
+    site.update_index(c, site._upsert(dict(index, v=v)), NOW)
+
+
 def put_stale(c, m, added_at):
     entry, index, page, data, cid = m
-    site.put_market(c, entry, *stale(index, page), data, cid, now=NOW, added_at=added_at)
+    put_old(c, entry, *stale(index, page), data, cid, added_at)
 
 
 class Failing:

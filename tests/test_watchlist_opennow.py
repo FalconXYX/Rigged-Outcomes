@@ -1015,6 +1015,7 @@ def test_outcome_shapes_split_and_whole():
              "place": "any_day"}
     pm = O.polymarket_block(story, NOW)
     assert pm["question"] == "Next James Bond actor?" and pm["until"] == "2026-12-31" and pm["other_dates"] == []
+    assert pm["slug"] is None                                            # a whole event: its own page is the link
     r = O.Run(store.connect(":memory:"), NOW)
     r.stories = {"bond": dict(story, key="bond")}
     item = r.item(r.stories["bond"], [], "s0")
@@ -2217,8 +2218,9 @@ def test_whole_runs():
                                     "written_at": "2026-11-13T04:00:00-05:00"}
         assert turner["question"] == "Will Sam Artist win the Turner Prize 2026?"
         assert turner["who_knows"].endswith("so the jurors and the vote counters will know it first.")
+        # the link: the event's, and the slug of the market the card's question names
         assert roe["polymarket"] == {"question": "Jane Roe out as Secretary of Widgets by December 31?", "other_dates": [],
-                                     "url": "https://polymarket.com/event/e1"}
+                                     "url": "https://polymarket.com/event/e1", "slug": "m11"}
         assert store.open_listed_since(conn, "e1") == "2026-11-13" and store.open_listed_since(conn, "m21") == "2026-11-13"
 
         # the same day again: every headline was read, nothing is asked again

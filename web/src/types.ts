@@ -354,7 +354,11 @@ export interface OpenPolymarket {
   question: string;
   /** the other dates the same question is asked for, soonest first ("It also asks about Jan 31, Feb 28 ...") */
   other_dates: string[];
+  /** the event's page */
   url: string;
+  /** the slug of the market the card's question names; null for a whole event (its title is the question), absent
+   * in lists from before it was kept: the card then links to the event's page */
+  slug?: string | null;
 }
 
 export interface OpenCard {

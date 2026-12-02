@@ -1,6 +1,6 @@
 // What the scenarios share: the results table (one row a scenario: expected, what happened, PASS or FAIL),
-// reading a Watchlist card the way a person reads it, watching what a page shows second by second, the words that
-// would hedge on screen, screenshots, and one-line accounts of the backend's runs.
+// reading a Watchlist card the way a person reads it, each card's Polymarket link, watching what a page shows second
+// by second, the words that would hedge on screen, screenshots, and one-line accounts of the backend's runs.
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -111,6 +111,51 @@ export async function faceOf(page, pick) {
   const card = cardOf(page, pick);
   if (!(await card.count().catch(() => 0))) return "(the card is not shown)";
   return norm(await card.locator(".cl-card-foot .wl-act").innerText({ timeout: 1500 }));
+}
+
+/** A market's page on Polymarket, as the site links it (web/src/lib/format.ts polymarketMarket). */
+export function polymarketMarket(slug) {
+  const s = String(slug).split("#")[0];
+  return s.includes("/") ? `https://polymarket.com/event/${s}` : `https://polymarket.com/market/${s}`;
+}
+
+/**
+ * Each Watchlist card on the page against the lists the Worker publishes (the closed list of the day the page
+ * shows, Open now's latest): its face has "Polymarket ↗" opening in a new tab (target _blank, rel noopener) on the
+ * market itself: a closed pick's own slug (its event's page when it has none), an open card's polymarket.slug, the
+ * market its question names (its event's page for a whole event, or a list from before the slug). Returns {closed,
+ * open, market: open cards linked to a market's own page, wrong: [lines]}.
+ */
+export async function polymarketLinks(page, stack) {
+  const get = (f) => fetch(`${stack.urls.api}/api/data/${f}`).then((r) => r.json(), () => ({}));
+  const [closed, open] = await Promise.all([get("closed.json"), get("open.json")]);
+  const day = await page.locator(".wl-closed select[aria-label=Day]").inputValue({ timeout: 5000 }).catch(() => null);
+  const want = {
+    closed: new Map(((closed.days ?? []).find((d) => d.day === day)?.picks ?? []).map((p) => [norm(p.question), p.slug ? polymarketMarket(p.slug) : p.url])),
+    open: new Map((open.days?.[0]?.cards ?? []).map((c) => [norm(c.question), c.polymarket?.slug ? polymarketMarket(c.polymarket.slug) : c.polymarket?.url])),
+  };
+  const cards = await page.locator("article.cl-card").evaluateAll((els) =>
+    els.map((el) => {
+      const a = [...el.querySelectorAll(".cl-card-foot a[href]")].find((x) => /Polymarket/.test(x.textContent));
+      return {
+        open: el.classList.contains("op-card"),
+        question: el.querySelector("h3.cl-card-title")?.textContent ?? "",
+        href: a?.getAttribute("href") ?? null,
+        target: a?.getAttribute("target") ?? null,
+        rel: a?.getAttribute("rel") ?? "",
+      };
+    }),
+  );
+  const wrong = [];
+  for (const c of cards) {
+    const q = norm(c.question);
+    const w = (c.open ? want.open : want.closed).get(q);
+    if (!c.href) wrong.push(`"${q.slice(0, 50)}" has no Polymarket link`);
+    else if (w === undefined) wrong.push(`"${q.slice(0, 50)}" is not on the published list`);
+    else if (c.href !== w || c.target !== "_blank" || !/\bnoopener\b/.test(c.rel)) wrong.push(`"${q.slice(0, 50)}" links to ${c.href} (target ${c.target}, rel ${c.rel || "none"}), not ${w}`);
+  }
+  const opens = cards.filter((c) => c.open);
+  return { closed: cards.length - opens.length, open: opens.length, market: opens.filter((c) => /\/market\//.test(c.href ?? "")).length, wrong };
 }
 
 /** What the open details panel's action reads now. */

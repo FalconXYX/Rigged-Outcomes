@@ -18,7 +18,8 @@ Covers:
   - resuming: add.fetch stopping after every page and add.whales stopping mid-batch give the same page, and no
     whale whose result was saved is fetched again;
   - the day's whale allowance used up waits for 04:00 in Toronto; a market that cannot be added is reported
-    failed and stops the run; a second add of the same market is "already on the main page";
+    failed and stops the run; a page whose card would disagree with it is reported failed by add.export, saying
+    why, with nothing saved; a second add of the same market is "already on the main page";
   - prior histories added up page by page: the same totals as the rows, under 100 MB for ten wallets at once.
   - the 7 original markets (backend.site originals) saved from their CSVs at 3b883c3 the way added markets are,
     first in the index, each page the one export.py writes; a second run changes nothing.
@@ -424,6 +425,31 @@ def test_a_market_that_cannot_be_added_is_reported():
     with polymarket(fixture()), quiet():
         F.serve(w, "add")
     assert not w.done and w.job("add.export")["state"] == "cancelled"
+
+
+def test_a_card_that_disagrees_with_its_page_fails_the_add():
+    # add.export reports the add failed, saying why, when put_market refuses the card; nothing of it is saved
+    from backend import site
+    from watchlist import blobs
+    fx = fixture()
+    real = A.build
+
+    def build(*a, **k):                                        # a card counting two whales its page doesn't have
+        index, page, data = real(*a, **k)
+        return dict(index, traderWhales=index["traderWhales"] + 2), page, data
+    A.build = build
+    try:
+        w, rid = steps_run(fx)
+    finally:
+        A.build = real
+    req = w.done[-1]["requests"][0]
+    assert req["status"] == "failed" and req["note"].startswith(f"{add_steps.UNBUILT}: {req['name']}: its card says "
+                                                                 f"what its page doesn't (traderWhales"), req
+    export = w.job("add.export", run=rid)
+    assert export["state"] == "done" and not export["error"], export          # reported, not retried
+    assert w.runs[rid]["state"] == "done"
+    assert blobs.heads(w.blobs, "market:") == [] and blobs.heads(w.blobs, "site:") == []
+    assert site.read_index(w.blobs)[1] == [] and not w.catalog
 
 
 def test_a_failed_batch_fails_the_add():

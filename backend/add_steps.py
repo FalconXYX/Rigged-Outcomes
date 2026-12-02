@@ -18,10 +18,11 @@ pipeline as add_market.add, cut where a Vercel call can stop and carry on.
                where the step function's settings turn it on (WALLET_SCORES=on, with GEMINI_API_KEY) and the
                rubric's [backend] score_on_add is true.
 
-A market that cannot be added (not closed, a different result, too many trades or whales, nothing traded) is
-reported failed by the step that finds it, which stops the run. A step that stopped part way (a batch failed
-after its retries, the run's deadline) leaves add.export to report the request failed; a visitor may add it
-again. Nothing here writes outside ctx.tmp, and nothing is kept at module level.
+A market that cannot be added (not closed, a different result, too many trades or whales, nothing traded, a page
+that can't be built or whose card would say what the page doesn't, which put_market refuses before saving
+anything) is reported failed by the step that finds it, which stops the run. A step that stopped part way (a
+batch failed after its retries, the run's deadline) leaves add.export to report the request failed; a visitor may
+add it again. Nothing here writes outside ctx.tmp, and nothing is kept at module level.
 """
 import gzip
 import json
@@ -34,6 +35,7 @@ CLEAN_S = 60                      # seconds the positions' clean and its save ne
 WHALE_NEED_S = 40                 # a whale's history is started only with this many seconds left (the slowest: 32 s)
 STOPPED = "stopped part way while adding it"
 FULL = "the main page holds as many added markets as it can"
+UNBUILT = "its page could not be built"
 
 
 def _zip(doc):
@@ -259,6 +261,9 @@ def export(ctx):
             raise A.AddError("no free page name for it")
     except A.AddError as e:
         report(ctx, cid, "failed", entry["name"], str(e))
+        return ctx.done()
+    except ValueError as e:         # site.CardMismatch, a whale with no score: the same again on a retry; nothing saved
+        report(ctx, cid, "failed", entry["name"], f"{UNBUILT}: {str(e)[:300]}")
         return ctx.done()
     except sync.ApiError as e:
         if e.status == 409 and e.code == "full":

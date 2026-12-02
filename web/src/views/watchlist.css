@@ -471,10 +471,10 @@
   border-style: dashed;
 }
 
-/* the card's foot: "Details ⌄" (or "Close ⌃") on the left, the card's
-   action on the right ("+ Add to main page", "Watch this market"); on top
-   of its row, so each card's "Details" lines up across the row when one
-   foot wraps */
+/* the card's foot: "Details ⌄" (or "Close ⌃") and "Polymarket ↗" on the
+   left, the card's action on the right ("+ Add to main page", "Watch this
+   market"); on top of its row, so each card's "Details" lines up across the
+   row when one foot wraps */
 .cl-card-foot {
   display: flex;
   flex-wrap: wrap;
@@ -483,6 +483,11 @@
   align-self: start;
   gap: 4px 16px;
   min-width: 0;
+}
+
+/* "Polymarket ↗" keeps beside "Details" */
+.cl-card-pm {
+  margin-right: auto;
 }
 
 /* "Details ⌄": opens the card's panel; "Close ⌃" while it is open */

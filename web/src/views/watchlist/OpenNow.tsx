@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import type { OpenCard, OpenData } from "../../types";
-import { fmtDate, fmtDay, fmtDayAt, fmtInt, fmtStamp, torontoDay } from "../../lib/format";
+import { fmtDate, fmtDay, fmtDayAt, fmtInt, fmtStamp, polymarketMarket, torontoDay } from "../../lib/format";
 import { closeSheet, useQuery } from "../../lib/router";
 import {
   COLS,
@@ -10,6 +10,7 @@ import {
   MoreButton,
   NewsList,
   Panel,
+  PolymarketLink,
   ms,
   openPanel,
   panelId,
@@ -24,7 +25,8 @@ import { CardWatch, WatchControl } from "./controls";
 // indigo rule: Polymarket's question, the headline that put it on the list
 // as a quote (a dated card with no headline shows its date there instead:
 // when the answer comes out and why it is already decided), who knows
-// first, and at the foot "Details" and "Watch this market" (controls.tsx).
+// first, and at the foot "Details", "Polymarket ↗" (the market the question
+// names, in a new tab) and "Watch this market" (controls.tsx).
 // No checks, counts, prices, odds or red on them (red is the closed list's
 // "Potential case"). "Details" opens the rest in a panel of its own under
 // the row (shared.tsx); `?open=` holds which card is open across both
@@ -45,6 +47,9 @@ const openKey = (c: OpenCard) => `o-${hash(c.id)}`;
 export const isOpenKey = (v: string | undefined) => v?.startsWith("o-") ?? false;
 
 const moreId = (k: string) => `op-more-${k}`;
+
+/** The market the card's question names on Polymarket; its event's page for a whole event, or a list from before. */
+const marketUrl = (c: OpenCard) => (c.polymarket.slug ? polymarketMarket(c.polymarket.slug) : c.polymarket.url);
 
 /** a list made longer ago than this missed a day's run (the daily run starts at 04:00 Toronto time) */
 const STALE_MS = 40 * 36e5;
@@ -179,6 +184,7 @@ function Card({ c, day, open }: { c: OpenCard; day: string; open: boolean }) {
       </p>
       <div className="cl-card-foot">
         <MoreButton id={moreId(k)} open={open} panel={panelId(k)} onToggle={() => (open ? close(k) : openPanel(k))} />
+        <PolymarketLink href={marketUrl(c)} name={c.question} className="cl-card-pm" />
         <CardWatch card={c} />
       </div>
     </article>
@@ -263,9 +269,7 @@ function Details({ c, day }: { c: OpenCard; day: string }) {
       foot={
         <>
           <span>On the list since {onDay(c.listed_since, day)}</span>
-          <a className="cl-link cl-ext" href={c.polymarket.url} target="_blank" rel="noopener noreferrer">
-            Polymarket <span aria-hidden>↗</span>
-          </a>
+          <PolymarketLink href={marketUrl(c)} />
           <WatchControl card={c} />
         </>
       }

@@ -273,11 +273,20 @@ export interface ClosedPick {
   watched?: true;
 }
 
+/**
+ * One list: the best markets that closed in the window_days Toronto days from window_from to `day`, its last
+ * complete day. The counts cover the whole window. A list from before windows (no window_from) covers its day alone.
+ */
 export interface ClosedDay {
+  /** YYYY-MM-DD: the list's day, the last of its window */
   day: string;
-  /** when the day was counted (ISO 8601 with Toronto's offset; older files: the zero offset); on the day itself, the
-   * counts are partial ("so far", "by 04:17"). Absent in
-   * files from before it was kept: the file's generated_at stands in */
+  /** the window's first day (YYYY-MM-DD); absent in lists from before windows */
+  window_from?: string;
+  /** the window's length in days (rules.window_days); absent in lists from before windows */
+  window_days?: number;
+  /** when the list was counted (ISO 8601 with Toronto's offset; older files: the zero offset), after its last day
+   * ended. A day of a list from before windows counted on the day itself was partial ("so far", "by 04:17"). Absent
+   * in files from before it was kept: the file's generated_at stands in */
   counted_at?: string;
   closed_markets: number;
   /** left after the filters (games, prices, weather, elections, public counts, nothing happened, ladders, same news) */
@@ -287,13 +296,24 @@ export interface ClosedDay {
   verdicts: Partial<Record<ClosedPick["verdict"], number>>;
   /** why the rest were left out, by reason ("could not be checked" is one): checked + these = closed_markets */
   dropped: Record<string, number>;
+  /** at most rules.per_day, never padded; "not a case" only for a market sent to the main page or watched */
   picks: ClosedPick[];
 }
 
 export interface ClosedData {
   generated_at: string;
-  partial_day: string;
-  rules: { min_volume: number; per_day: number; at_least: number; news_days_before: number; prompt_version: string };
+  /** lists from before windows only: the day the run counted before it was over */
+  partial_day?: string;
+  rules: {
+    min_volume: number;
+    per_day: number;
+    at_least: number;
+    /** the days a list covers; absent in lists from before windows (one day each) */
+    window_days?: number;
+    news_days_before: number;
+    prompt_version: string;
+  };
+  /** newest first */
   days: ClosedDay[];
 }
 
@@ -315,13 +335,13 @@ export interface OpenHeadline {
   on_card: boolean;
 }
 
-/** The card's one timing line: "Could happen any day until Dec 31" (· "no new step in the news since Nov 6"), or "Answer comes out Nov 14, at the Grand Final". */
+/** The card's timing: "Could happen any day until Dec 31", or "Answer comes out Nov 14, at the Grand Final". */
 export interface OpenTiming {
   kind: "any_day" | "dated";
   /** any-day: the nearest deadline Polymarket asks about, as its question words it */
   until: string | null;
-  /** a gone-quiet card: the day of its latest step; else null */
-  last_step: string | null;
+  /** lists from before Open now had 3 places: a gone-quiet card's latest step day; else null (unused on the page) */
+  last_step?: string | null;
   /** dated: the day the answer comes out */
   reveal: string | null;
   /** dated: where or how it comes out ("at the Grand Final"), when known */
@@ -344,13 +364,15 @@ export interface OpenCard {
   label: "new" | "listed" | "back";
   /** the day the current stay on the list began ("On the list since Nov 13") */
   listed_since: string;
-  /** why it holds its place: a new step (places 1-3), the 3-day stay, gone quiet (place 4), dated (place 5) */
-  place: "new step" | "stays" | "gone quiet" | "dated";
+  /** why it holds its place: a step the news backs up, or an answer decided in advance that comes out within
+   * rules.dated_days (lists from before Open now had 3 places also said "stays" and "gone quiet"; the page never
+   * reads it) */
+  place: "new step" | "dated";
   /** watchlist/kinds.py KINDS key, e.g. "us_official", "jury_prize" */
   kind: string;
   /** who decides: 1 a few people who choose the moment, 2 a formal process or several sides, 3 nobody the news can show */
   group: 1 | 2 | 3;
-  /** the plain question from the kind's template, names from the market */
+  /** Polymarket's own question (the market's, or the event's title for a whole-event story), tidied, deadline kept */
   question: string;
   timing: OpenTiming;
   /** the step on the card face; null on a dated card with no news worth showing */
@@ -365,8 +387,8 @@ export interface OpenCard {
   polymarket: OpenPolymarket;
   /** Details' right column: the last 14 days, newest first, up to 10 plus every step */
   headlines: OpenHeadline[];
-  /** when the "already out" check last ran ("No report yet that it has happened (checked Nov 13)");
-   * null when there was nothing to read (no headline in the last 7 days) */
+  /** when the "already out" check last ran ("No report yet that it has happened (checked Nov 13)"): the day's
+   * run, for every card shown. Null only in older lists, when there was nothing to read */
   checked_at: string | null;
   /** the Polymarket events in the card's story, and their event and market slugs (the closed list matches on these) */
   event_ids: string[];
@@ -379,7 +401,7 @@ export interface OpenDay {
   status: "updated" | "not updated today";
   /** when the list was made */
   run_at: string;
-  /** in place order; fewer than 3 when fewer qualify (never padded) */
+  /** best first, at most rules.per_day (3); fewer when fewer qualify (never padded) */
   cards: OpenCard[];
   /** cards that were not on the day before's list ("3 NEW TODAY") */
   new_today: number;
@@ -393,9 +415,12 @@ export interface OpenData {
     min_volume: number;
     per_day: number;
     at_least: number;
+    /** a step this many days old or newer can take a place */
     live_days: number;
     fresh_days: number;
-    stay_days: number;
+    /** lists from before Open now had 3 places only */
+    stay_days?: number;
+    /** a dated answer takes a place when it comes out within this many days */
     dated_days: number;
     held_back_days: number;
     prompt_version: string;

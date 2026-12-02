@@ -16,7 +16,12 @@
 //                        killed part way (every Vercel instance killed mid-add); an add that fails (its winner is
 //                        not Polymarket's); the Worker not answering the browser at the click
 //   daily     (base+12)  an add while the daily run is going (its heavy Open now walk holds the one heavy lease),
-//                        and the daily run keeping the picks it could not check again
+//                        and the daily run keeping the picks it could not check again: the seed's picks take
+//                        yesterday's window first (seed.py --unlikely, which also gives every day up to yesterday a
+//                        list, so the run makes only yesterday's again), the add's pick is one of an older list, and
+//                        every other pick's saved check is taken out, so yesterday's list, whose window (the seed's
+//                        WINDOW_DAYS) holds its picks, must carry them as they were (counted as not checked), and an
+//                        older list keeps its picks as they were
 //
 //   node tests/end-to-end/scenarios/add.mjs [--port-base 9520] [--only main,faults] [--wait MIN] [--shots DIR]
 //                                           [--state DIR] [--headed] [--verbose] [--keep]
@@ -50,6 +55,7 @@ import {
   shows,
   watch,
 } from "../lib/scenario.mjs";
+import { dayShift } from "../lib/toronto.mjs";
 import { TERMINAL, parseArgs, stackOptions, startStack } from "../stack.mjs";
 
 const args = parseArgs(process.argv.slice(2));
@@ -518,12 +524,25 @@ await group("faults", 8, { big: 1 }, 5, async (stack, browser, all) => {
 });
 
 // daily: an add while the daily run goes; the picks it could not check again
-await group("daily", 12, { daily: true, opts: { cron: false } }, 4, async (stack, browser, picks) => {
-  const a = need(picks, 0, "add while the daily run is going");
+// (seed.py --unlikely: its picks take yesterday's window first, two at most, then the older days')
+await group("daily", 12, { daily: true, unlikely: true, opts: { cron: false } }, 4, async (stack, browser, picks) => {
+  const yesterday = dayShift(stack.today, -1);
+  const W = stack.seed.window_days; // the closed list's upsets.WINDOW_DAYS, as seed.py printed it
+  const inYesterdays = (p) => p.day >= dayShift(yesterday, -(W - 1)) && p.day <= yesterday;
+  // the add's pick: one of an older list when the seed has one, so every pick of yesterday's list can be left
+  // unchecked (the add's pick stays on its lists whatever the run finds once it is on the main page)
+  const a = picks.find((p) => !inYesterdays(p)) ?? need(picks, 0, "add while the daily run is going");
   if (!a) return;
-  // the picks whose saved checks are taken out: the run must check them again and cannot (the model is stubbed)
-  const unchecked = picks.slice(1, 3);
-  const forgotten = await forgetChecks(stack, unchecked);
+  // the picks whose saved checks are taken out, every one but the add's: the run must check them again and cannot
+  // (the model is stubbed). It makes only yesterday's list again (the seed gave every day up to yesterday a list),
+  // whose window (its WINDOW_DAYS days to yesterday) holds the picks of that list, so it must carry them onto it as
+  // they were; a pick of an older list is not made again and stays there as it was
+  const unchecked = picks.filter((p) => p !== a);
+  const others = unchecked.filter(inYesterdays);
+  if (!others.length) {
+    report.skip("the daily run keeps the picks it could not check again", `the seed found no pick of yesterday's list but the add's (${picks.length} closed pick(s): ${picks.map((p) => p.day).join(", ")}); yesterday's is the only list the run makes again`);
+  }
+  const forgotten = unchecked.length ? await forgetChecks(stack, unchecked) : 0;
   const seeded = await fetch(`${stack.urls.api}/api/data/closed.json`).then((r) => r.json());
   const A = await openWatchlist(browser, stack, a);
   // the day's daily run, made now at any hour (the stack let today's run start; before 04:00 Toronto the Worker's
@@ -556,16 +575,25 @@ await group("daily", 12, { daily: true, opts: { cron: false } }, 4, async (stack
   let why = "";
   const end = await stack.waitRun(daily, { ms: 30 * 60_000 }).catch((e) => ((why = e.message), null));
   const published = await fetch(`${stack.urls.api}/api/data/closed.json`).then((r) => r.json(), () => ({}));
-  const pickIn = (doc, p) => (doc.days ?? []).find((d) => d.day === p.day)?.picks?.find((x) => x.condition_id === p.condition_id);
-  const kept = unchecked.map((p) => ({ p, was: pickIn(seeded, p), now: pickIn(published, p) }));
-  const same = kept.length > 0 && kept.every((k) => k.was && k.now && JSON.stringify(k.now) === JSON.stringify(k.was));
+  const pickIn = (doc, p, day = p.day) => (doc.days ?? []).find((d) => d.day === day)?.picks?.find((x) => x.condition_id === p.condition_id);
+  const copies = (doc, p) => (doc.days ?? []).flatMap((d) => (d.picks ?? []).filter((x) => x.condition_id === p.condition_id).map((x) => [d.day, x]));
+  const same = (x, y) => !!x && !!y && JSON.stringify(x) === JSON.stringify(y);
+  const kept = unchecked.map((p) => ({ p, was: pickIn(seeded, p), there: pickIn(published, p, yesterday), all: copies(published, p) }));
+  // every copy of a pick it could not check is the seeded one; on its own list before yesterday's it is still there
+  const asWas = kept.length > 0 && kept.every((k) => k.was && k.all.every(([, x]) => same(x, k.was)) && (k.p.day >= yesterday || k.all.some(([d]) => d === k.p.day)));
+  const carried = kept.filter((k) => same(k.there, k.was));
+  const older = unchecked.filter((p) => !inYesterdays(p)).length;
   const over = (published.days ?? []).filter((d) => (d.picks ?? []).length > 3).map((d) => `${d.day}: ${d.picks.length}`);
-  report.row(
+  const made = (published.days ?? []).find((d) => d.day === yesterday);
+  // the markets that list could not check: "could not be checked", or closed too lately to be checked yet
+  const notChecked = Object.entries(made?.dropped ?? {}).filter(([why]) => /^could not be checked$|^closed under \d+ hours/.test(why)).reduce((n, [, k]) => n + k, 0);
+  if (others.length) report.row(
     "the daily run keeps the picks it could not check again",
-    "a pick whose check the daily run could not make again (its model did not answer) stays on the list it published, as it was; no day has more than 3",
-    `${forgotten} saved check(s) taken out before the run (${unchecked.map((p) => p.slug).join(", ")}); ${end ? await runLine(stack, daily, Date.now() + skew) : `the daily run did not end (${why})`}; ` +
-      `on the published list: ${kept.map((k) => `${k.p.slug} ${k.now ? (JSON.stringify(k.now) === JSON.stringify(k.was) ? "as it was" : `changed (verdict ${k.now.verdict})`) : "missing"}`).join(", ")}; days over 3: ${over.join(", ") || "none"}`,
-    !!end && forgotten === unchecked.length && same && !over.length,
+    `yesterday's list (its window ${W ?? "?"} day(s) to ${yesterday}), which the run makes again, carries a pick of it whose check it could not make again (its model did not answer), as it was, and counts its market as not checked; every copy of such a pick is the same, and one on an older list stays there as it was; no list has more than 3`,
+    `${forgotten} saved check(s) taken out before the run (${unchecked.map((p) => `${p.slug} on ${p.day}`).join(", ")}: ${others.length} of yesterday's list, ${older} of older lists; the add's ${a.slug} kept); ${end ? await runLine(stack, daily, Date.now() + skew) : `the daily run did not end (${why})`}; ` +
+      `on the published lists: ${kept.map((k) => `${k.p.slug} ${k.all.length ? (k.all.every(([, x]) => same(x, k.was)) ? "as it was" : "changed") : "missing"} (on ${k.all.map(([d]) => d).join(", ") || "none"})`).join(", ")}; ` +
+      `yesterday's list ${made ? `made, ${(made.picks ?? []).length} pick(s), ${carried.length} of them carried as they were, ${notChecked} market(s) not checked` : "missing"}; lists over 3: ${over.join(", ") || "none"}`,
+    !!end && forgotten === unchecked.length && asWas && carried.length > 0 && notChecked > 0 && !over.length && !!made,
   );
 });
 

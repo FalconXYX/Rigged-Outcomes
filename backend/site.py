@@ -18,11 +18,16 @@ order), so they come first.
 
     python3 -m backend.site ls                 the markets in the index
     python3 -m backend.site originals          the 7 original markets, from the original-project branch's CSVs
-    python3 -m backend.site migrate            today's market:* records into site:markets/* and site:index.json
+    python3 -m backend.site migrate            every market's page built again from its market:* record with this
+                                               export.py, saved with its record and index entry one market at a
+                                               time; exit 1 naming any market left as it was (run it again)
     python3 -m backend.site index              build site:index.json again from the market:* records
     python3 -m backend.site rm NAME            take a market off the main page (also: remove NAME)
+    python3 -m backend.site check [--api URL | --dir DIR]
+                                               every market card on the main page against its page, from the
+                                               public data (GET only, no token); exit 1 when any card disagrees
 
-The API is WATCHLIST_API_URL with WATCHLIST_JOB_TOKEN, as for watchlist.sync.
+The API is WATCHLIST_API_URL with WATCHLIST_JOB_TOKEN, as for watchlist.sync (check needs neither).
 """
 import argparse
 import csv
@@ -40,6 +45,7 @@ LISTS = ("closed", "open")
 INDEX_TRIES = 6
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGINALS_REF = "original-project"      # the branch holding the original class project and its data/*.csv
+PUBLIC_API = "https://rigged-outcomes-api.parthkj6.workers.dev"     # the Worker serving /api/data/ to the site
 
 
 class NameTaken(Exception):
@@ -260,36 +266,110 @@ def rebuild_index(c, now=None, by="local"):
     return update_index(c, lambda _: entries, now, by)
 
 
-def migrate(c, now=None):
-    """Move the markets added before the backend (market:* records holding their page) to what the Worker
-    serves: each page built again from its data files with this export.py (the saved page when that fails), put
-    as site:markets/<name>.json, its record kept without the page, then site:index.json. Safe to run again."""
+def migrate(c, now=None, by="local"):
+    """Serve every market again from its market:* record, oldest added first: its page built again from its data
+    files with this export.py (a record from before the backend that holds its page: that page when they can't
+    be), then saved with put_market, so its page, its record and its index entry (carrying the page's version)
+    are all saved before the next market starts and a stop part way never leaves a card over a page it doesn't
+    match. Then the index in the records' order. Returns the names served. A market that can't be built or saved
+    keeps the card and page it had; once the others are done, RuntimeError names each one. A refused token or an
+    API outage stops the run there (sync.ApiError). Safe to run again: run it until it names none."""
     from pipeline import add_market
-    from watchlist import blobs
-    done = []
+    from watchlist import blobs, sync
+    done, failed, order = [], {}, []
     for h, doc in _records(c):
         name = h["name"].split(":", 1)[1]
+        order.append(name)
         meta = dict(h.get("meta") or {})
         entry, data = doc.get("entry") or meta.get("entry"), doc.get("data") or {}
         index, page = doc.get("index"), doc.get("market")
         clean, insiders = (data.get(f"{(entry or {}).get('output')}{s}.csv") for s in ("_clean", "_insiders"))
+        why = "its record has no data files to build its page from"
         if isinstance(entry, dict) and isinstance(clean, str) and isinstance(insiders, str):
             try:
                 index, page, _ = add_market.build(entry, clean, insiders, spectrum=_scores(c, name))
-            except Exception as e:
-                print(f"  ! {h['name']}: could not be built again ({type(e).__name__}: {str(e)[:160]}); its saved page "
-                      f"is used", flush=True)
-        if not (isinstance(index, dict) and isinstance(page, dict) and index.get("name") == name == page.get("name")):
-            print(f"  ! {h['name']}: no page to serve; left as it is", flush=True)
+                why = None
+            except Exception as e:                   # index and page stay the record's own, when it holds a page
+                why = f"could not be built again ({type(e).__name__}: {str(e)[:160]})"
+        if not (isinstance(entry, dict) and isinstance(index, dict) and isinstance(page, dict)
+                and index.get("name") == name == page.get("name")):
+            failed[name] = why or "no page to serve"
+            print(f"  ! {h['name']}: {failed[name]}; its card and page are left as they were", flush=True)
             continue
-        v = blobs.put(c, page_blob(name), page_bytes(page), {"name": name, "condition_id": meta.get("condition_id"),
-                                                             "at": _now(now)})["version"]
-        blobs.put_json(c, h["name"], {"entry": entry, "index": index, "data": data}, dict(meta, v=v),
-                       expect=h["version"])
+        if why:
+            print(f"  ! {h['name']}: {why}; the page saved in its record is used", flush=True)
+        try:
+            if (blobs.head(c, h["name"]) or {}).get("version") != h["version"]:
+                failed[name] = "its record was saved again while its page was built (not overwritten)"
+            else:
+                cid = meta.get("condition_id") or (condition_of(clean) if isinstance(clean, str) else None)
+                put_market(c, entry, index, page, data, cid, now, by, added_at=meta.get("added_at"))
+        except sync.ApiError as e:
+            if e.refused or e.outage:
+                print(f"  ! {h['name']}: {e}; stopped here (the markets before it are served; run it again)",
+                      flush=True)
+                raise
+            failed[name] = f"not saved ({e})"
+        except (NameTaken, blobs.BlobError, ValueError) as e:
+            failed[name] = f"not saved ({type(e).__name__}: {str(e)[:160]})"
+        if name in failed:
+            print(f"  ! {h['name']}: {failed[name]}; run it again", flush=True)
+            continue
         done.append(name)
-        print(f"  {name}: page served from the database", flush=True)
-    rebuild_index(c, now)
+        print(f"  {name}: page, record and index entry saved", flush=True)
+    rank = {n: i for i, n in enumerate(order)}
+
+    def in_order(entries):
+        return sorted(entries, key=lambda e: rank.get(e.get("name"), len(rank)))      # an entry with no record last
+    entries = read_index(c)[1]
+    if in_order(entries) != entries:
+        update_index(c, in_order, now, by)
+    if failed:
+        raise RuntimeError(f"{len(failed)} of {len(order)} market(s) not served again ({', '.join(sorted(failed))}): "
+                           f"each keeps the card and page it had; the other {len(done)} are served")
     return done
+
+
+def _public(api, path):
+    """(the parsed file, the version the Worker served it at: its ETag) of one of the site's public data files.
+    GET only, no token."""
+    import requests
+    r = requests.get(f"{str(api).rstrip('/')}/api/data/{path}", timeout=120,
+                     headers={"Accept": "application/json", "User-Agent": "rigged-outcomes-check"})
+    r.raise_for_status()
+    return r.json(), (r.headers.get("ETag") or "").removeprefix("W/").strip('"') or None
+
+
+def check(api=PUBLIC_API, folder=None, get=_public, out=print):
+    """Every market card on the main page against its market page, as a visitor gets them: index.json, then each
+    markets/<name>.json?v=<the v its entry names> from the site's public data (get(api, path) -> (file, version
+    served); GET only, no token), or, with folder, copies downloaded before (folder/index.json and
+    folder/markets/<name>.json or folder/<name>.json). One line per market: OK, or each thing its card says that
+    its page doesn't (export.card_problems), and a page served at another version than its entry names (an index
+    left behind its pages). Returns how many markets' cards disagree with their page."""
+    from pipeline import export
+
+    def local(*parts):
+        with open(os.path.join(folder, *parts), encoding="utf-8") as f:
+            return json.load(f)
+
+    index = get(api, "index.json")[0] if folder is None else local("index.json")
+    markets = index.get("markets") or []
+    bad = 0
+    for e in markets:
+        name, served = e["name"], None
+        if folder is None:
+            page, served = get(api, f"markets/{name}.json?v={e.get('v') or ''}")
+        else:
+            page = local("markets", f"{name}.json") if os.path.exists(os.path.join(folder, "markets", f"{name}.json")) \
+                else local(f"{name}.json")
+        problems = export.card_problems(e, page)
+        if served and e.get("v") and served != e["v"]:
+            problems.insert(0, f"its entry names page version {e['v'][:8]}, the page served is {served[:8]}")
+        bad += bool(problems)
+        out(f"{name:<34} {'; '.join(problems) if problems else 'OK'}")
+    out(f"{len(markets) - bad} of {len(markets)} market cards show what their page shows")
+    return bad
 
 
 def main(argv=None):
@@ -302,7 +382,16 @@ def main(argv=None):
     sub.add_parser("index")
     p = sub.add_parser("rm", aliases=["remove"])
     p.add_argument("name")
+    p = sub.add_parser("check")
+    p.add_argument("--api", default=PUBLIC_API, help=f"the site's API (default {PUBLIC_API})")
+    p.add_argument("--dir", help="check copies downloaded before instead: DIR/index.json, DIR/markets/<name>.json")
     args = ap.parse_args(argv)
+    if args.cmd == "check":                       # the public data only: no token
+        try:
+            return 1 if check(args.api, args.dir) else 0
+        except (OSError, ValueError, KeyError) as e:
+            print(f"site check: {type(e).__name__}: {e}", file=sys.stderr)
+            return 1
     from watchlist import blobs, sync
     c = sync.client()
     if c is None:
@@ -317,7 +406,7 @@ def main(argv=None):
             print(f"{len(got)} original market(s) served from the database "
                   f"({sum(1 for _, s in got if s == 'saved')} saved, the rest unchanged)")
         elif args.cmd == "migrate":
-            print(f"{len(migrate(c))} market(s) moved; site:index.json built")
+            print(f"{len(migrate(c))} market(s) served again, each with its page, record and index entry")
         elif args.cmd == "index":
             print(f"site:index.json holds {len(rebuild_index(c))} market(s)")
         elif remove_market(c, args.name):

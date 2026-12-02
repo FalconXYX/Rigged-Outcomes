@@ -12,15 +12,24 @@ partial (its cursor), and the job is claimed again.
   watch.check     each watched card's markets on Polymarket, once a day: one
                   that closed with a result goes to the main page
                   (POST /api/job/requests; the Worker starts its add run)
-  closed.scan     the Toronto days to count, their closed markets through the
-                  word rules (result closed:candidates, the markets in a
-                  scratch blob)
-  closed.label    AI labels for the candidates the state has none for
-  closed.query    a news query for each market left to check
-  closed.news     one Google News search each (news_cache rows)
+  closed.scan     the lists to make (yesterday's, and any to make again),
+                  the closed markets of the days their counts read (each
+                  list's own Toronto day, upsets.list_window, and the 6 days
+                  before it, LOOK_BACK_DAYS, which only fold an event's
+                  losing markets under its winner and are counted for
+                  upsets.grown: from upsets.scan_from) through the word
+                  rules (result closed:candidates, the markets in a scratch
+                  blob)
+  closed.label    AI labels for the markets of the lists' own days the state
+                  has none for (the days before need none)
+  closed.query    a news query for each market left to check (3 hours past
+                  its close, upsets.CHECK_AFTER_HOURS, so the 04:00 run
+                  checks all of yesterday; a check that found no report, once
+                  more at the next run, which makes its list again)
+  closed.news     two Google News searches each (news_cache rows), merged
   closed.judge    the check, five markets to a request
-  closed.publish  labels and checks into the state, the day's 3 picks,
-                  site:closed.json
+  closed.publish  labels and checks into the state, each list's 3 picks at
+                  most, site:closed.json, the picks to the catalog
   open.walk       the open pool (first-entry 99c checks into the state), its
                   events in a scratch blob (result open:stories)
   open.name       names for unnamed stories, reveal dates
@@ -30,6 +39,22 @@ partial (its cursor), and the job is claimed again.
                   every day, then the candidates, up to the cap
   open.publish    the readings into the state, the day's list, site:open.json
   daily.end       the catalog, the run's report
+
+open.name, open.read and open.out wait for a free model (Gate): before a
+claim's first request a 5-word probe checks the model, and while it is busy
+the job leaves the queue (Later "waiting", every PROBE_EVERY_S, doubled after
+claims that stored nothing, never pausing the lane), keeping every reading
+stored; its next claim probes before it loads anything and asks only what is
+still missing. Waiting stops GATE_STOP_S before the run's deadline (22:00
+and 22:50), and open.read's GATE_WAIT_MAX_S (2 hours) after its first
+check at most. The step readings only rank (a story needs none to take a
+place), so open.read giving up, failing or not finishing leaves the list to
+be made without its missing readings, and a busy Gemma never holds the day's
+list back (the day's record says what it left: the catch-up from 10:00
+reads it if the model is free then); open.out's "already out" checks are
+what a card needs, so when they gave up or did not finish the day keeps the
+last list's cards ("not updated today"), never a list made from part of
+them. The waits go into the run's report, never onto the page.
 
 The state (the state blob, watchlist.state's format 1) is read by any job
 into its own folder (ctx.tmp) and saved only by main-lane jobs, with the
@@ -50,7 +75,7 @@ import threading
 from backend import contract as C
 from backend.outcomes import Later, OutOfTime
 from watchlist import ai, blobs, filters, judge, kinds as K, news, opennow, problems, state, store, sync, upsets
-from watchlist.common import Budget, local_bounds, local_day, local_iso, log
+from watchlist.common import Budget, days_from, local_bounds, local_day, local_iso, log
 
 STEP_TRIES = C.STEP["state_save_tries"]
 MODEL_NEED = C.JOB_KINDS["closed.judge"]["need_s"]      # a model request: up to 120 s, and room to report
@@ -60,6 +85,17 @@ NEWS_STORED_S = opennow.STORED_NEWS_HOURS * 3600        # the searches the later
 NEWS_FAILS = 3                                          # searches in a row Google refused: the lane waits
 TRACKED = {t: state.TABLES[t] for t in ("ai_labels", "closed_checks", "open_filings", "open_answers")}
 SITE = {"closed": "site:closed.json", "open": "site:open.json", "index": "site:index.json"}
+READ_LEFT = ("steps 1", "steps 2")                      # what open.read can leave: first and second step readings
+OUT_LEFT = ("already out",)                             # what open.out can leave
+PROBE_EVERY_S = 600                                     # a busy model is checked again this long after the last check
+PROBE_BACKOFF_MAX_S = 3600                              # ... doubled after each claim in a row that read nothing, to this
+GATE_STOP_S = {"open.name": 3600, "open.read": 3600, "open.out": 600}   # waiting stops this long before the deadline
+# ... and the step readings' at most this long after the step's first check of its model (Gate.stop_at): they only
+# rank, so the list is made without them rather than wait for Gemma until 22:00 (it stayed busy for hours on Nov 29
+# and 30); what they left is read by the day's catch-up (from 10:00), or the next day's run
+GATE_WAIT_MAX_S = {"open.read": 2 * 3600}
+GATE_LABEL = {"open.name": "Open now's names", "open.read": "Open now's step readings",
+              "open.out": "Open now's \"already out\" checks"}
 
 
 # ── the context ──────────────────────────────────────────────────────────────
@@ -375,6 +411,207 @@ def polymarket_later(ctx, e):
     return None
 
 
+# ── Open now's model steps wait for a free model (the user: "run a proper run when its not [busy]") ──
+
+def _hm(epoch):
+    """HH:MM in Toronto."""
+    return C.toronto(epoch).strftime("%H:%M")
+
+
+def _dur(seconds):
+    """A wait as people say it: "6 h 40 min", "25 min" or "40 s"."""
+    s = max(0, int(seconds))
+    if s >= 3600:
+        h, m = divmod(s // 60, 60)
+        return f"{h} h {m} min" if m else f"{h} h"
+    return f"{s // 60} min" if s >= 60 else f"{s} s"
+
+
+def _busy_seen(client):
+    """Whether the client met a busy answer this claim (ai.Client.stats["busy"])."""
+    return int((getattr(client, "stats", None) or {}).get("busy", 0)) > 0
+
+
+def _said(p):
+    """What a probe got, short: "HTTP 503 in 0.5 s, Retry-After 30", or "no answer within 30 s" (its why)."""
+    if p.get("status") is None:
+        return p.get("why") or "no answer"
+    ra = p.get("retry_after")
+    return f"HTTP {p['status']} in {float(p.get('seconds') or 0):g} s" + (f", Retry-After {ra:g}" if ra is not None
+                                                                        else "")
+
+
+def _status_why(p):
+    """"HTTP 403: API key not valid…" (the why alone with no status)."""
+    why = problems._one_line(p.get("why") or "", 80)
+    return f"HTTP {p['status']}: {why}" if p.get("status") is not None else why
+
+
+class Gate:
+    """A gated Open now step's check of its model (open.name, open.read, open.out): no request of the step's goes
+    to a busy model. One record per job, the run's result gate:<kind>, checkpointed at every check and change (a
+    later keeps it; open.publish, daily.end and backend.status read it):
+
+      {"kind", "model", "state": "free" | "busy" | "unavailable" | "gave_up" (no record: nothing checked yet),
+       "checks", "busy_checks", "first_at", "busy_since" (the busy spell going on, else None), "waited_s" (busy
+       spells already ended), "spells" (the last 5 busy spells, [from, to]), "wasted" (claims in a row let in that
+       stored nothing and ended waiting), "wasted_total", "next_at" (the waiting later's run_after), "stop_at",
+       "unavailable" ({"result", "status", "why"} of a quota / refused / gone / error probe), "last" (the last
+       probe: at, result, status, seconds, retry_after, why), "gave_up_at"}
+
+    first(make_client): a claim of a job whose record says busy probes before it loads anything (Later "waiting",
+    or "stop" at the stop time); ready(client), through opennow.Run.gate_ok: a claim probes just before its first
+    request (none when the record says the model answers, one a claim at most: "no work, no look"); wait(stored):
+    the end of a claim that met a busy model, Later("waiting") PROBE_EVERY_S on (doubled after each claim in a row
+    that was let in and stored nothing, up to PROBE_BACKOFF_MAX_S), never past stop_at and never pausing the lane
+    (the closed list shares it); give_up(whats): at the stop time (stop_at: GATE_STOP_S before the run's deadline,
+    and for open.read GATE_WAIT_MAX_S after its first check at most) the job
+    ends done, its left row saying opennow.WAITED_OUT: open.read's as "steps_down" (the list is made without its
+    missing step readings), open.out's as "down" (the day keeps its last cards). Times are the Worker's clock
+    (ctx.now())."""
+
+    def __init__(self, ctx, kind, model):
+        self.ctx, self.kind, self.model = ctx, kind, model
+        got = result(ctx, f"gate:{kind}")
+        self.rec = dict(got) if isinstance(got, dict) else {}
+        self.checked = None          # this claim's probe answer
+        self.why = None              # why the probe found the model busy (opennow.Run.wait)
+
+    @property
+    def stop_at(self):
+        """When waiting stops: GATE_STOP_S before the run's deadline, and GATE_WAIT_MAX_S after the record's first
+        check when the kind has one (open.read: 2 hours)."""
+        at = int(job(self.ctx, "run_deadline", 0) or 0) - GATE_STOP_S[self.kind]
+        most, first = GATE_WAIT_MAX_S.get(self.kind), self.rec.get("first_at")
+        return at if most is None or not first else min(at, int(first) + most)
+
+    def first(self, make_client):
+        """Before anything is loaded: a job whose record says busy probes now (Later("waiting") while busy, "stop"
+        at the stop time); None to go on."""
+        if self.rec.get("state") != "busy":
+            return None
+        p = self.check(make_client())
+        if p["result"] == "busy":
+            return self.wait()
+        return None
+
+    def ready(self, client):
+        """Whether the run may ask its model now: this claim's probe, else none when the record says it answers."""
+        if self.checked is not None:
+            return self.checked["result"] != "busy"
+        if self.rec.get("state") in ("free", "unavailable"):
+            return True
+        return self.check(client)["result"] != "busy"
+
+    def check(self, client):
+        """One probe (ai.Client.probe), into the record. Returns the probe's answer."""
+        p = client.probe()
+        now, rec = int(self.ctx.now()), self.rec
+        rec.setdefault("first_at", now)                         # before stop_at, which may count from it
+        rec.update(kind=self.kind, model=self.model, stop_at=self.stop_at)
+        rec["checks"] = rec.get("checks", 0) + 1
+        rec["last"] = dict(at=now, **{k: p.get(k) for k in ("result", "status", "seconds", "retry_after", "why")})
+        ended = None
+        if p["result"] == "busy":
+            rec["busy_checks"] = rec.get("busy_checks", 0) + 1
+            self.why = f"the probe found {self.model} busy ({_said(p)})"
+        else:
+            if rec.get("state") == "busy" and rec.get("busy_since"):          # the busy spell ends: no more waiting
+                ended = now - rec["busy_since"]
+                rec["waited_s"] = rec.get("waited_s", 0) + ended
+                if rec.get("spells"):
+                    rec["spells"][-1][1] = now
+                rec["busy_since"] = None
+            if p["result"] == "free":
+                rec["state"] = "free"
+            else:
+                rec["state"] = "unavailable"
+                rec["unavailable"] = {"result": p["result"], "status": p.get("status"), "why": p.get("why")}
+        self.checked = p
+        self.save()
+        doing = "naming" if self.kind == "open.name" else "reading"
+        if p["result"] == "free":
+            log(f"gate {self.kind}: {self.model} free ({_said(p)})"
+                + (f" after {_dur(ended)} of waiting" if ended is not None else "") + f"; {doing}")
+        elif p["result"] != "busy":                                           # the busy line comes with the wait
+            log(f"gate {self.kind}: {self.model} unavailable ({_status_why(p)}); going on as today")
+        return p
+
+    def wait(self, stored=0):
+        """The end of a claim that met a busy model (and first()'s busy probe): the busy spell (a new one unless one
+        is going on), the claims that stored nothing counted, then Later("waiting") at the next check, or "stop"
+        once it is the stop time. stored: what this claim stored (readings, stories named)."""
+        now, rec = int(self.ctx.now()), self.rec
+        rec.update(kind=self.kind, model=self.model, stop_at=self.stop_at)
+        if rec.get("state") != "busy":                                        # a new busy spell
+            rec.update(state="busy", busy_since=now)
+            rec["spells"] = ((rec.get("spells") or []) + [[now, None]])[-5:]
+        let_in = not (self.checked and self.checked["result"] == "busy")     # the claim asked the model
+        if let_in:
+            if stored:
+                rec["wasted"] = 0
+            else:
+                rec["wasted"] = rec.get("wasted", 0) + 1
+                rec["wasted_total"] = rec.get("wasted_total", 0) + 1
+        if now >= self.stop_at:
+            self.save()
+            return "stop"
+        nxt = min(now + min(PROBE_EVERY_S * 2 ** min(rec.get("wasted", 0), 12), PROBE_BACKOFF_MAX_S), self.stop_at)
+        rec["next_at"] = nxt
+        self.save()
+        if let_in:
+            what = (f"stor{'y' if stored == 1 else 'ies'} named" if self.kind == "open.name" else
+                    f"reading{'' if stored == 1 else 's'} stored")
+            log(f"gate {self.kind}: {self.model} busy part way ({stored} {what} this claim); next check {_hm(nxt)}")
+        else:
+            p = self.checked
+            why = "" if p.get("status") is None else f": {problems._one_line(p.get('why') or '', 80)}"
+            log(f"gate {self.kind}: {self.model} busy ({_said(p)}{why}); busy since {_hm(rec['busy_since'])}, "
+                f"check {rec.get('checks', 0)}; next check {_hm(nxt)}")
+        raise Later(nxt, "waiting")                                          # never pause_lane_until
+
+    def went_on(self, stored):
+        """The end of a claim that did not wait: one that stored something starts the count of wasted claims again."""
+        if stored > 0 and self.rec.get("wasted"):
+            self.rec["wasted"] = 0
+            self.save()
+
+    def give_up(self, whats):
+        """The stop time with the model still busy: the job ends done. open.read's left row (what it left, kept)
+        says its step model gave up (steps_down: opennow.WAITED_OUT), so open.publish makes the list without the
+        missing step readings; open.out's says the model is down (down: WAITED_OUT), so open.publish keeps the
+        last list's cards; open.name names nothing more and the run goes on. A note for the run's report."""
+        now, rec = int(self.ctx.now()), self.rec
+        since = (rec.get("spells") or [[rec.get("busy_since") or now]])[0][0]    # the oldest busy spell kept
+        if rec.get("busy_since"):
+            rec["waited_s"] = rec.get("waited_s", 0) + now - rec["busy_since"]
+            if rec.get("spells"):
+                rec["spells"][-1][1] = now
+        rec.update(kind=self.kind, model=self.model, state="gave_up", gave_up_at=now, busy_since=None)
+        self.save()
+        if self.kind in ("open.read", "open.out"):
+            prev = result(self.ctx, f"{self.kind}:left") or {}
+            down = "steps_down" if self.kind == "open.read" else "down"
+            row = {"left": prev.get("left") or {w: [] for w in whats}, "step_failed": prev.get("step_failed") or [],
+                   "step_failed_busy": prev.get("step_failed_busy") or [], "down": None, "down_busy": False,
+                   "steps_down": None, "steps_down_busy": False, "found": int(prev.get("found") or 0)}
+            row.update({down: opennow.WAITED_OUT, f"{down}_busy": True})
+            self.ctx.checkpoint(results=[{"key": f"{self.kind}:left", "value": row}])
+        # open.read's says what happened to its readings, not the list's outcome: open.out and open.publish have not
+        # run yet, and the publish's own note says what the list became
+        tail = {"open.name": "unnamed stories wait for the next run",
+                "open.read": "its step readings stopped; the list is made without them"}.get(
+            self.kind, "the list kept its last cards")
+        log(f"gate {self.kind}: {self.model} still busy at {_hm(now)} (check {rec.get('checks', 0)}); no more "
+            f"waiting: {tail}")
+        note(self.ctx, f"Open now: {self.model} stayed busy from {_hm(since)} to {_hm(now)} "
+                       f"({rec.get('checks', 0)} checks); {tail}")
+        return None
+
+    def save(self):
+        self.ctx.checkpoint(results=[{"key": f"gate:{self.kind}", "value": self.rec}])
+
+
 # ── daily.begin, watch.check ─────────────────────────────────────────────────
 
 def daily_begin(ctx):
@@ -407,25 +644,25 @@ def closed_scan(ctx):
     now = run_now(ctx)
     st = State(ctx).load()
     prev = get_site(ctx, "closed")
-    days = upsets.counting_days(prev, now, C.LISTS["closed_days"])
-    since = local_bounds(days[0])[0]
+    lists = upsets.list_days(prev, now)                 # yesterday's list, and any to make again
+    # every day the lists' counts read: their own days and the LOOK_BACK_DAYS before them, whose markets decide an
+    # event's ladder (a losing outcome settled on a list's day folds under its winner) and are counted for grown
+    days = days_from(upsets.scan_from(lists[0]), lists[-1])
+    since, until = local_bounds(days[0])[0], local_bounds(days[-1])[1]
     try:
-        closed = net.closed_markets(since, now, min_volume=upsets.MIN_VOLUME)
+        closed = net.closed_markets(since, until, min_volume=upsets.MIN_VOLUME)
     except polymarket_api.PolymarketAPIError as e:
         later = polymarket_later(ctx, e)
         if later is None:
             raise
         raise later
-    grouped = upsets.by_day(closed)
-    out, n = {}, 0
-    for d in days:
-        ms = [filters.slim_market(m) for m in grouped.get(d, [])]
-        kept, dropped = upsets.word_rules(ms, st.conn)
-        out[d] = {"markets": kept, "dropped": dict(dropped), "closed_markets": len(ms)}
-        n += len(kept)
-    ref = put_scratch(ctx, "closed-scan", {"now": now, "days": out})
-    ctx.checkpoint(results=[{"key": "closed:candidates", "value": {"ref": ref, "days": days, "markets": n}}])
-    log(f"closed list: {len(closed)} closed since {local_iso(since)}, {n} through the word rules ({', '.join(days)})")
+    out = upsets.scan_days([filters.slim_market(m) for m in closed], st.conn, days)
+    n = sum(len(d["markets"]) for d in out.values())
+    ref = put_scratch(ctx, "closed-scan", {"now": now, "lists": lists, "days": out})
+    ctx.checkpoint(results=[{"key": "closed:candidates", "value": {"ref": ref, "days": days, "lists": lists,
+                                                                   "markets": n}}])
+    log(f"closed list: {len(closed)} closed {days[0]} to {days[-1]}, {n} through the word rules (lists "
+        f"{', '.join(lists)})")
 
 
 def _scan(ctx):
@@ -433,6 +670,20 @@ def _scan(ctx):
     got = result(ctx, "closed:candidates")
     doc = get_scratch(ctx, (got or {}).get("ref"))
     return (doc or {}).get("days") if isinstance(doc, dict) else None
+
+
+def _lists(ctx, scan):
+    """The list days closed.scan chose (the newest scanned day, from a scan that did not record them)."""
+    got = (result(ctx, "closed:candidates") or {}).get("lists")
+    return sorted(got) if isinstance(got, list) and got else [max(scan)]
+
+
+def _own_markets(scan, lists):
+    """The scanned markets of the days the lists hold (upsets.list_window), the only ones whose labels are read: a
+    list's candidates are its own days' markets (upsets.after_labels); the days before them only decide an event's
+    ladder, with no label."""
+    own = sorted({d for day in lists for d in upsets.list_window(day)} & set(scan))
+    return [m for d in own for m in scan[d]["markets"]]
 
 
 def _closed_state(ctx):
@@ -445,21 +696,32 @@ def _checks_done(ctx):
     return results(ctx, "closed.judge:")
 
 
-def _candidates(scan, conn, today):
-    """[(day, market, label, folded)] of the scanned days, with the labels the state (and this run) holds."""
-    out = []
-    for day, d in sorted(scan.items()):
-        labels = upsets.cached_labels(d["markets"], conn, today)
-        cands, _ = upsets.after_labels(d["markets"], labels, conn, d.get("dropped") or {})
-        out += [(day, m, lab, folded) for m, lab, folded in cands]
+def _candidates(scan, conn, today, lists):
+    """[(list day, market, label, folded)] of the lists' windows (upsets.window_candidates: each Polymarket event
+    once a window), with the labels the state (and this run) holds; a market in several windows once."""
+    labels = upsets.cached_labels(_own_markets(scan, lists), conn, today)
+    out, seen = [], set()
+    for day in lists:
+        for m, lab, folded in upsets.window_candidates(scan, day, labels, conn)[0]:
+            if m["conditionId"] not in seen:
+                seen.add(m["conditionId"])
+                out.append((day, m, lab, folded))
     return out
 
 
 def _unchecked(ctx, conn, cands):
-    """The candidates the state has no check for and this run has not judged."""
-    done = _checks_done(ctx)
-    return [m for _, m, _, _ in cands if not store.get_closed_check(conn, m["conditionId"], judge.PROMPT_VERSION)
+    """The candidates to check this run: CHECK_AFTER_HOURS past their close at the run's time, with no check in the
+    state or one that found no report and is due its one more search and judgement (judge.needs_check), and not
+    judged by this run."""
+    done, now = _checks_done(ctx), run_now(ctx)
+    return [m for _, m, _, _ in cands if upsets.due(m, now)
+            and judge.needs_check(store.get_closed_check(conn, m["conditionId"], judge.PROMPT_VERSION))
             and f"closed.judge:{m['conditionId']}" not in done]
+
+
+def _news_key(query, after, before):
+    """A search's news_cache key: its query and its window's after: / before: operators."""
+    return f"{query}|{news.build_query('', after, before).strip()}"
 
 
 def closed_label(ctx):
@@ -470,7 +732,7 @@ def closed_label(ctx):
     today = local_day(run_now(ctx))
     cursor = dict(job(ctx, "cursor", {}) or {})
     tried = dict(cursor.get("tried") or {})
-    kept = [m for d in scan.values() for m in d["markets"]]
+    kept = _own_markets(scan, _lists(ctx, scan))         # the lists' own days only: the days before need no label
     have = upsets.cached_labels(kept, st.conn, today)
     todo = [m for m in kept if str(m.get("id")) not in have and tried.get(str(m.get("id")), 0) < 2]
     if not todo:
@@ -504,7 +766,7 @@ def closed_query(ctx):
     if not scan:
         return
     st = _closed_state(ctx)
-    cands = _candidates(scan, st.conn, local_day(run_now(ctx)))
+    cands = _candidates(scan, st.conn, local_day(run_now(ctx)), _lists(ctx, scan))
     done = results(ctx, "closed.query:")
     todo = [m for m in _unchecked(ctx, st.conn, cands) if f"closed.query:{m['conditionId']}" not in done]
     out, client = _Out(ctx), ai.Client()
@@ -522,45 +784,46 @@ def closed_news(ctx):
     if not scan:
         return
     st = _closed_state(ctx)
-    cands = _candidates(scan, st.conn, local_day(run_now(ctx)))
+    cands = _candidates(scan, st.conn, local_day(run_now(ctx)), _lists(ctx, scan))
     queries, found = results(ctx, "closed.query:"), results(ctx, "closed.news:")
     todo = []
     for m in _unchecked(ctx, st.conn, cands):
         cid = m["conditionId"]
         q = (queries.get(f"closed.query:{cid}") or {}).get("query") or judge.fallback_query(m)
         if f"closed.news:{cid}" not in found:
-            after, before = judge.news_window(m)
-            todo.append((m, q, f"{q}|{news.build_query('', after, before).strip()}"))
+            todo.append((m, q, [(sq, a, b, _news_key(sq, a, b)) for sq, a, b in judge.searches(m, q)]))
     if not todo:
         return
     stored = {}
-    keys = sorted({k for _, _, k in todo})
+    keys = sorted({k for _, _, ss in todo for _, _, _, k in ss})
     for i in range(0, len(keys), C.LIMITS["news_get_keys"]):
         stored.update(_news_bodies(ctx.news_get(keys[i:i + C.LIMITS["news_get_keys"]], NEWS_FRESH_S)))
     news.SPACING.set(news.Spacer())
     out, fails = _Out(ctx), 0
     try:
-        for m, q, key in todo:
-            raw = stored.get(key)
-            if raw is None:
-                if _short(ctx, NEWS_NEED):
-                    return ctx.partial({"left": len(todo)})
-                after, before = judge.news_window(m)
-                try:
-                    raw = news.search(q, after=after, before=before)
-                except news.NewsError as e:
-                    log(f"  ! {m.get('question')}: {e}")
-                    fails = fails + 1 if e.transient else fails
-                    if fails >= NEWS_FAILS:
-                        raise news_later(ctx)
-                    continue
-                fails = 0
-                out.unit()
-                stored[key] = raw
-                out.send([(f"closed.news:{m['conditionId']}", {"query": q, "headlines": judge.judge_headlines(raw)})],
-                         news=[(key, raw)])
-            else:
-                out.send([(f"closed.news:{m['conditionId']}", {"query": q, "headlines": judge.judge_headlines(raw)})])
+        for m, q, ss in todo:
+            raws = []
+            for sq, after, before, key in ss:          # the model's query over the news window, the question's
+                raw = stored.get(key)                   # own words around the close (judge.searches)
+                if raw is None:
+                    if _short(ctx, NEWS_NEED):
+                        return ctx.partial({"left": len(todo)})
+                    try:
+                        raw = news.search(sq, after=after, before=before)
+                    except news.NewsError as e:
+                        log(f"  ! {m.get('question')}: {e}")
+                        fails = fails + 1 if e.transient else fails
+                        if fails >= NEWS_FAILS:
+                            raise news_later(ctx)
+                        break                           # this market waits for the next pass, its searches kept
+                    fails = 0
+                    out.unit()
+                    stored[key] = raw
+                    out.send(news=[(key, raw)])
+                raws.append(raw)
+            if len(raws) == len(ss):
+                out.send([(f"closed.news:{m['conditionId']}",
+                           {"query": q, "headlines": judge.merge_headlines(m, q, raws)})])
     finally:
         ctx.units(out.units)
 
@@ -581,7 +844,7 @@ def closed_judge(ctx):
     if not scan:
         return
     st = _closed_state(ctx)
-    cands = _candidates(scan, st.conn, local_day(run_now(ctx)))
+    cands = _candidates(scan, st.conn, local_day(run_now(ctx)), _lists(ctx, scan))
     found = results(ctx, "closed.news:")
     cursor = dict(job(ctx, "cursor", {}) or {})
     refused = set(cursor.get("refused") or [])
@@ -612,7 +875,8 @@ def closed_judge(ctx):
         for m, q, h in batch:
             c = judge.normalise(got.get(judge.short_id(m)) or {})
             if c is not None:
-                c.update(query=q, headlines=h, model=model)
+                made = judge.tries(store.get_closed_check(st.conn, m["conditionId"], judge.PROMPT_VERSION))
+                c.update(query=q, headlines=h, model=model, tries=made + 1)    # a check made again counts its tries
                 rows.append((f"closed.judge:{m['conditionId']}", c))
         out.send(rows)
         out.unit()
@@ -631,34 +895,50 @@ def closed_publish(ctx):
     checks = _checks_done(ctx)
     st = State(ctx).load()
 
+    lists = _lists(ctx, scan)
+
     def merge(conn):
         fold(conn, ctx, ("closed.label:",))
         for key, c in sorted(checks.items()):
             if isinstance(c, dict) and c.get("verdict"):
                 store.save_closed_check(conn, key.split(":", 1)[1], judge.PROMPT_VERSION, c)
-        old = {d["day"]: d for d in prev.get("days") or [] if isinstance(d, dict) and d.get("day")}
-        today, missed = local_day(now), 0
-        for day, d in sorted(scan.items()):
-            labels = upsets.cached_labels(d["markets"], conn, today)
-            cands, _ = upsets.after_labels(d["markets"], labels, conn, d.get("dropped") or {})
-            have = {}
-            for m, _, _ in cands:
-                c = store.get_closed_check(conn, m["conditionId"], judge.PROMPT_VERSION)
-                if c:
-                    have[m["conditionId"]] = judge.settle(c)
-            got = upsets.run_day(day, None, conn, watched=watched, before=old.get(day), requested=requested,
-                                 labels=labels, checks=have, scanned=d)
+        old = {d["day"]: d for d in upsets.window_lists(prev)}     # lists from before windows are not kept
+        earlier = upsets.earlier_picks(prev)
+        today = local_day(now)
+        labels = upsets.cached_labels(_own_markets(scan, lists), conn, today)
+        have = {}
+        cands = _candidates(scan, conn, today, lists)              # the lists' candidates, each market once
+        for _, m, _, _ in cands:
+            c = store.get_closed_check(conn, m["conditionId"], judge.PROMPT_VERSION)
+            if c:
+                have[m["conditionId"]] = judge.settle(c)
+        for day in lists:
+            window = {d: scan[d] for d in upsets.window_of(day) if d in scan}
+            got = upsets.run_day(day, None, conn, watched=watched, before=earlier, requested=requested,
+                                 labels=labels, checks=have, scanned=window, now=now)
             got["counted_at"] = local_iso(now)
-            missed += upsets.unchecked(got)
             old[day] = got
+        # the markets the lists counted as not checked (upsets.UNCHECKED), each once: the sum of the lists' counts,
+        # as a market is on its own close day's list only (a window of more days would put it on several)
+        missed = sum(1 for _, m, _, _ in cands if upsets.due(m, now) and m["conditionId"] not in have)
         return upsets.make_doc(old, now), missed
 
     doc, missed = st.save(merge)
     put_site(ctx, "closed", upsets.dumps(doc))
     if missed:
-        note(ctx, f"the closed list could not check {missed} market(s); their days keep the picks they had")
-    log(f"closed list published: {sum(len(d['picks']) for d in doc['days'][:len(scan)])} pick(s) on "
-        f"{len(scan)} day(s)")
+        note(ctx, f"the closed list could not check {missed} market(s); their lists are made again at the next run")
+    made = [d for d in doc["days"] if d["day"] in lists]
+    log(f"closed list published: {sum(len(d['picks']) for d in made)} pick(s) on {len(made)} list(s) "
+        f"({', '.join(lists)})")
+    # the picks go to the catalog now, so "Add to main page" works on them while Open now still waits for its model
+    # (daily.end, which sends the whole catalog, comes after open.publish)
+    try:
+        _catalog(ctx, kinds=("closed",))
+        log("catalog: the closed list's picks sent")
+    except sync.ApiError as e:
+        if e.refused:
+            raise
+        log(f"  ! catalog not sent ({e}); daily.end sends it")     # the publish itself stands
 
 
 # ── the open list ────────────────────────────────────────────────────────────
@@ -767,28 +1047,40 @@ def open_walk(ctx):
 
 
 def open_name(ctx):
+    if result(ctx, "open:stories", from_run(ctx)) is None:      # the walk did not finish (as _events None)
+        return
+    gate = Gate(ctx, "open.name", K.OPEN_MODEL)
+    if gate.first(lambda: opennow.open_client(gated=True)) == "stop":
+        return gate.give_up(("names",))
     events, _ = _events(ctx)
     if events is None:
         return
     now = run_now(ctx)
     st = _open_state(ctx)
     out, seen = _Out(ctx), Touched(st.conn)
-    r = opennow.Run(st.conn, now, client=opennow.open_client(), walk=lambda: events, record_pool=False,
-                    budget=StepBudget(ctx, MODEL_NEED), catch_up=catching_up(ctx))
+    r = opennow.Run(st.conn, now, client=opennow.open_client(gated=True), walk=lambda: events, record_pool=False,
+                    budget=StepBudget(ctx, MODEL_NEED), catch_up=catching_up(ctx), gate=gate)
+    cut = False
     try:
         r.build_pool()
         r.build_stories()
         r.name_stories()
-        r.reveal_dates()
+        if not r.wait:
+            r.reveal_dates()
+    except OutOfTime:                     # backend.outcomes': the step's deadline cut a request or a retry wait
+        cut = True
     finally:
         out.send(row_results("open.name", seen.take()))
         ctx.units(sum(r.requests.values()))
-    if r.left.get("names"):
-        return ctx.partial({"left": len(r.left["names"])})
+    work_left = cut or (bool(r.left.get("names")) and r.spent())
+    if r.wait or (work_left and r.named == 0 and _busy_seen(r.client)):
+        if gate.wait(stored=r.named) == "stop":
+            return gate.give_up(("names",))
+    gate.went_on(r.named)
+    if r.left.get("names") or cut:
+        return ctx.partial({"left": len(r.left.get("names") or ())})
     if r.names_down:
-        later = model_later(ctx, ai.GeminiError(r.names_down, status=503), r.client)
-        if later is not None and int(job(ctx, "laters", 0)) < 3:
-            raise later
+        note(ctx, f"Open now: naming stopped ({ai._scrub(r.names_down)[:120]}); unnamed stories wait for the next run")
 
 
 def _open_run(ctx, st, events, now, cache, **knobs):
@@ -857,13 +1149,21 @@ def _done_today(ctx, prefix):
     return n
 
 
-def _left_of(r, what):
-    return {"left": sorted(r.left.get(what) or ()), "step_failed": sorted(r.step_failed),
+def _left_of(r, whats):
+    """What a step's Run left for the next run, for the day's record (_carry): {"left": {what: [story]}} of whats
+    (Run.left), the failed readings, the model down (no new cards today), the step model down (its readings
+    stopped; the list is made without them)."""
+    return {"left": {w: sorted(r.left.get(w) or ()) for w in whats}, "step_failed": sorted(r.step_failed),
             "step_failed_busy": sorted(r.step_failed_busy), "down": r.down, "down_busy": r.down_busy,
-            "found": r.found}
+            "steps_down": r.steps_down, "steps_down_busy": r.steps_down_busy, "found": r.found}
 
 
 def open_read(ctx):
+    if result(ctx, "open:stories", from_run(ctx)) is None:      # the walk did not finish (as _events None)
+        return
+    gate = Gate(ctx, "open.read", K.STEP_MODEL)
+    if gate.first(lambda: opennow.make_step_client(gated=True)) == "stop":
+        return gate.give_up(READ_LEFT)
     events, _ = _events(ctx)
     if events is None:
         return
@@ -872,30 +1172,44 @@ def open_read(ctx):
     out = _Out(ctx)
     limit = cap(ctx, "open_reads")
     left = None if limit is None else max(0, limit - _done_today(ctx, "open.read:open_answers:"))
-    r = None
+    r, cut = None, False
     try:
         r = _open_run(ctx, st, events, now, RowNews(ctx, NEWS_STORED_S), cached_news=True, client=None,
                       workers=C.LISTS["open_read_workers"], reads_left=left, out_reserve_minutes=0,
-                      budget=StepBudget(ctx, MODEL_NEED), on_answer=_answers_hook(ctx, out, "open.read"))
+                      budget=StepBudget(ctx, MODEL_NEED), on_answer=_answers_hook(ctx, out, "open.read"), gate=gate)
         prev = store.previous_open_day(st.conn, r.today)
         prev_updated = store.previous_open_day(st.conn, r.today, status=opennow.STATUS_UPDATED)
         r.shortlist(prev_updated if prev_updated is not None else prev)
         r.read_all_steps()
     except opennow.NotStored:
         return
+    except OutOfTime:                     # backend.outcomes': the step's deadline cut a request or a retry wait
+        if r is None:
+            raise
+        cut = True
     finally:
         ctx.units(out.units)
         if r is not None:
-            out.send([("open.read:left", _left_of(r, "steps 1"))])
-    if r.left.get("steps 1") and r.steps_spent():
+            out.send([("open.read:left", _left_of(r, READ_LEFT))])
+    # out of time with first or second readings left (the places' second readings come after the last first one):
+    # the job goes on where it stopped, the readings made already stored. A busy model (the probe, a story left
+    # busy, or the deadline cutting a claim that stored nothing after busy answers): it waits outside, the readings
+    # kept, and its next claim asks only what is still missing
+    work_left = cut or (any(r.left.get(w) for w in READ_LEFT) and r.steps_spent())
+    if r.wait or r.busy_left or (work_left and out.units == 0 and _busy_seen(r.step_client)):
+        if gate.wait(stored=out.units) == "stop":
+            return gate.give_up(READ_LEFT)
+    gate.went_on(out.units)
+    if work_left:
         return ctx.partial({"read": r.step_stats.get("reading 1: stories read", 0)})
-    if r.down and r.down_busy:
-        later = model_later(ctx, ai.GeminiError(r.down, status=503), r.step_client)
-        if later is not None and int(job(ctx, "laters", 0)) < 3:
-            raise later
 
 
 def open_out(ctx):
+    if result(ctx, "open:stories", from_run(ctx)) is None:      # the walk did not finish (as _events None)
+        return
+    gate = Gate(ctx, "open.out", K.OPEN_MODEL)
+    if gate.first(lambda: opennow.open_client(gated=True)) == "stop":
+        return gate.give_up(OUT_LEFT)
     events, _ = _events(ctx)
     if events is None:
         return
@@ -904,41 +1218,53 @@ def open_out(ctx):
     out = _Out(ctx)
     limit = cap(ctx, "open_out")
     left = None if limit is None else max(0, limit - _done_today(ctx, "open.out:open_answers:"))
-    r = None
+    r, cut = None, False
     try:
         r = _open_run(ctx, st, events, now, RowNews(ctx, NEWS_STORED_S), cached_news=True, client=None,
                       read_steps=False, out_left=left, out_reserve_minutes=0, budget=StepBudget(ctx, MODEL_NEED),
-                      on_answer=_answers_hook(ctx, out, "open.out"))
+                      on_answer=_answers_hook(ctx, out, "open.out"), gate=gate)
         prev = store.previous_open_day(st.conn, r.today)
         prev_updated = store.previous_open_day(st.conn, r.today, status=opennow.STATUS_UPDATED)
         r.build(prev, prev_updated)
     except opennow.NotStored:
         return
+    except OutOfTime:                     # backend.outcomes': the step's deadline cut a request or a retry wait
+        if r is None:
+            raise
+        cut = True
     finally:
         ctx.units(out.units)
         if r is not None:
-            out.send([("open.out:left", _left_of(r, "already out"))])
-    if r.left.get("already out") and r.spent():
+            out.send([("open.out:left", _left_of(r, OUT_LEFT))])
+    work_left = cut or (bool(r.left.get("already out")) and r.spent())
+    if r.wait or r.busy_left or (work_left and out.units == 0 and _busy_seen(r.client)):
+        if gate.wait(stored=out.units) == "stop":
+            return gate.give_up(OUT_LEFT)
+    gate.went_on(out.units)
+    if work_left:
         return ctx.partial({"found": r.found})
-    if r.down and r.down_busy:
-        later = model_later(ctx, ai.GeminiError(r.down, status=503), r.client)
-        if later is not None and int(job(ctx, "laters", 0)) < 3:
-            raise later
 
 
 def _carry(ctx):
-    """What open.read and open.out left, for the day's record (opennow.daily's carry)."""
+    """What open.read and open.out left, for the day's record (opennow.daily's carry). open.read's model being
+    down (or a row from before the step readings only ranked, whose "down" was its step model) only stops the
+    step readings ("steps_down"); open.out's means no new cards today ("down")."""
     read, out = (result(ctx, k) for k in ("open.read:left", "open.out:left"))
-    got = [v for v in (read, out) if isinstance(v, dict)]
+    read, out = (v if isinstance(v, dict) else None for v in (read, out))
+    got = [v for v in (read, out) if v]
     left = {}
-    if isinstance(read, dict):
-        left["steps 1"] = read.get("left") or []
-    if isinstance(out, dict):
-        left["already out"] = out.get("left") or []
-    down = next((g for g in got if g.get("down")), {})
+    for v, whats in ((read, READ_LEFT), (out, ("already out",))):
+        if v:
+            was = v.get("left") or {}
+            was = was if isinstance(was, dict) else {whats[0]: was}     # a row from before the second readings
+            left.update({w: list(was.get(w) or []) for w in whats})
+    read, out = read or {}, out or {}
+    steps_down = read.get("steps_down") or read.get("down")
+    steps_busy = read.get("steps_down_busy") if read.get("steps_down") else read.get("down_busy")
     return {"left": left, "step_failed": sorted({k for g in got for k in g.get("step_failed") or []}),
             "step_failed_busy": sorted({k for g in got for k in g.get("step_failed_busy") or []}),
-            "down": down.get("down"), "down_busy": bool(down.get("down_busy")),
+            "down": out.get("down"), "down_busy": bool(out.get("down_busy")),
+            "steps_down": steps_down, "steps_down_busy": bool(steps_down and steps_busy),
             "found": sum(int(g.get("found") or 0) for g in got)}
 
 
@@ -949,16 +1275,31 @@ def open_publish(ctx):
         return
     now = run_now(ctx)
     carry = _carry(ctx)
+    # "already out" checks left unfinished (open.out cancelled at the run's deadline, or failed): no list is made
+    # from part of them, so the day keeps the last list's cards ("not updated today"). Step readings left unfinished
+    # (open.read cancelled or failed) only rank: the list is made without them. A job cancelled for the budget is
+    # neither (the day is made from what is stored by design)
+    missing = [m for m in job(ctx, "missing", []) or [] if isinstance(m, dict) and m.get("error") != "budget"]
+    if any(m.get("kind") == "open.out" for m in missing) and not carry.get("down"):
+        carry["down"], carry["down_busy"] = opennow.NOT_FINISHED, True
+    if any(m.get("kind") == "open.read" for m in missing) and not carry.get("steps_down"):
+        carry["steps_down"], carry["steps_down_busy"] = opennow.NOT_FINISHED, True
+    if carry.get("steps_down") and carry["steps_down"] != opennow.WAITED_OUT and not carry.get("down"):
+        note(ctx, f"Open now: the step readings stopped ({ai._scrub(str(carry['steps_down']))[:120]}); the list was "
+                  f"made without them")
     st = State(ctx).load()
 
     def merge(conn):
         fold(conn, ctx, ("open.name:", "open.read:", "open.out:"))
         cache = RowNews(ctx, NEWS_STORED_S)
         try:
+            # the cards' time left counts from now, when they are written (the run's time is hours earlier on a day
+            # a model was busy)
             return opennow.daily(conn=conn, now=now, walk=lambda: events, out_path=None, news_cache=cache,
                                  before_news=lambda r: cache.prefetch([k for _, _, k in r.news_keys()]),
                                  cached_news=True, naming=False, label_cache_only=True, record_pool=False,
-                                 read_steps=False, budget=Budget(0), catch_up=catching_up(ctx), carry=carry)
+                                 read_steps=False, budget=Budget(0), catch_up=catching_up(ctx), carry=carry,
+                                 written_at=int(ctx.now()))
         except opennow.NotStored as e:
             note(ctx, f"the catch-up changed nothing: the day's news searches are not all stored ({e})")
             return None
@@ -968,8 +1309,34 @@ def open_publish(ctx):
         return
     put_site(ctx, "open", _open_bytes(opennow.open_doc(st.conn, now)))
     day = opennow.latest_day(st.conn)
-    ctx.meta(left=opennow.left_unread(day))
+    waited = _waits(ctx)
+    ctx.meta(left=opennow.left_unread(day), **({"waited": waited} if waited else {}))
     log(f"open list published: {summary['day']} {summary['status']}, {len(summary['picks'])} card(s)")
+
+
+def _gates(ctx):
+    """{kind: record} of this run's gate records (Gate) that made a check."""
+    out = {}
+    for key, rec in sorted(results(ctx, "gate:").items()):
+        if isinstance(rec, dict) and int(rec.get("checks") or 0) > 0:
+            out[rec.get("kind") or key.split(":", 1)[1]] = rec
+    return out
+
+
+def _waited_s(rec, now):
+    """The seconds a gate record's model was busy: its ended spells, and the one going on until now."""
+    since = rec.get("busy_since")
+    return int(rec.get("waited_s") or 0) + (max(0, int(now) - int(since)) if since else 0)
+
+
+def _waits(ctx):
+    """The run meta's "waited": {kind: {"model", "state", "waited_s", "checks", "spells"}} of the gates that waited a
+    minute or more, or gave up (backend.status shows the longest)."""
+    now = int(ctx.now())
+    return {kind: {"model": rec.get("model"), "state": rec.get("state"), "waited_s": _waited_s(rec, now),
+                   "checks": int(rec.get("checks") or 0), "spells": rec.get("spells") or []}
+            for kind, rec in _gates(ctx).items()
+            if _waited_s(rec, now) >= 60 or rec.get("state") == "gave_up"}
 
 
 def _open_bytes(doc):
@@ -978,20 +1345,73 @@ def _open_bytes(doc):
 
 # ── daily.end ───────────────────────────────────────────────────────────────
 
-def _catalog(ctx, conn):
-    """PUT /api/job/catalog: the main page's markets, the closed list's picks, the open list's cards."""
+def _catalog(ctx, kinds=("markets", "closed", "open")):
+    """PUT /api/job/catalog: the main page's markets, the closed list's picks, the open list's cards (kinds: the
+    sections to send; the API keeps the others as they were)."""
     paths = {}
     for name in ("closed", "open"):
-        doc = get_site(ctx, name)
+        doc = get_site(ctx, name) if name in kinds else None
         if doc is not None:
             paths[f"{name}_path"] = os.path.join(ctx.tmp, f"{name}.json")
             with open(paths[f"{name}_path"], "w") as f:
                 json.dump(doc, f)
         else:
             paths[f"{name}_path"] = os.path.join(ctx.tmp, f"no-{name}.json")
-    body = sync.catalog_payload(added=added_entries(ctx), **paths)
+    if "markets" in kinds:
+        body = sync.catalog_payload(markets_path=sync.MARKETS_FILE, added=added_entries(ctx), **paths)
+    else:
+        body = sync.catalog_payload(markets_path=os.path.join(ctx.tmp, "no-markets.json"), added=None, **paths)
     if body:
         ctx.api.request("PUT", "/api/job/catalog", body)
+
+
+def _spells(rec, now):
+    """"04:12–06:30 and 09:10–10:52": a gate record's busy spells (one going on: until now)."""
+    spells = [s for s in rec.get("spells") or [] if isinstance(s, list) and s]
+    parts = [f"{_hm(s[0])}–{_hm(s[1] if len(s) > 1 and s[1] else now)}" for s in spells]
+    return ", ".join(parts[:-1]) + f" and {parts[-1]}" if len(parts) > 1 else "".join(parts)
+
+
+def _wait_lines(ctx):
+    """One line of the run's report a gated Open now step that waited a minute or more ("Open now's step readings
+    waited 6 h 40 min for gemma-4-31b-it (busy 04:12–10:52, 41 checks)"): not a problem, the list came later."""
+    now, lines = int(ctx.now()), []
+    for kind, rec in _gates(ctx).items():
+        waited = _waited_s(rec, now)
+        if waited < 60:
+            continue
+        spells = _spells(rec, now)
+        wasted = int(rec.get("wasted_total") or 0)
+        lines.append(f"{GATE_LABEL.get(kind, kind)} waited {_dur(waited)} for {rec.get('model')} ("
+                     + (f"busy {spells}, " if spells else "") + f"{int(rec.get('checks') or 0)} checks"
+                     + (f", {wasted} claim{'s' if wasted != 1 else ''} read nothing after a free check"
+                        if wasted else "") + ")")
+    return lines
+
+
+def _probe_problems(ctx):
+    """One line a gated step whose probe found its model could not be used (a refused key, a gone model)."""
+    lines = []
+    for kind, rec in _gates(ctx).items():
+        u = rec.get("unavailable") or {}
+        if u.get("result") in ("refused", "gone"):
+            lines.append(f"{GATE_LABEL.get(kind, kind)}: {rec.get('model')} could not be used (probe: "
+                         f"{_status_why(u)})")
+    return lines
+
+
+def _deadline_problem(ctx):
+    """One line when the Worker gave the daily run an earlier deadline than this contract's daily_deadline: it runs
+    an older contract than the step function (the Python deployed before the Worker, docs/DEPLOY.md), so Open now
+    could not wait for its model through the day."""
+    rid, want_at = str(run_id(ctx) or ""), C.CONTRACT["schedule"]["daily_deadline"]
+    if job(ctx, "run_kind") != "daily" or not rid.startswith("daily:"):
+        return []
+    got = int(job(ctx, "run_deadline", 0) or 0)
+    if not got or got >= C.toronto_at(rid.split(":", 1)[1], want_at):
+        return []
+    return [f"the daily run's deadline was {_hm(got)}, not {want_at}: the Worker runs an older contract, so Open now "
+            f"could not wait for its model (deploy the Worker)"]
 
 
 def _report(ctx, conn, mode, watched=()):
@@ -999,13 +1419,15 @@ def _report(ctx, conn, mode, watched=()):
     found = list(meta.get("problems") or [])
     missing = [m for m in job(ctx, "missing", []) or [] if isinstance(m, dict)]
     found += [f"{m.get('kind')} {m.get('state')}" + (f": {m.get('error')}" if m.get("error") else "") for m in missing]
+    found += _probe_problems(ctx) + _deadline_problem(ctx)
+    waits = _wait_lines(ctx)                     # not problems: the list came later, as it should on a busy day
     closed_path = os.path.join(ctx.tmp, "closed.json")
     summary = sync.run_summary(conn, closed_path if os.path.exists(closed_path) else os.path.join(ctx.tmp, "none"),
                                started_at=run_now(ctx))
     status = "partial" if found else "success"
     body = {"requests": [], "watched": sorted(watched),
             "run": {"mode": mode, "status": status, "started_at": run_now(ctx), "finished_at": int(ctx.now()),
-                    "summary": "; ".join([summary] + [problems._one_line(p, 160) for p in found])[:500],
+                    "summary": "; ".join([summary] + waits + [problems._one_line(p, 160) for p in found])[:500],
                     "url": None}}
     ctx.api.request("POST", "/api/job/done", body)
     log(f"reported ({status}): {summary}")
@@ -1013,7 +1435,7 @@ def _report(ctx, conn, mode, watched=()):
 
 def daily_end(ctx):
     st = State(ctx).load()
-    _catalog(ctx, st.conn)
+    _catalog(ctx)
     if catching_up(ctx):
         log("catch-up: the catalog sent")
         return

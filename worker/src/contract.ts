@@ -14,7 +14,7 @@ export const CONTRACT = {
   "schedule": {
     "cron": "* * * * *",
     "daily_at": "04:00",
-    "daily_deadline": "09:30",
+    "daily_deadline": "23:00",
     "daily_min_run_s": 7200,
     "catchup_from": "10:00",
     "catchup_until": "12:00",
@@ -90,6 +90,8 @@ export const CONTRACT = {
     "cap_s": 1800,
     "jitter_s": 15,
     "laters_max": 12,
+    "waiting_max": 150,
+    "waiting_min_s": 60,
     "partials_max": 60,
     "model_busy_s": [300, 600],
     "polymarket_down_s": 120,

@@ -6,7 +6,8 @@ the blob endpoints (tests/fake_api.FakeApi, with the backend's blob names). Kept
 rules: one live lease per lane, need_s, barriers (failed and cancelled count as finished, and come back as
 `missing`), the heavy rule, a background job only while no job of another kind is ready for its lane or the heavy
 slot (its checkpoint answered {"give_way": true} once one is, and its partial sent with gave_way then not counted),
-outcomes and their counters, body caps, a checkpoint's cursor kept when it sends none. FakeSession puts it behind
+outcomes and their counters (a `waiting` later: back no sooner than waiting_min_s, with its own cap, waiting_max),
+body caps, a checkpoint's cursor kept when it sends none. FakeSession puts it behind
 backend.runtime.WorkerClient, so the tests go through the real HTTP client code.
 
     python3 tests/test_backend_fakeworker.py      # the fake's own checks
@@ -183,9 +184,14 @@ class FakeWorker:
                 j.update(state="failed", error="no end in sight")
         elif out == "later":
             assert body.get("reason") in CONTRACT["later_reasons"], body.get("reason")
-            j.update(state="queued", run_after=min(int(body["run_after"]), now + 2 * 86400), laters=j["laters"] + 1)
-            if j["laters"] > r["laters_max"]:
-                j.update(state="failed", error=f"waited {r['laters_max']} times: {body['reason']}")
+            # a step waiting for its model (reason "waiting"): no sooner than waiting_min_s, its own cap (waiting_max)
+            waiting = body["reason"] == "waiting"
+            j.update(state="queued", laters=j["laters"] + 1,
+                     run_after=min(max(int(body["run_after"]), now + (r["waiting_min_s"] if waiting else 0)),
+                                   now + 2 * 86400))
+            cap = r["waiting_max"] if waiting else r["laters_max"]
+            if j["laters"] > cap:
+                j.update(state="failed", error=f"waited {cap} times: {body['reason']}")
         else:
             j.update(attempt=j["attempt"] + 1, error=body.get("error"))
             j.update(state="failed" if j["attempt"] >= r["max_attempts"] else "queued",
@@ -271,19 +277,50 @@ ENV = {"WATCHLIST_API_URL": "http://fake-worker.test", "WATCHLIST_JOB_TOKEN": "j
        "WAKE_SECRET": "wake-secret-value", "GEMINI_API_KEY": "gemini-key-value"}
 
 
+_CALL = threading.local()          # the handlers of the serve() call on this thread
+_SWAP = threading.Lock()
+_SWAPPED = {"calls": 0, "orig": None}
+
+
+def _own_handlers(handlers):
+    """Puts handlers in place for this thread's call. Calls on several threads at once each see only their own,
+    and the loader they replaced comes back when the last of them ends: each call swapping runtime.load_handler
+    itself could leave another thread's stub in place for every later test."""
+    from backend import runtime
+    with _SWAP:
+        if _SWAPPED["calls"] == 0:
+            orig = _SWAPPED["orig"] = runtime.load_handler
+
+            def load(kind):
+                own = getattr(_CALL, "handlers", None) or {}
+                return own[kind] if kind in own else orig(kind)
+            runtime.load_handler = load
+        _SWAPPED["calls"] += 1
+    _CALL.handlers = handlers
+
+
+def _drop_handlers():
+    from backend import runtime
+    _CALL.handlers = None
+    with _SWAP:
+        _SWAPPED["calls"] -= 1
+        if _SWAPPED["calls"] == 0:
+            runtime.load_handler, _SWAPPED["orig"] = _SWAPPED["orig"], None
+
+
 def serve(worker, lane, late_s=0, environ=None, handlers=None, tmp_root=None):
     """One step-function call on `lane` against the fake (late_s: the call started that many seconds ago).
-    handlers: {kind: function} instead of the contract's."""
+    handlers: {kind: function} instead of the contract's, for this call only."""
     from backend import runtime
     env = dict(ENV, **(environ or {}))
-    orig = runtime.load_handler
     if handlers is not None:
-        runtime.load_handler = lambda kind: handlers[kind] if kind in handlers else orig(kind)
+        _own_handlers(handlers)
     try:
         return runtime.serve(lane, time.monotonic() - late_s, environ=env, session=FakeSession(worker),
                              tmp_root=tmp_root or os.path.join(SCRATCH, "ro"), log=lambda m: None)
     finally:
-        runtime.load_handler = orig
+        if handlers is not None:
+            _drop_handlers()
 
 
 SCRATCH = os.environ.get("RO_TEST_TMP") or os.path.join(tempfile.gettempdir(), "ro-backend-tests")
@@ -354,8 +391,64 @@ def test_a_background_job_waits_and_gives_way():
     assert w.job("wallets.score")["partials"] == 1
 
 
+def _reading(clock):
+    """A fake whose clock is clock[0] and whose daily run has its open.read ready (its barriers done): the fake, the
+    job, and later(reason, after_s), which claims the job and completes it later, after_s from now."""
+    w = FakeWorker()
+    w.now = lambda: clock[0]
+    rid = w.add_run("daily", "2026-11-30")
+    for kind in ("daily.begin", "open.walk", "open.name", "open.news"):
+        w.job(kind, run=rid)["state"] = "done"
+    read = w.job("open.read", run=rid)
+
+    def later(reason, after_s):
+        got = w.claim("model", 200)
+        assert got and got["job"]["id"] == read["id"], got
+        return w.complete({"job_id": read["id"], "lease_token": got["job"]["lease_token"], "outcome": "later",
+                           "reason": reason, "run_after": clock[0] + after_s})
+    return w, read, later
+
+
+def test_a_waiting_later_has_its_own_floor_and_cap():
+    """A step waiting for its model to be free (watchlist/steps.py Gate, reason "waiting") comes back no sooner than
+    waiting_min_s and fails only past waiting_max; any other later still fails past laters_max (worker/src/queue.ts
+    complete)."""
+    r = CONTRACT["retry"]
+    assert (r["waiting_min_s"], r["waiting_max"], r["laters_max"]) == (60, 150, 12)
+    clock = [1_796_100_000]
+    w, read, later = _reading(clock)
+    assert later("waiting", 10) == {"ok": True, "state": "queued", "repeated": False}
+    assert read["run_after"] == clock[0] + 60 and read["laters"] == 1 and read["attempt"] == 0   # 10 s asked: 60
+    clock[0] += 59
+    assert w.claim("model", 200) is None                               # not back before 60 s
+    for n in range(2, r["waiting_max"] + 1):
+        clock[0] = read["run_after"]
+        later("waiting", 600)
+        assert read["state"] == "queued" and read["laters"] == n and read["run_after"] == clock[0] + 600, n
+    clock[0] = read["run_after"]
+    later("waiting", 600)                                              # the 151st
+    assert read["state"] == "failed" and read["error"] == "waited 150 times: waiting", read
+
+    w, busy, later = _reading(clock)
+    later("model_busy", 10)
+    assert busy["run_after"] == clock[0] + 10                          # no floor for any other reason
+    for n in range(2, r["laters_max"] + 1):
+        clock[0] = busy["run_after"]
+        later("model_busy", -5)                                        # a time gone by: now
+        assert busy["state"] == "queued" and busy["laters"] == n and busy["run_after"] == clock[0], n
+    clock[0] = busy["run_after"]
+    later("model_busy", 600)                                           # the 13th
+    assert busy["state"] == "failed" and busy["error"] == "waited 12 times: model_busy", busy
+
+    w, far, later = _reading(clock)
+    later("waiting", 3 * 86400)
+    assert far["run_after"] == clock[0] + 2 * 86400                    # at most two days on
+
+
 if __name__ == "__main__":
     test_claim_follows_the_contract()
     print("PASS test_claim_follows_the_contract")
     test_a_background_job_waits_and_gives_way()
     print("PASS test_a_background_job_waits_and_gives_way")
+    test_a_waiting_later_has_its_own_floor_and_cap()
+    print("PASS test_a_waiting_later_has_its_own_floor_and_cap")

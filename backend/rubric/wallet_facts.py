@@ -588,8 +588,9 @@ def market_facts(market, source=None, workers=5, on_whale=None, histories=None):
         flags = {k: wh[k] for k in ("prior_bet_count", "concentration", "is_first_x", "is_percent",
                                     "is_suspicious", "category", "risk_score")}
         side = str(row.get("side") or "BUY").upper()
-        # The site's whale sets were scored before scrape_insiders left out winning-side SELL rows (exits)
-        # and near-certain buys; current_rules says whether today's whale_selection would keep this one.
+        # The 7 original markets were scored before scrape_insiders left out winning-side SELL rows (exits) and
+        # near-certain buys; current_rules says whether today's whale_selection would keep this one (facts built
+        # since fact_sources.from_frames keeps only the page's whales hold only those and highlighted wallets).
         current = side == "BUY" and float(row["avg_odds"]) < si.NEAR_CERTAIN_ODDS and \
             float(row["dollar_amount"]) >= threshold
         whales.append({"wallet": wh["wallet"], "user_id": wh["user_id"], "first_buy": _iso(row["first_buy_ts"]),

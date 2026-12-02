@@ -33,12 +33,15 @@ here:
    watched" sentence, which names a documented case from the outside record
    (outside_cases.md) or says that none is documented. No sentence says who
    might bet: they say who will KNOW first.
-5. Headline words: the step words (the shortlist's yes/no test, and the
-   headlines the step reading is given), the leak
-   words (a step reported through sources ranks first), the odds and
-   betting filter (such headlines never reach the model), the source ranks
-   (agencies, then national outlets, then the rest) and the word-for-word
-   copy check.
+5. Headline words: the step words (they order the headlines the step
+   reading is given, never choose them), the leak words (a step reported
+   through sources ranks first), the odds and betting filter (such
+   headlines never reach the model), the source ranks (agencies, then
+   national outlets, then the rest), the known repost aggregators and the
+   deciders' own words on the record (how strong a step is), and the
+   word-for-word copy check.
+6. Story families: the countries, generic names and category tags that say
+   when two open cards are one story's (one card a family).
 
 The closed list's exclusion rules (public counts, mention markets, nature,
 the election keyword, "continues through") live here too, so the two lists
@@ -52,10 +55,13 @@ before any model call.
     open_exclusion(title, question="") -> reason | None   the open pool's word rules
     closed_exclusion(question, event_title="") -> reason | None   the closed list's, after the changes
     file_event(title, question="") -> Filing(kind, group, place, how)
+    kind_rank(kind) -> 0 core kinds (CORE_KINDS) | 1 the rest | 2 crypto tokens (CRYPTO_KINDS)
     card_text(kind, names) -> {"question", "who_knows", "why_watched", "settles"}
-    is_odds(title, source="") / has_step_words(title) / is_leak(title)
-    source_rank(source) / card_headline(headlines) / match_copy(copy, headlines)
-    names_subject(title, names) / effective_ts(published) / is_date_only(published)
+    is_odds(title, source="") / has_step_words(title) / has_against_words(title) / is_leak(title) / is_on_record(title)
+    source_rank(source) / is_aggregator(source) / card_headline(headlines) / match_copy(copy, headlines)
+    names_subject(title, names) / names_outcome(title, names)
+    place_names(text) / tag_names(label)
+    effective_ts(published) / is_date_only(published)
 """
 import re
 import unicodedata
@@ -71,19 +77,22 @@ MIN_VOLUME = 10_000        # an event needs this much traded to be in the pool (
 PRICE_CAP = 0.99           # ... and no outcome at 99c or more when it FIRST entered the pool (checked once,
                            # never again: a jump to 99c later may be the very case the list is for)
 DUE_SOON_HOURS = 12        # an event due within this many hours is not in the pool
-LIVE_DAYS = 21             # a market is live while it has a step headline this recent
-FRESH_DAYS = 3             # a step this recent is a "new step"; live but older is "gone quiet"
-STAY_DAYS = 3              # a card that enters with a new step stays at least this many lists (while live, not held back)
-DATED_DAYS = 3             # the dated place takes an answer due within this many days
+# The three places (the watchlist spec, 2026-11-26: "Cap sections at three"): one ranking for every story, the last
+# list's cards included, so a card stays only while it is still among the best three.
+LIVE_DAYS = 7              # a step this recent moves a story up (opennow.select: a step only ranks since 2026-11-30)
+FRESH_DAYS = 3             # a step this recent is fresh (published in the rules block; the places rank steps by age)
+DATED_DAYS = 3             # the open run's report counts the dated answers due this soon; since 2026-11-30 a dated
+                           # answer ranks by its reveal date with the rest, and open.json's rules give the page the
+                           # horizon (opennow.SOON_DAYS) as its dated_days
 HELD_BACK_DAYS = 7         # an "already out" or "unclear" headline this recent holds a card back
-PER_DAY = 5                # cards a day, at most ...
+PER_DAY = 3                # cards a day, at most ...
 AT_LEAST = 3               # ... and the page says so when fewer qualify (never padded)
-FRESH_PLACES = 3           # places 1-3: new steps; place 4: gone quiet; place 5: dated
-MAX_PER_DECIDER = 2        # at most this many cards with the same decider
+MAX_PER_DECIDER = 1        # one card per decider (and one per Polymarket event and per story family)
+CORROBORATE_HOURS = 72     # a step counts with a news agency or national outlet, or two outlets within this many hours
 NEWS_DAYS = 7              # the model reads headlines from the last 7 days ...
 NEWS_MAX = 15              # ... up to 15 a story
-DETAILS_DAYS = 14          # Details lists the last 14 days: up to DETAILS_MAX plus every step
-DETAILS_MAX = 10
+DETAILS_DAYS = 14          # Details lists the last 14 days: up to DETAILS_MAX original reports, and every step but a
+DETAILS_MAX = 10           # retelling of one that the card's place does not rest on (opennow.card_headlines)
 STORIES_PER_REQUEST = 5
 OPEN_MODEL = "gemini-3.5-flash-lite"   # often busy (503): wait 30-45 s and ask again
 BUSY_WAIT = (30, 45)
@@ -163,24 +172,65 @@ def is_embargoed(question, event_title=""):
 
 # ── 2. the closed list's exclusion rules (moved here from watchlist.upsets) ──
 
+# A streamer playing a game through on a public livestream ("Will Ludwig finish GTA VI by November 25?"): it
+# plays out where anyone can watch, so nobody knows it early. Never a finished work's content.
+PLAYED_THROUGH = (r"\b(finish|finishes|finished|beat|beats|complete|completes|completed)\b(\s+[\w'’]+){0,3}"
+                  r"\s+(gta|grand theft auto)\b")
 # Counted or charted in public as it happens (views, tweets, box office, charts, case counts, ship
 # transits, live streams): the price follows public data, not a secret. Found by checking 68 ranked
-# markets against what happened (2026-11-12): 19 were public data and 2 of them plausible.
+# markets against what happened (2026-11-12): 19 were public data and 2 of them plausible. Added on
+# 2026-11-26 from the closed list's padding: approval ratings, review scores (Rotten Tomatoes), the
+# top of Netflix or a streaming chart, first-week sales, tokens processed ("Will OpenRouter process
+# 240T or more tokens?"), benchmark and leaderboard scores, and a streamer playing a game through.
+# Added on 2026-11-30: a count over a period, its question or title opening "Number of ... in <a month, a
+# quarter, a year, a week>" or "# of ..." (COUNT_BRACKET: "Number of North Korea Missile Tests in November 2026?",
+# whose markets ask "exactly 2 tests"): each one is public as it happens, so the count builds up in public ("how
+# many" was already left out, OPEN_EXCLUDE). Only at the start of the question or title: "Will the number of
+# troops in Germany fall below 30,000 in 2026?" is no count over a period. Of the 5,345 open markets walked on
+# Nov 29 it leaves out 10, the North Korea tests' 4 and "# of ChatGPT Outage Days in November 2026?"'s 6 (3 of
+# the pool's 1,595); of the 25,098 markets that closed Nov 16-28, none.
+_PERIOD = (r"(?:(?:in|during|for|over|through|throughout|by|before)\s+(?:the\s+)?(?:(?:month|week)\s+of\s+)?"
+           r"(?:(?:first|second|third|fourth|last|final)\s+)?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|"
+           r"june?|july?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|q[1-4]|20\d\d|"
+           r"quarter|half|week|month|year)|(?:this|next|last)\s+(?:week|month|year|quarter))\b")
+COUNT_BRACKET = r"(?:^|[?.!]\s+|\|\|\s*)(?:the\s+)?(?:total\s+)?(?:number|#)\s*of\b[^?|]{0,80}?\b" + _PERIOD
 PUBLIC_COUNT = re.compile(
     r"\b(views|tweets|retweets|posts|followers|subscribers|likes|streams|listeners|downloads)\b"
     r"|box office|domestic gross|opening weekend|\bbillboard\b|\bhot 100\b|#\s?\d+\b|\btop (song|album|seller)s?\b"
     r"|\bspotify\b|\bsteam\b.*\b(top|seller)|\b\d+(\.\d+)?[kmbt]\s+tokens\b|\b\d[\d,]*\+?\s+(\w+\s+)?cases\b"
-    r"|\btransits?\b|\b(live ?stream(ing|er)?|subathon|marathon)\b", re.I)
+    r"|\btransits?\b|\b(live ?stream(ing|er)?|subathon|marathon)\b"
+    r"|\bapproval rating|\brotten tomatoes\b|\btomatometer\b"
+    r"|\btop\b.{0,25}\bnetflix\b|\bnetflix\b.{0,25}\b(top|chart|most[- ]watched)\b|\bstreaming (chart|rank\w*)\b"
+    r"|\btop\b.{0,25}\bstreaming\b|\bfirst[- ]week\b.{0,15}\b(sales|sold|copies|units)\b"
+    r"|\b\d+(\.\d+)?[kmbt]\b.{0,20}\btokens\b|\bprocess\w*\b.{0,40}\btokens\b|\btokens processed\b"
+    r"|\bbenchmarks?\b|\bleaderboards?\b|\b(text|code|webdev|vision|search) arena\b|\blmarena\b|\blivebench\b"
+    r"|\bswe-?bench\b|\bhle-diamond\b|\bhle\b.{0,20}\bscore\b|humanity.s last exam|\b(arena|elo) (score|rank\w*|debut)\b"
+    r"|\bscore of (at least )?\d|\bdebut (at|with)\b.{0,30}\bscore\b|" + PLAYED_THROUGH + "|" + COUNT_BRACKET, re.I)
 # Mention markets ("Will Trump say "Bibi" this week?"): the words are said in public, often live.
 MENTION = re.compile(r"\b(say|says|said|mention|mentions)\s+[\"“']", re.I)
 # Weather and nature nobody can know early (filters.exclusion catches temperature and rain).
 NATURE = re.compile(r"\b(tornado(es)?|hurricanes?|earthquakes?|named storms?|wildfires?|volcan(o|ic)|eruptions?"
                     r"|hottest|warmest|coldest|wettest|driest)\b", re.I)
-ELECTION = re.compile(r"\b(election|elected|primary|runoff|referendum|mayoral|governor race|senate race|house seat|"
-                      r"presidential race|win the .* (race|seat)|electoral|ballot measure)\b"
-                      r"|\bsweep\b.{0,40}\b(house|senate|congress)\b", re.I)
-# "X continues through <date>" and "will there be no X": the answer that means the event happened is No.
-CONTINUES = re.compile(r"\b(continues?|remains?|stays?|still|holds?|keeps?)\b", re.I)
+# Elections and votes, plurals too ("midterm elections", "House seats"), and who becomes a mayor, a premier
+# or a prime minister ("Next Mayor of ...", "Next Prime Minister of Japan?"). A mayor or a prime minister
+# leaving office or being charged is not an election: it is the leaving kinds' (elected_head, us_politician).
+_HEAD = r"(prime ministers?|premiers?(?!\s+league)|mayors?)"
+ELECTION = re.compile(r"\b(elections?|elected|primary|primaries|runoffs?|referendums?|referenda|mayoral|"
+                      r"governor races?|senate races?|house races?|(house|senate) seats?|presidential races?|"
+                      r"win the .* (races?|seats?)|electoral|ballot measures?)\b"
+                      r"|\bsweep\b.{0,40}\b(house|senate|congress)\b"
+                      rf"|\b(next|new)\s+([\w'’.-]+\s+){{0,3}}?{_HEAD}\b|\b{_HEAD}\s+(race|contest|winner|vote)\b"
+                      rf"|\b(become|becomes|wins?)\b.{{0,40}}\b{_HEAD}\b", re.I)
+# "X continues through <date>", "X remains in office", "X stays as chair", "X remains closed until <date>", a
+# ceasefire that holds, and "will there be no X": the answer that means the event happened is No. Only these
+# phrases (happened_side reads the question without its quoted titles): a bare "stay" or "remains" is a song
+# ("Will 'Stay' be played first?") or a noun ("the remains of"), and bare "hold", "keep" and "still" happen on a
+# Yes ("Will Trump hold a press conference?", "Will the Republicans hold 45 Senate seats?").
+CONTINUES = re.compile(r"\b(stays?|stayed|remains?|remained)\s+(?:as\b|(?:[\w'’.-]+\s+){0,3}?(?:in office|in power|"
+                       r"through|until|till|open|closed|in place)\b)"
+                       r"|\b(continues?|continued)\s+(through|until|till|past)\b"
+                       r"|\b(ceasefire|truce|armistice)\b(\s+[\w'’-]+){0,2}\s+holds?\b", re.I)
+_QUOTED = re.compile(r"\"[^\"]*\"|“[^”]*”")
 NEGATED = re.compile(r"\bwill there be no\b|\bno (new|next)\b", re.I)
 
 # The factual changes in the approved open-list proposal (2026-11-13). A company's own year-end list is
@@ -202,7 +252,7 @@ def happened_side(question):
     """The answer that means the event happened: Yes, or No on "X continues
     through <date>" (the ceasefire did not continue) and "will there be no
     X by <date>"."""
-    q = str(question or "")
+    q = _QUOTED.sub(" ", str(question or ""))              # a quoted title ("Stay", "Remains Open") is no phrase
     return "no" if (CONTINUES.search(q) or NEGATED.search(q)) else "yes"
 
 
@@ -532,6 +582,22 @@ DEFAULTS = {"which": "Who", "what": {"merger_acquisition": "a merger", "company_
                                       "coup": "a coup"}}
 DATED_KINDS = frozenset(k for k, v in KINDS.items() if v.place == "dated")
 ANY_DAY_KINDS = frozenset(k for k, v in KINDS.items() if v.place == "any_day")
+# What the user counts as insider-traded (the watchlist spec, 2026-11-26): an answer a small, loosely held group
+# has and that can come out on any day (military or government action, firings and resignations, personnel
+# picks, launches, court rulings without a set date, pardons, charges, mergers, one person's decision), and a
+# dated answer a small crew holds. These kinds go first wherever the open list orders stories by kind, whatever
+# their group, so a court ruling or a charge (group 2) is searched and read too; since 2026-11-30 only these take
+# a place on the open list (opennow.insider_kind: "three ... that are candidates for insider trading", never padded
+# with another kind). Crypto token kinds (no documented case) go after every other kind.
+CORE_KINDS = frozenset({
+    "planned_strike_or_op", "emergency_measure", "weapons_test", "us_executive", "autocrat_or_regime",
+    "annex_or_withdraw", "ceasefire_peace", "agreement_or_recognition", "meeting_or_visit",     # military or government
+    "us_official", "company_exec", "elected_head", "party_leader", "us_politician", "judge",    # firings, resignations
+    "personnel_pick", "company_exec_pick", "casting",                                          # picks
+    "product_launch", "ai_model_release", "film_tv_book",                                      # launches
+    "court_ruling", "pardon_or_release", "charge_or_arrest", "merger_acquisition",
+}) | DATED_KINDS
+CRYPTO_KINDS = frozenset({"token_launch_or_airdrop", "company_stablecoin_or_coin", "exchange_listing"})
 
 Filing = namedtuple("Filing", "kind group place how")
 
@@ -539,6 +605,12 @@ Filing = namedtuple("Filing", "kind group place how")
 def group_of(kind):
     """The kind's group (1, 2 or 3); an unfiled market (None) counts in group 2."""
     return KINDS[kind].group if kind in KINDS else UNFILED_GROUP
+
+
+def kind_rank(kind):
+    """Where a kind goes when the open list orders stories by kind: 0 for the core kinds (CORE_KINDS), 2 for
+    crypto token kinds, 1 for the rest and an unfiled market."""
+    return 0 if kind in CORE_KINDS else 2 if kind in CRYPTO_KINDS else 1
 
 
 # The word rules. Each is (kind or exclusion reason, regex) on "<event title> || <first question>",
@@ -565,10 +637,12 @@ DATED_RULES = (
     ("taped_tv", _R(r"bachelorette|the bachelor\b|\bsurvivor (\d+|season)|the traitors")),
     ("jury_prize", _R(r"\boscars?\b|academy awards|grammys?|cma (new artist|awards?|entertainer)|\bheisman\b|"
                       r"turner prize|\bnobel\b|ballon d'?or|golden globes?|\bemmys?\b|booker prize|pulitzer|"
-                      r"eurovision.*\bjury\b|\bjury (winner|vote)\b")),
+                      r"eurovision.*\bjury\b|\bjury (winner|vote)\b|\bthe game awards\b|\bgame of the year\b")),
     ("show_setlist", _R(r"halftime show|\bset ?list\b|(first|last|opening) song")),
-    ("finished_content", _R(r"\bgta (vi|6)\b|\bwitcher\b|avengers: doomsday.*\bappear|which characters will appear|"
-                            r"who will die in|post-credits")),
+    # what happens in a finished work; a streamer playing it through is not (PLAYED_THROUGH: left out)
+    ("finished_content", re.compile(rf"^(?!.*{PLAYED_THROUGH})"
+                                    r".*(\bgta (vi|6)\b|\bwitcher\b|avengers: doomsday.*\bappear|"
+                                    r"which characters will appear|who will die in|post-credits)", re.I | re.S)),
     ("scripted_words", re.compile(r"(?=.*\b(say|says|said|mention|mentions)\b)(?=.*(" + SCRIPTED.pattern + r"))",
                                   re.I)),
 )
@@ -601,13 +675,21 @@ OPEN_EXCLUDE = (
                             r"how many uk prime ministers|clarity act|nationalize elections|repeal presidential|"
                             r"cap on gambling|referendum|\bprimary\b|runoff|draft authorized"), None),
     ("builds up in public", _R(r"russia (capture|enter)s?|ukraine re-?enters?|recapture crimea|houthis (capture|enter aden)|"
-                               r"rebels capture|yemeni forces enter|which cities will russia"), None),
+                               r"rebels capture|yemeni forces enter|which cities will russia|" + PLAYED_THROUGH), None),
     ("nature or disease", _R(r"meteor|pandemic|natural disaster|ebola|hantavirus|plague|el niño|lake mead|lake powell|"
                              r"great salt lake|mississippi|cyclones?|west nile|covid|measles|bird flu|h5n1"),
      _R(r"vaccine")),
 )
 _US = r"(?=.*\b(trump|us|u\.s\.|united states|white house|federal|treasury|pentagon|congress)\b)"
+# A blockade lifted or ended is the blockading government's decision, not a strike ("Iran blockade lifted before
+# Iran-Oman Hormuz agreement?" resolves on the US government announcing the end of its naval blockade):
+# filed first, before any rule that reads "blockade" as military action (watchlist.opennow.rule_names makes
+# the US its subject when the market's words say it is the US blockade).
+BLOCKADE_LIFT = _R(r"\bblockade\b.{0,20}\b(lifted|lifts?|ends?|ended|suspended|terminated)\b|"
+                   r"\b(lift|lifts|lifted|lifting|end|ends|ended|ending|suspend\w*|terminat\w*)\b(\s+[\w'’-]+){0,3}?"
+                   r"\s+blockade\b|\bend of\b.{0,30}\bblockade\b")
 ANY_DAY_RULES = (
+    ("emergency_measure", BLOCKADE_LIFT),
     # the review's corrections first
     ("planned_strike_or_op", _R(r"ceasefire.*\b(continues?|holds?|remains?|through)\b")),
     ("us_official", _R(r"press briefing|new role in the trump")),
@@ -665,13 +747,16 @@ ANY_DAY_RULES = (
     ("clash", _R(r" x .*\bclash|clash with each other|military (engagement|clash)|border clash")),
     ("weapons_test", _R(r"nuclear test|\bnuke\b|ballistic missile|missile test|\bicbm\b|detonat\w*")),
     ("emergency_measure", _R(r"airspace|ben gurion|evacuat\w*|internet blackout|state of (emergency|siege)|"
-                             r"insurrection act|mobiliz\w*|article [45]\b|bab el-mandeb|blockade ends|"
-                             r"end of .{0,20}blockade|warships|\buss |undersea|martial law|curfew|national guard")),
+                             r"insurrection act|mobiliz\w*|article [45]\b|bab el-mandeb|"
+                             r"warships|\buss |undersea|martial law|curfew|national guard")),
     ("bloc_or_relations", _R(r"leave (nato|brics|opec|the gulf|the eu)|leaves? the eu|withdraws? from (the )?(eu|nato|"
                              r"npt|opec|brics)|\bdissolves\b|\bsever\b|\bexpels?\b|add a new member|"
                              r"coalition breaks?|rejoin the g7|rejoins? (nato|the eu|opec|brics)")),
     ("annex_or_withdraw", _R(r"withdraws? (from|its)|withdraw from|panama canal")),
-    ("planned_strike_or_op", _R(r"\bstrikes?\b|\binvade\w*|invasion|ground (operation|offensive|incursion)|"
+    # "Counter-Strike 2" is a game, not a strike; a military counter-strike stays one
+    ("planned_strike_or_op", _R(r"(?<!counter-)(?<!counter )\bstrikes?\b|"
+                                r"\bcounter[- ]?strikes?\b(?!\s*(?:2\b|:|go\b|global offensive|source\b|esports|major))|"
+                                r"\binvade\w*|invasion|ground (operation|offensive|incursion)|"
                                 r"\bblockade\b|military (action|operation|intervention)|\btroops\b|"
                                 r"intervention in|forces in|declare war|\btarget\b|kharg island|perim island|"
                                 r"capture another world leader|\battack\w*|\bbomb\w*|\braid\b|drone strike|"
@@ -906,13 +991,17 @@ def match_names(kind, names, text=None):
     outcome (OUTCOME_KINDS), "require": the outcome's own words that the
     market writes ("Cybercab", "GPT-5.5"), one of which a headline must
     carry. text: the market's own words; an outcome word not in them is
-    not required."""
+    not required. A crypto kind (CRYPTO_KINDS) also gets "crypto": the
+    headline must have the kind's own word (a token, an airdrop, a TGE)
+    and name the project as the one acting (CRYPTO_WORDS, names_subject)."""
     n = dict(names or {})
     k = KINDS.get(kind)
     subject = {_stem(w) for t in subject_terms(n) for w in re.findall(r"[a-z0-9'-]+", t.lower())}
     words = " ".join([re.sub(r"\{\w+\}", " ", k.settles) if k else "", str(n.get("search_event") or ""),
                       str(n.get("what") or ""), str(n.get("post") or "")])
     n["context"] = sorted(_stems(words) - subject)
+    if kind in CRYPTO_KINDS:
+        n["crypto"] = kind
     if kind in OUTCOME_KINDS and n.get("what"):
         terms = [m.group(0) for m in re.finditer(r"[A-Za-z][\w.+-]*\w", n["what"])
                  if (re.search(r"[A-Z]", m.group(0)) or re.search(r"\d", m.group(0))) and len(m.group(0)) >= 3
@@ -943,25 +1032,89 @@ def has_context(title, context):
     return bool(_stems(title) & set(context or ()))
 
 
+# A crypto kind's own words: a headline about a project's token must say token, airdrop or TGE ("INJ Goes Live
+# on Base with Aero" is about another project, on Base).
+CRYPTO_WORDS = {
+    "token_launch_or_airdrop": _R(r"\b(tokens?|tokenomics|token[- ]generation|airdrops?|airdropp\w*|tge)\b"),
+    "company_stablecoin_or_coin": _R(r"\b(stablecoins?|coins?|tokens?|tge)\b"),
+    "exchange_listing": _R(r"\b(list|lists|listed|listing|listings|tokens?|tge|airdrops?)\b"),
+}
+# The project is not the one acting when its name comes right after one of these ("launches on Base", "airdrop
+# through Clanker", "flock to Base").
+_NOT_ACTOR = re.compile(r"\b(on|onto|via|through|across|atop|into|with|to|for)\s*$", re.I)
+
+
+def _as_actor(title, term):
+    """The term is in the headline (as _has finds it) at least once where it is not right after a preposition
+    (_NOT_ACTOR): the project acts, rather than being where another one acts."""
+    t, w = normalise_title(title), normalise_title(term)
+    for m in re.finditer(r"(?<!\w)" + re.escape(w.lower()) + r"(?!\w)", t.lower()):
+        found = t[m.start():m.end()]
+        if (w == w.lower() or found != found.lower()) and not _NOT_ACTOR.search(t[:m.start()]):
+            return True
+    return False
+
+
+_OUTCOME_STOP = frozenset("the and with from into over that this their what will".split())
+
+
+def _outcome_words(name):
+    """The words of four letters or more of an outcome's name, lower case, no number ("Year", "Enrichment",
+    "Moratorium" of "1+ Year Enrichment Moratorium")."""
+    return [w for w in re.findall(r"[a-z][a-z'’-]{3,}", normalise_title(name).lower().replace("'s", ""))
+            if w not in _OUTCOME_STOP]
+
+
+def names_outcome(title, names):
+    """Whether a headline names the story's own outcome when the story is one
+    outcome of an event whose outcomes can each happen (names "outcome": its
+    name as Polymarket labels it, and the story's own names for it): "Trump
+    floats Huang pardon" is Jensen Huang's story of "Who will Trump pardon?",
+    not Diddy's. A name of three words or more also counts when every one of
+    its long words is there, in any order ("enrichment moratorium of one
+    year"). True when the names give no outcome."""
+    out = (names or {}).get("outcome") or []
+    if not out or any(_has(title, t) for t in out):
+        return True
+    for t in out:
+        ws = _outcome_words(t)
+        if len(normalise_title(t).split()) >= 3 and len(ws) >= 2 and all(_has(title, w) for w in ws):
+            return True
+    return False
+
+
 def names_subject(title, names):
     """True when a headline names the market's main subject (any of
     subject_terms, as whole words, case-blind but for a capitalised name
     written all in lower case, typographic quotes folded). With
     match_names' extras: a short all-capitals name alone counts only beside
     a word of the event ("context"), and a headline must also carry one of
-    the outcome's words ("require") when the names give them."""
+    the outcome's words ("require") when the names give them. One outcome of
+    an event ("outcome") must be named too (names_outcome); before the story
+    has names, naming that outcome is all it needs. A crypto kind ("crypto")
+    needs its own word (CRYPTO_WORDS) and the project named as the one
+    acting."""
     n = names or {}
+    if not names_outcome(title, n):
+        return False
     hits = [term for term in subject_terms(n) if _has(title, term)]
+    if not hits and n.get("outcome") and not subject_terms(n):
+        hits = list(n["outcome"])
     if not hits:
         return False
     if all(_ACRONYM.fullmatch(normalise_title(h)) for h in hits) and n.get("context"):
         if not has_context(title, n["context"]):
             return False
     req = n.get("require") or []
-    return not req or any(_has(title, r) for r in req)
+    if req and not any(_has(title, r) for r in req):
+        return False
+    crypto = CRYPTO_WORDS.get(n.get("crypto"))
+    if crypto is not None and not (crypto.search(normalise_title(title)) and any(_as_actor(title, h) for h in hits)):
+        return False
+    return True
 
 
-# Who decides, for the cap of two cards per decider (watchlist.opennow.decider_keys): the ways the model
+# Who decides, for the cap of one card per decider (watchlist.opennow.decider_keys): the ways the model
 # writes the same decider. "The President" is read as the US President, who decides most of these.
 DECIDER_ALIASES = {
     "trump": frozenset({"president", "the president", "president trump", "donald trump", "trump",
@@ -1020,22 +1173,31 @@ STORY_MERGES = {eid: key for key, ids in (
 
 # ── 5. headlines: step words, leaks, odds, sources, copies ───────────────────
 
-# A story goes on the model's shortlist when a new headline has one of these (yes or no, never a count,
-# so heavy coverage never crowds out a quiet story), as the approved open-list proposal (2026-11-13)
-# builds its shortlist.
+# Words that often report a step. They put a story's headlines in order for its step reading (these first); they
+# no longer choose which headlines it reads, since the gate hid real steps ("Anthropic Tests Claude Opus 5.6",
+# "Federal grand jury hears evidence ...", "Trump says he would be willing to pardon ...").
 STEP_WORDS = _R(r"\b(prepar\w*|weigh\w*|consider\w*|shortlist\w*|finalists?|screen[- ]tests?|talks|negotiat\w*|"
                 r"launch\w*|oust\w*|plans? to|planning|discuss\w*|narrow\w*|offer\w*|bid|deploy\w*|order(s|ed)?|"
                 r"draft\w*|sources say|people familiar|officials say|reportedly|exclusive|mainnet|TGE|airdrop|"
                 r"filing|files for|to announce|could be announced|set to)\b")
-# A step reported through a leak ranks before one the deciders announced (the five places of the
-# approved open-list proposal (2026-11-13)): a leak shows the group holds the answer loosely. The code
-# decides this, never the model.
+# Words that often report a no against a step (a denial, a rebuff by the other side, a step away). They put a
+# headline among the first a step reading is given, beside the step words, so a later no is read and can hold the
+# card back ("Eisenkot rebuffs Netanyahu's power-sharing plan", CNN, was left out by the 12-headline cap)
+AGAINST_WORDS = _R(r"\b(rebuff\w*|reject\w*|rules? out|ruled out|ruling out|turns? down|turned down|refus\w*|"
+                   r"spurn\w*|snub\w*|den(y|ies|ied)|dismiss\w*|no plans?|walks? away|walked away|pulls? out of|"
+                   r"pulled out of|calls? off|called off|scraps?|scrapped|says? no|said no|no rush)\b")
+# A step reported through a leak ranks before one the deciders said on the record (the open list's places): a
+# leak shows the group holds the answer loosely. The code decides this, never the model.
 LEAK_WORDS = _R(r"sources? say|: sources|people familiar|officials say|said to|reportedly|reports? says?|"
                 r"bloomberg reports|exclusive|: report\b")
 # Headlines that report odds or come from betting sites never reach the model. A percentage counts as
-# odds unless it is plainly a rate of something else (50% tariffs, a 10% stake, 5% of jobs).
+# odds unless it is plainly a rate of something else (50% tariffs, a 10% stake, 5% of jobs). A percentage chance
+# ("Traders now see a 70% chance ...", "an 85% probability of a December cut") is odds even where a bare
+# percentage stays (the closed list's judge: is_odds percent=False, "cuts prices 20%").
 ODDS_WORDS = _R(r"\bodds\b|polymarket|kalshi|\bbettors?\b|\bbetting\b|\bbets?\b|bookies|bookmakers?|\bwagers?\b|"
-                r"sportsbook|favou?rite|front-?runner|prediction markets?|implied probability")
+                r"sportsbook|favou?rite|front-?runner|prediction markets?|implied probability|"
+                r"\b\d+(?:\.\d+)?\s?(?:%|percent\b|per cent\b)\s+(?:chance|probability|likelihood)\b|"
+                r"\b(?:chances?|probability|likelihood)\b.{0,30}?\b\d+(?:\.\d+)?\s?(?:%|percent\b|per cent\b)")
 _PERCENT = re.compile(r"\d+(?:\.\d+)?\s?(?:%|percent\b|per cent\b)(?!\s+(?:tariffs?|duty|duties|levy|tax(?:es)?|stake|"
                       r"of\b|pay\b|raise|cut|rise|increase|drop|fall|jump|gain|loss|growth|inflation|interest|"
                       r"rate\b|owned|ownership|share of|of the|equity))", re.I)
@@ -1046,9 +1208,35 @@ BETTING_SOURCES = _R(r"kalshi|polymarket|\bodds|oddschecker|\bcovers\b|action ne
 # rest (within a rank, the newest first). Stops an obscure or machine-translated copy leading a card.
 AGENCIES = _R(r"^(reuters|ap|ap news|associated press|the associated press|afp|agence france-presse|bloomberg|"
               r"bloomberg\.com|bloomberg news|anadolu|anadolu agency|anadolu ajansı)$")
+# National papers, broadcasters and the national trade press a step needs one of (with the agencies) when no second
+# outlet has it (2026-11-26: the trade press added, since a Hollywood Reporter or Information scoop is the report)
 NATIONAL = _R(r"^(wsj|the wall street journal|wall street journal|the new york times|new york times|nytimes|"
               r"the washington post|washington post|ft|financial times|the financial times|bbc|bbc news|cnn|"
-              r"nbc news|nbc|cbs news|cbs|abc news|abc|fox news|npr|the guardian|guardian|politico|axios)$")
+              r"nbc news|nbc|cbs news|cbs|abc news|abc|fox news|npr|the guardian|guardian|politico|axios|cnbc|"
+              r"usa today|los angeles times|la times|the atlantic|the economist|economist|the times|the sunday times|"
+              r"the telegraph|sky news|al jazeera|al jazeera english|the hollywood reporter|hollywood reporter|"
+              r"variety|deadline|the information|the verge|techcrunch|wired|barron's|marketwatch|nikkei asia|"
+              r"south china morning post|le monde|der spiegel|haaretz|the times of israel|times of israel|"
+              r"the jerusalem post|jerusalem post)$")
+# Known repost aggregators: Google News stamps their copies with the repost time, so an old story looks new
+# ("Iran Says Draft Deal with US Would Reopen Hormuz Shipping", shown as Nov 14, is EnergyNow's repost of a May 27
+# report). One never counts toward a step, alone or as one of two outlets. Google News names them in many ways
+# ("AOL.co.uk", "Yahoo Sports", "msn.com"), read without a feed's tagline (plain_source). From the stored
+# headlines of 2026-11-29: energynews.pro and TradingView repost the wires, NewsCord ("14 outlets compared"),
+# Big News Network, Inshorts, BigGo Finance and Breakingthenews.net retell other outlets' reports
+AGGREGATORS = _R(r"^(energynow(\.com|\.ca)?|energy now|energynews(\.pro)?|dd news|aol(\.[a-z]{2,3}){0,2}|"
+                 r"yahoo!?(\.com)?( [\w&'-]+){0,3}|msn(\.com)?( [\w&'-]+){0,2}|digg|newsbreak(\.com)?|ground news|"
+                 r"head topics|biztoc|flipboard|newsnow|inkl|tradingview(\.com)?|newscord|big news network(\.com)?|"
+                 r"inshorts|biggo finance|finance\.biggo\.com|breakingthenews(\.net)?)$")
+# Google News gives some outlets by their feed's whole title: the outlet is the part before its tagline ("ABC News -
+# Breaking News, Latest News and Videos" is ABC News, a national outlet; "NewsBreak: Local News & Alerts" is NewsBreak)
+_FEED_TAGLINE = re.compile(r"(?:\s+[-–|]\s+|:\s+)(?:breaking news|latest news|local news|top stories|"
+                           r"news & alerts)\b.*$", re.I)
+# The deciders' own words on the record ("Trump says he would be willing to pardon ..."): a step the public already
+# has, ranked after a corroborated report and before a single outlet's own report. A leak word makes it a report.
+ON_RECORD = _R(r"\b(says?|said|tells?|told|confirms?|confirmed|vows?|vowed|pledges?|pledged|insists?|insisted|"
+               r"hints?|hinted|signals?|signall?ed|admits?|admitted|declares?|declared|announces?|announced|"
+               r"reiterates?|reiterated|writes|wrote|posts|posted)\b")
 
 
 def is_odds(title, source="", percent=True):
@@ -1064,14 +1252,34 @@ def has_step_words(title):
     return bool(STEP_WORDS.search(str(title or "")))
 
 
+def has_against_words(title):
+    return bool(AGAINST_WORDS.search(str(title or "")))
+
+
 def is_leak(title):
     return bool(LEAK_WORDS.search(str(title or "")))
 
 
+def plain_source(source):
+    """A source's name as one line, without its feed's tagline (_FEED_TAGLINE)."""
+    return _FEED_TAGLINE.sub("", " ".join(str(source or "").split()))
+
+
 def source_rank(source):
     """0 for a news agency, 1 for a national paper or broadcaster, 2 for the rest."""
-    s = " ".join(str(source or "").split())
+    s = plain_source(source)
     return 0 if AGENCIES.match(s) else 1 if NATIONAL.match(s) else 2
+
+
+def is_aggregator(source):
+    """A known repost aggregator (AGGREGATORS): it counts toward a step only beside a second outlet."""
+    return bool(AGGREGATORS.match(plain_source(source)))
+
+
+def is_on_record(title):
+    """The headline gives someone's own words on the record (ON_RECORD), with no leak word."""
+    t = str(title or "")
+    return bool(ON_RECORD.search(t)) and not is_leak(t)
 
 
 _DATE_ONLY = re.compile(r"T0[78]:00(:00(\.0+)?)?(Z|\+00:00)?$")
@@ -1135,6 +1343,114 @@ def match_copy(copy, headlines):
         if c == t or (src and c == f"{full} - {src}".strip(" \"'")):
             return h
     return None
+
+
+# ── 6. one card a story family (the open list's places, 2026-11-26) ─────────
+# Two cards are one family when they share a country, a person or a company (in their names, who decides, their
+# event's title and questions) or one of Polymarket's own event tags (text, never trading data): the Iran war's
+# stories (Iran, Israel, Ghalibaf, Pezeshkian) are one family, so they fill one place a day, not three of five.
+# Fixed lists a person keeps; no model.
+
+# Countries and the places and groups markets treat as one, as the news names them (lower case).
+_PLACES = """afghanistan albania algeria angola argentina armenia australia austria azerbaijan bahrain bangladesh belarus
+    belgium belize benin bhutan bolivia bosnia botswana brazil brunei bulgaria burundi cambodia cameroon canada chile
+    china colombia congo croatia cuba cyprus czechia denmark djibouti ecuador egypt eritrea estonia eswatini ethiopia
+    fiji finland france gabon gambia germany ghana greece greenland grenada guatemala guinea guyana haiti honduras
+    hungary iceland india indonesia iran iraq ireland israel italy jamaica japan kazakhstan kenya kosovo kuwait
+    kyrgyzstan laos latvia lebanon lesotho liberia libya liechtenstein lithuania luxembourg madagascar malawi malaysia
+    maldives mali malta mauritania mauritius mexico moldova monaco mongolia montenegro morocco mozambique myanmar
+    namibia nepal netherlands nicaragua niger nigeria norway oman pakistan palestine panama paraguay peru philippines
+    poland portugal qatar romania russia rwanda senegal serbia seychelles singapore slovakia slovenia somalia somaliland
+    spain sudan suriname sweden switzerland syria taiwan tajikistan tanzania thailand togo tunisia turkey turkmenistan
+    uganda ukraine uruguay uzbekistan venezuela vietnam yemen zambia zimbabwe gaza crimea kashmir tibet hamas hezbollah
+    houthis uk uae nato""".split()
+# Names written another way, and multi-word ones ("Georgia", "Jordan" and "Chad" are left out: they are people's and
+# a US state's names too)
+_PLACE_ALIASES = {
+    "saudi arabia": "saudi arabia", "saudi": "saudi arabia", "united arab emirates": "uae", "emirati": "uae",
+    "united kingdom": "uk", "britain": "uk", "great britain": "uk", "british": "uk", "north korea": "north korea",
+    "north korean": "north korea", "south korea": "south korea", "south korean": "south korea", "korea": "korea",
+    "korean": "korea", "south africa": "south africa", "south african": "south africa", "south sudan": "south sudan",
+    "new zealand": "new zealand", "sri lanka": "sri lanka", "el salvador": "el salvador", "salvadoran": "el salvador",
+    "costa rica": "costa rica", "dominican republic": "dominican republic", "czech republic": "czechia",
+    "czech": "czechia", "ivory coast": "ivory coast", "burkina faso": "burkina faso", "sierra leone": "sierra leone",
+    "hong kong": "hong kong", "puerto rico": "puerto rico", "west bank": "palestine", "gaza strip": "gaza",
+    "türkiye": "turkey", "turkiye": "turkey", "jordanian": "jordan", "houthi": "houthis", "afghan": "afghanistan",
+    "albanian": "albania", "algerian": "algeria", "argentine": "argentina", "argentinian": "argentina",
+    "armenian": "armenia", "australian": "australia", "austrian": "austria", "azerbaijani": "azerbaijan",
+    "azeri": "azerbaijan", "bahraini": "bahrain", "bangladeshi": "bangladesh", "belarusian": "belarus",
+    "belgian": "belgium", "bolivian": "bolivia", "brazilian": "brazil", "bulgarian": "bulgaria",
+    "cambodian": "cambodia", "canadian": "canada", "chilean": "chile", "chinese": "china", "colombian": "colombia",
+    "congolese": "congo", "croatian": "croatia", "cuban": "cuba", "cypriot": "cyprus", "danish": "denmark",
+    "dutch": "netherlands", "ecuadorian": "ecuador", "egyptian": "egypt", "eritrean": "eritrea",
+    "estonian": "estonia", "ethiopian": "ethiopia", "filipino": "philippines", "finnish": "finland",
+    "french": "france", "german": "germany", "ghanaian": "ghana", "greek": "greece", "greenlandic": "greenland",
+    "guatemalan": "guatemala", "haitian": "haiti", "honduran": "honduras", "hungarian": "hungary",
+    "icelandic": "iceland", "indian": "india", "indonesian": "indonesia", "iranian": "iran", "iraqi": "iraq",
+    "irish": "ireland", "israeli": "israel", "italian": "italy", "japanese": "japan", "kazakh": "kazakhstan",
+    "kenyan": "kenya", "kosovar": "kosovo", "kuwaiti": "kuwait", "latvian": "latvia", "lebanese": "lebanon",
+    "libyan": "libya", "lithuanian": "lithuania", "malaysian": "malaysia", "malian": "mali", "maltese": "malta",
+    "mexican": "mexico", "moldovan": "moldova", "mongolian": "mongolia", "moroccan": "morocco",
+    "nicaraguan": "nicaragua", "nigerian": "nigeria", "nigerien": "niger", "norwegian": "norway", "omani": "oman",
+    "pakistani": "pakistan", "palestinian": "palestine", "panamanian": "panama", "paraguayan": "paraguay",
+    "peruvian": "peru", "polish": "poland", "portuguese": "portugal", "qatari": "qatar", "romanian": "romania",
+    "russian": "russia", "rwandan": "rwanda", "senegalese": "senegal", "serbian": "serbia",
+    "singaporean": "singapore", "slovak": "slovakia", "somali": "somalia", "spanish": "spain",
+    "sudanese": "sudan", "swedish": "sweden", "swiss": "switzerland", "syrian": "syria", "taiwanese": "taiwan",
+    "tanzanian": "tanzania", "thai": "thailand", "tibetan": "tibet", "tunisian": "tunisia", "turkish": "turkey",
+    "ugandan": "uganda", "ukrainian": "ukraine", "uruguayan": "uruguay", "uzbek": "uzbekistan",
+    "venezuelan": "venezuela", "vietnamese": "vietnam", "yemeni": "yemen", "zimbabwean": "zimbabwe",
+    "kashmiri": "kashmir",
+}
+_PLACE_RX = re.compile(r"(?<!\w)(" + "|".join(re.escape(p) for p in sorted(set(_PLACES) | set(_PLACE_ALIASES),
+                                                                         key=len, reverse=True)) + r")(?!\w)", re.I)
+# Names that join nearly every market (the US and its President): never a family of their own. One card per
+# decider already keeps the President's own decisions to one place.
+GENERIC_NAMES = frozenset({"us", "u.s.", "u.s", "usa", "u.s.a.", "united states", "the united states", "america",
+                           "american", "americans", "the us", "the u.s."}) | DECIDER_ALIASES["trump"]
+# A Polymarket tag made only of these words is a category, not a country, a person, a company or a story
+# ("Politics", "Middle East", "Peace Deal", "Big Tech", "Military Strikes", "arrest", "Post Election", "Crypto
+# Listings", "AI Benchmarks", "Department of Justice"); "Iran Ceasefire" and "U.S. x Iran" stay. A category on
+# unrelated stories would make them one family, so one card for all of them.
+GENERIC_TAG_WORDS = frozenset("""politics political geopolitics world tech technology culture big ai agi middle east
+    west north south crypto business finance pre-market premarket celebrities celebrity elections election token
+    tokens launch launches recurring president presidency movies movie film films awards award oscars economy ipos
+    ipo military foreign policy music oil science cabinet shakeup courts court acquisitions acquisition regulation
+    releases release nuclear prediction markets market trade war wars tariffs tariff math achievements usa us u.s
+    united states america corporate financials earn negotiation negotiations topics actions strikes strike global
+    europe european asia africa latin list resign resignation oust outage best legal peace deal deals mentions sports
+    games gaming entertainment pop tv television social media internet space health climate weather energy crime law
+    breaking news new featured trending hide airdrops airdrop stablecoins stablecoin defi nft memecoins fund enrich
+    uranium shipping blockade meet meeting meetings diplomatic diplomacy toll bet kpis bubble fbi doj cia sec fda
+    trump elon ceasefire talks summit visit leaders leader government congress senate house supreme bills bill crime
+    indict indictment international affairs remove removal impeach impeachment streamer streamers stream streams live
+    christmas head state game nfl
+    arrest arrests arrested deportation deportations post exchange exchanges listing listings benchmark benchmarks
+    ranking rankings compute esports soccer fdv price prices rate rates buy sale sales milestone regional spillover
+    safety case cases pregnant pregnancy tax taxes judicial justice department scotus economics economic fiscal macro
+    gov reserve prime minister chair vp veep vice protest protests hack hacks hacked exploit exploration close labour
+    leadership album albums cancer vaccine vaccines gas midterm midterms conditionals combos ceo ceos tanker tankers
+    tweet tweets cartel cartels representative representatives main""".split())
+_TAG_STOP = frozenset("of the and x vs in on for to a an out by at".split())
+
+
+def place_names(text):
+    """The countries, places and groups a text names, one name each, lower case ("US-Iran peace talks" -> iran;
+    "Israeli minister" -> israel; "Saudi Arabia" once, never "arabia"). The US is never one (GENERIC_NAMES)."""
+    return {_PLACE_ALIASES.get(m.group(1).lower(), m.group(1).lower()) for m in _PLACE_RX.finditer(
+        normalise_title(text))}
+
+
+def tag_names(label):
+    """What one of Polymarket's event tags adds to a story's family: the tag itself and the places it names, or
+    nothing for a category (every word in GENERIC_TAG_WORDS) or a tag with a number in it ("2028 Election")."""
+    low = normalise_title(label).lower().strip()
+    if not low or re.search(r"[\d%]", low):
+        return set()
+    places = place_names(low)
+    words = re.findall(r"[a-z][a-z.'&-]*", low)
+    category = all(w in GENERIC_TAG_WORDS or w.strip(".") in GENERIC_TAG_WORDS or w in _TAG_STOP for w in words)
+    return (set() if category else {low} - GENERIC_NAMES) | places
 
 
 # ── answers already public: a released work (the user, 2026-11-19) ──────────
@@ -1227,3 +1543,37 @@ def released_headline(work, headlines):
         if not near & PRE_RELEASE_NEAR:
             return h
     return None
+
+
+# ── answers already public: an appearance called off (2026-11-29) ───────────
+# A market about what someone says at one scheduled event (the dated place's scripted words: a keynote, a speech,
+# an address) is settled once that event is off for them: its rules settle every market No when the speaker does
+# not speak. "Nvidia's Huang Drops Off GTC DC Keynote Lineup" was read as none by the "already out" model, and a
+# broader line in its prompt made it call Mullin's appointment his exit, so the code finds this itself, as it does a
+# released work. A headline that only says it may be off ("Huang likely to skip GTC keynote") holds the card back
+# as "unclear". The rule reads the market's kind and the story's headlines; it never asks a model.
+APPEARANCE_KINDS = frozenset({"scripted_words"})
+APPEARANCE = _R(r"\b(keynotes?|speech(es)?|address|remarks|lineup|line-up|appearance|talk|stage)\b")
+CALLED_OFF = _R(r"\b(drops? (out|off)|dropped (out|off)|pulls? out|pulled out|withdraws?|withdrew|cancel(s|led|ed)?|"
+                r"calls? off|called off|scrap(s|ped)?|skips?|skipped|skipping|falls? through|fell through|absent|"
+                r"(will not|won't|no longer|not) (speak|appear|attend|deliver|give|headline)\w*|postpone[sd]?|"
+                r"pushed back|replaced as)\b")
+MAYBE_OFF = _R(r"\b(likely|may|might|could|expected|considers?|considering|weighs?|weighing|mulls?|reportedly|"
+               r"rumou?rs?|possible|possibly)\b|\?")
+
+
+def called_off_headline(kind, headlines, names):
+    """(headline, "out" | "unclear") for a market of an APPEARANCE_KINDS kind: the first headline that names its
+    subject (names_subject) and says the event is off for them (CALLED_OFF beside an APPEARANCE word), "out" before
+    any that only says it may be (MAYBE_OFF: "unclear"); (None, None) when none does or the kind is another."""
+    if kind not in APPEARANCE_KINDS:
+        return None, None
+    maybe = None
+    for h in headlines or []:
+        t = str(h.get("title") or "")
+        if not (CALLED_OFF.search(t) and APPEARANCE.search(t) and names_subject(t, names)):
+            continue
+        if not MAYBE_OFF.search(t):
+            return h, "out"
+        maybe = maybe or h
+    return (maybe, "unclear") if maybe else (None, None)

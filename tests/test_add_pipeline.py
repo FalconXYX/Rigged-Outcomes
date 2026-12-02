@@ -7,11 +7,12 @@ network; about half a minute.
     python3 tests/test_add_pipeline.py
 
 Covers:
-  - parity: the page, the index entry and the data files of add_market.add (Fills, cleandata.clean_rows,
-    scrape_insiders.score_frame, export.export_one on frames) byte for byte the same as the file-based pipeline
-    as it was at commit 3b883c3 (add_market.add over polymarket_trades, cleandata, scrape_insiders and export,
-    with CSVs in a scratch folder), run in its own process from git; its whales scored in the clean file's
-    order (the old pool's order was whichever history came back first);
+  - parity: the data files of add_market.add (Fills, cleandata.clean_rows, scrape_insiders.score_frame) byte for
+    byte the same as the file-based pipeline as it was at commit 3b883c3 (add_market.add over polymarket_trades,
+    cleandata, scrape_insiders and export, with CSVs in a scratch folder), run in its own process from git; its
+    whales scored in the clean file's order (the old pool's order was whichever history came back first); its
+    page and index entry the ones export.py writes from those files today (its timeline no longer plots the
+    near-certain buy 3b883c3's did: one whale set, tests/test_export_whale_set.py);
   - the add steps against the fake Worker (add.fetch, the add.whales batches, add.export) putting the same page
     as site:markets/<name>.json, the index entry with its version, the record, the catalog and the report;
   - resuming: add.fetch stopping after every page and add.whales stopping mid-batch give the same page, and no
@@ -242,9 +243,29 @@ def test_parity_with_the_file_pipeline():
         print("SKIP test_parity_with_the_file_pipeline: git has no commit", OLD_COMMIT)
         return
     new = new_result(fixture())
-    assert json.dumps(new["market"], separators=(",", ":"), allow_nan=False) == old["page"]
-    assert new["index"] == old["index"] and new["entry"] == old["entry"] and new["data"] == old["data"]
-    page = json.loads(old["page"])
+    # the data files and the entry: byte for byte what the file-based pipeline wrote at OLD_COMMIT
+    assert new["entry"] == old["entry"] and new["data"] == old["data"]
+    # the page and the index entry: what export.py writes today from those files. Its whale set changed since
+    # OLD_COMMIT (tests/test_export_whale_set.py): the timeline plots the scored whales only, so the near-certain
+    # buy it showed is gone and the index's two whale counts are one number; the traders panel is the same.
+    from pipeline import export
+    tmp = tempfile.mkdtemp()
+    try:
+        for fname, text in old["data"].items():
+            with open(os.path.join(tmp, fname), "w", encoding="utf-8") as f:
+                f.write(text)
+        with quiet():
+            index, page = export.export_one(new["entry"], data_dir=tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    assert json.dumps(new["market"], separators=(",", ":"), allow_nan=False) == export.page_bytes(page).decode()
+    assert new["index"] == json.loads(json.dumps(index))
+    was = json.loads(old["page"])
+    assert new["market"]["traders"] == was["traders"]
+    assert {w["id"] for w in was["timeline"]["whales"]} - {w["id"] for w in page["timeline"]["whales"]} == {wallet(49)}
+    assert old["index"]["whaleCount"] == 11 and old["index"]["traderWhales"] == 10        # what the card and page showed
+    assert new["index"]["whaleCount"] == new["index"]["traderWhales"] == 10
+    page = new["market"]
     assert page["traders"]["totalWhales"] >= 8 and len(page["timeline"]["whales"]) >= 4      # the fixture is a real one
     assert all(w["id"] != OPERATOR for w in page["timeline"]["whales"])
 

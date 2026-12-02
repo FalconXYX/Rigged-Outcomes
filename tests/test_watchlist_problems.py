@@ -366,7 +366,9 @@ def test_a_model_503_storm_leaves_the_closed_lists_markets_for_later():
 
 def test_a_closed_list_run_in_a_storm_is_written_and_reported():
     conn = store.connect(":memory:")
-    ms = [market(f"0x{i:064x}", f"Will Person{i} Name{i} resign by November 30?") for i in range(3)]
+    # closed on Nov 14 (Toronto): NOW is 23:17 on the 15th, so the newest list is the 14th's (today is never counted)
+    ms = [dict(market(f"0x{i:064x}", f"Will Person{i} Name{i} resign by November 30?"),
+               closedTime="2026-11-14T20:00:00Z") for i in range(3)]
     with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as job, captured():
         out = os.path.join(tmp, "closed.json")
         busy = BusyModel()
@@ -380,8 +382,8 @@ def test_a_closed_list_run_in_a_storm_is_written_and_reported():
                            job_dir=job)
         assert code == 0
         doc = json.load(open(out))
-        # NOW is 23:17 on the 15th in Toronto: the 15th (the markets' day) and the 14th
-        assert [d["day"] for d in doc["days"]] == ["2026-11-15", "2026-11-14"]
+        # NOW is 23:17 on the 15th in Toronto: the lists of the 14th (its window holds the markets) and the 13th
+        assert [d["day"] for d in doc["days"]] == ["2026-11-14", "2026-11-13"]
         assert doc["days"][0]["dropped"].get("could not be checked") == 3
         msgs = [p["message"] for p in records(job)["problems"]]
         assert any("3 market(s) of the closed list got no AI label" in m for m in msgs), msgs
@@ -468,7 +470,8 @@ def test_news_down_is_asked_once_more_then_given_up():
         return a
     sleeps.clear()
     with swap((news, "search", flaky)), captured():
-        assert judge._headlines(ms[0], "q", sleeps.append) == [] and sleeps == [judge.NEWS_RETRY_WAIT]
+        assert judge._search(ms[0], "q", *judge.news_window(ms[0]), sleeps.append) == [] and \
+            sleeps == [judge.NEWS_RETRY_WAIT]
 
 
 def test_the_closed_list_budget_stops_new_requests():
@@ -808,29 +811,31 @@ def test_a_failed_add_is_reported_for_that_market_and_the_run_stays_green():
 
 # ── a run started hours late ─────────────────────────────────────────────────
 
-def test_a_late_run_counts_the_day_it_is_in():
+def test_a_late_run_makes_the_list_of_the_day_before_it():
     seen = []
 
     def run_day(day, markets, conn, client=None, watched=None, **kw):
         seen.append(day)
-        return {"day": day, "closed_markets": 0, "candidates": 0, "checked": 0, "verdicts": {}, "dropped": {},
-                "picks": []}
+        return {"day": day, "window_days": up.WINDOW_DAYS, "window_from": up.window_from(day), "closed_markets": 0,
+                "candidates": 0, "checked": 0, "verdicts": {}, "dropped": {}, "picks": []}
     with tempfile.TemporaryDirectory() as tmp, captured(), \
             swap((up.net, "install", lambda: None), (up.net, "closed_markets", lambda *a, **k: []),
                  (up, "run_day", run_day)):
         out = os.path.join(tmp, "closed.json")
-        # yesterday's run on time (04:17 Toronto); today's started 9 hours late: yesterday and today, today partial
-        up.build(days=2, now=to_epoch("2026-11-15T09:17:00Z"), conn=store.connect(":memory:"), out_path=out)
+        # yesterday's run on time (04:17 Toronto) made the 14th's list; today's started 9 hours late: the 15th's,
+        # never a list of today's first hours
+        up.build(days=1, now=to_epoch("2026-11-15T09:17:00Z"), conn=store.connect(":memory:"), out_path=out)
+        assert seen == ["2026-11-14"]
         seen.clear()
-        doc = up.build(days=2, now=to_epoch("2026-11-16T18:17:00Z"), conn=store.connect(":memory:"), out_path=out)
-        assert seen == ["2026-11-15", "2026-11-16"]
+        doc = up.build(days=1, now=to_epoch("2026-11-16T18:17:00Z"), conn=store.connect(":memory:"), out_path=out)
+        assert seen == ["2026-11-15"]
         days = {d["day"]: d for d in doc["days"]}
-        assert up.partial(days["2026-11-16"]) and not up.partial(days["2026-11-15"])
-        assert days["2026-11-16"]["counted_at"] == "2026-11-16T13:17:00-05:00"
-        # so late it is nearly the next Toronto day: that day, and the one before counted again in full
+        assert set(days) == {"2026-11-15", "2026-11-14"} and "partial_day" not in doc
+        assert days["2026-11-15"]["counted_at"] == "2026-11-16T13:17:00-05:00"
+        # so late it is nearly the next Toronto day: the 16th is not over, so its list waits for the next run
         seen.clear()
-        up.build(days=2, now=to_epoch("2026-11-18T04:50:00Z"), conn=store.connect(":memory:"), out_path=out)
-        assert seen == ["2026-11-16", "2026-11-17"]
+        up.build(days=1, now=to_epoch("2026-11-17T04:50:00Z"), conn=store.connect(":memory:"), out_path=out)
+        assert seen == ["2026-11-15"]
     # the open list's day is the Toronto day the run is in, whatever the hour
     for at, day in (("2026-11-16T13:17:00Z", "2026-11-16"), ("2026-11-17T04:59:00Z", "2026-11-16"),
                     ("2026-11-17T05:01:00Z", "2026-11-17")):

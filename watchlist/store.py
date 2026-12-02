@@ -119,10 +119,10 @@ CREATE TABLE IF NOT EXISTS open_cards (
     day          TEXT    NOT NULL,
     rank         INTEGER NOT NULL,           -- 1-based place order on the day's list
     story        TEXT    NOT NULL,           -- the card's id
-    place        TEXT    NOT NULL,           -- new step | stays | gone quiet | dated
+    place        TEXT    NOT NULL,           -- new step | deadline | dated (before 3 places: stays, gone quiet)
     label        TEXT    NOT NULL,           -- new | listed | back
     listed_since TEXT    NOT NULL,           -- YYYY-MM-DD the current stay began
-    entered      TEXT,                       -- YYYY-MM-DD it last entered with a new step (the 3-day stay counts from it)
+    entered      TEXT,                       -- YYYY-MM-DD an any-day card entered the list (kept while it stays)
     card         TEXT    NOT NULL,           -- JSON: the card as written to open.json
     PRIMARY KEY (day, story)
 );

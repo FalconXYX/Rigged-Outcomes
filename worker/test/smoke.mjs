@@ -83,6 +83,13 @@ const CID_PREFIX = crypto.randomUUID().replace(/-/g, "");
 /** A condition id unique to this run. */
 const cid = (i) => `0x${CID_PREFIX}${i.toString(16).padStart(32, "0")}`;
 const now = () => Math.floor(Date.now() / 1000);
+/**
+ * The Worker's clock when the suite starts (07:00 Toronto, Nov 28 2026): the adds the suite makes on it are a day
+ * past their 36-hour deadline at the queue's first tick (04:00 Toronto, Dec 1), as the queue's checks expect,
+ * whatever today's date is. A visitor's add is stamped with the Worker's clock; a watch and a job's report with the
+ * real time.
+ */
+const SUITE_AT = Date.parse("2026-11-28T12:00:00Z") / 1000;
 
 // ---------- names this run writes to ----------
 
@@ -130,6 +137,11 @@ async function productionOnly() {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function suite() {
+  // the Worker's clock first, at SUITE_AT: the suite's adds are made on it, so the queue's fixed days below (Dec 1-3
+  // 2026, then March 2027) find them as old as they are written for (queue() puts the clock back before the blobs
+  // and the data files)
+  check("clock: the suite starts on its own clock", (await setClock(SUITE_AT)) >= SUITE_AT);
+
   // ---------- CORS, health, routing ----------
   {
     const pre = await fetch(`${BASE}/api/markers`, {
@@ -386,9 +398,11 @@ async function suite() {
     const pub = await call("GET", `/api/request?cid=${c1}`);
     check("add: failed is recorded", pub.body?.request?.status === "failed" && pub.body.request.done_at > 0, pub.body);
     check("add: ...with its reason", (await call("GET", "/api/job/status", { auth: JOB })).body?.requests?.find((x) => x.condition_id === c1)?.note === "too many trades to add automatically");
-    check("add: a failed one is not handed to the job again", !(await call("GET", "/api/job/work", { auth: JOB })).body?.requests?.some((x) => x.condition_id === c1));
+    const before = await call("GET", "/api/job/work", { auth: JOB });
+    check("add: a failed one is not handed to the job again", !before.body?.requests?.some((x) => x.condition_id === c1));
     const retry = await call("POST", "/api/request", { visitor: "retry", body: { condition_id: c1, token: TOKEN } });
-    check("add: a visitor can add a failed one again: approved once more (201)", retry.status === 201 && retry.body?.request?.status === "approved" && retry.body.request.done_at === null && retry.body.request.decided_at >= pub.body?.request?.done_at, retry.body);
+    // decided again now, on the Worker's clock (the suite's own, SUITE_AT; a job's report stamps done_at in real time)
+    check("add: a visitor can add a failed one again: approved once more (201)", retry.status === 201 && retry.body?.request?.status === "approved" && retry.body.request.done_at === null && retry.body.request.decided_at >= before.body?.now, retry.body);
     check("add: ...its old reason gone, and the job has it again", (await call("GET", "/api/job/status", { auth: JOB })).body?.requests?.find((x) => x.condition_id === c1)?.note === null && (await call("GET", "/api/job/work", { auth: JOB })).body?.requests?.some((x) => x.condition_id === c1));
     const usedRetry = await call("GET", "/api/request?cid=" + c1);
     check("add: ...and it reads as on its way", usedRetry.body?.request?.status === "approved", usedRetry.body);
@@ -595,14 +609,14 @@ async function queue() {
   const stopped = async () => ((await call("GET", "/api/job/status", { auth: JOB })).body?.requests ?? []).filter((x) => x.note === "stopped part way").length;
   check("watchdog: the suite's adds, a day past their deadline, ended with their runs", (await stopped()) === 0);
 
-  // 04:00 Toronto: the daily run, its 15 jobs, its deadline at 09:30, and the main lane woken
+  // 04:00 Toronto: the daily run, its 15 jobs, its deadline at 23:00, and the main lane woken
   await setClock(iso("2026-12-01T09:00:00Z"));
   r = await tick();
   check("tick: 04:00 Toronto makes the daily run", r?.created?.includes("daily:2026-12-01"), r);
   check("watchdog: ...and the next tick fails their requests, 5 a tick", (await stopped()) === 5);
   const d1 = await runOf("daily:2026-12-01");
   check("daily: 15 jobs, all queued", d1?.jobs?.length === 15 && d1.jobs.every((j) => j.state === "queued"), d1?.jobs?.map((j) => j.state));
-  check("daily: its deadline is 09:30 Toronto", d1?.run?.deadline === iso("2026-12-01T14:30:00Z") && d1.run.state === "queued", d1?.run);
+  check("daily: its deadline is 23:00 Toronto", d1?.run?.deadline === iso("2026-12-02T04:00:00Z") && d1.run.state === "queued", d1?.run);
   check("tick: wakes the main lane only", JSON.stringify(r?.woke) === '["main"]', r?.woke);
   check("wake: the main lane's wake-up reaches the step function, signed", signed((await wokeAtLeast("main", 1))[0], "main"));
   check("tick: again at once wakes nothing (back-off)", (await tick())?.woke?.length === 0);
@@ -620,7 +634,7 @@ async function queue() {
     c.status === 200 && begin?.kind === "daily.begin" && begin.id === "daily:2026-12-01|daily.begin|0" && begin.run_kind === "daily" && begin.run_slot === "2026-12-01" && /^[0-9a-f]{32}$/.test(begin.lease_token) && begin.attempt === 0 && Array.isArray(begin.missing),
     c.body,
   );
-  check("claim: the lease is left_s plus 30 s", begin?.lease_until === c.body?.now + 300 && begin.run_deadline === iso("2026-12-01T14:30:00Z"), [begin?.lease_until, c.body?.now]);
+  check("claim: the lease is left_s plus 30 s", begin?.lease_until === c.body?.now + 300 && begin.run_deadline === iso("2026-12-02T04:00:00Z"), [begin?.lease_until, c.body?.now]);
   check("claim: the budget comes with it", JSON.stringify(c.body?.budget) === JSON.stringify({ level: "ok", add_whales_left: 800, open_searches: 300, open_reads: 30, open_out: 60 }), c.body?.budget);
   check("claim: the run is running", (await runOf("daily:2026-12-01"))?.run?.state === "running");
   check("lanes: a claim answers the lane's wake-ups", (await backend())?.lanes?.find((l) => l.lane === "main")?.unanswered === 0);
@@ -701,7 +715,7 @@ async function queue() {
   // past the deadline the jobs that aren't final go, and the finals publish what is there
   const b2 = (await claim("main")).body?.job;
   await complete(b2, "done", { run_meta: { left: 3 } });
-  await setClock(iso("2026-12-02T14:31:00Z"));
+  await setClock(iso("2026-12-03T04:01:00Z")); // 23:01 Toronto, still Dec 2
   await tick();
   const d2 = await runOf("daily:2026-12-02");
   const kinds = Object.fromEntries((d2?.jobs ?? []).map((j) => [j.kind, j]));
@@ -716,7 +730,8 @@ async function queue() {
   await complete(end, "done");
   check("run: finished partial (some jobs cancelled)", (await runOf("daily:2026-12-02"))?.run?.state === "partial");
 
-  // the catch-up, from 10:00, once, as the day's run left stories unread
+  // the catch-up, from 10:00, once, as the day's run left stories unread. The clock goes back to 10:01 of the same
+  // day: the run has finished by then (above), so the catch-up is still made
   await setClock(iso("2026-12-02T15:01:00Z"));
   r = await tick();
   check("catch-up: made from 10:00, the day's run finished with stories left", r?.created?.includes("catchup:2026-12-02"), r);
@@ -862,8 +877,10 @@ async function queue() {
   check("stop_run: the run is cancelled, with its export", st.body?.state === "done" && wrun?.run?.state === "cancelled" && wrun.jobs.find((j) => j.kind === "add.export")?.state === "cancelled", wrun);
 
   // the budget: the step above used 12,000,000 ms of CPU, over 80% of the month's 14,400,000 with the safety
-  // margin and 20 minutes in a day, so the level is stop: nothing is claimed or woken, and a due run is skipped
-  t += 11 * 60;
+  // margin and 20 minutes in a day, so the level is stop: nothing is claimed or woken, and a due run is skipped. The
+  // budget was last worked out at the deadline's tick (23:01, before the clock went back for the catch-up), and a
+  // tick works it out again 10 minutes after that: so 23:12, still the heavy step's day in Toronto
+  t = Math.max(t + 11 * 60, iso("2026-12-03T04:12:00Z"));
   await setClock(t);
   r = await tick();
   const bud = (await backend())?.budget;
@@ -882,8 +899,46 @@ async function queue() {
   r = await tick();
   check("dst: 04:00 summer time is 08:00 UTC", r?.created?.includes("daily:2027-03-15"), r);
   const dst = await runOf("daily:2027-03-15");
-  check("dst: queued, its deadline 09:30 summer time", dst?.run?.state === "queued" && dst.run.deadline === iso("2027-03-15T13:30:00Z"), dst?.run);
+  check("dst: queued, its deadline 23:00 summer time", dst?.run?.state === "queued" && dst.run.deadline === iso("2027-03-16T03:00:00Z"), dst?.run);
   check("budget: a month on it is ok again", (await backend())?.budget?.level === "ok");
+
+  // a step waiting for its model to be free (a `waiting` later: watchlist/steps.py Gate) comes back no sooner than
+  // waiting_min_s (60 s), never pauses its lane (the closed list shares the model lane), and has its own cap
+  // (waiting_max, 150) instead of laters_max (12). On the fresh run's daily.begin, handed back at the end for the
+  // checks below
+  {
+    let wt = iso("2027-03-15T08:01:00Z");
+    await setClock(wt);
+    let wj = (await claim("main")).body?.job;
+    check("waiting: a job of the fresh run is claimed", wj?.kind === "daily.begin" && wj.run_id === "daily:2027-03-15" && wj.laters === 0, wj);
+    const w1 = await complete(wj, "later", { reason: "waiting", run_after: wt + 10, pause_lane_until: wt + 600 });
+    const st1 = await backend();
+    const main1 = st1?.lanes?.find((l) => l.lane === "main");
+    check("waiting: queued again, and its lane is not paused though it asked", w1.body?.state === "queued" && main1?.paused_until <= st1?.now, [w1.body, main1, st1?.now]);
+    await setClock(wt + 50);
+    expect("waiting: not back 50 s on, though it asked for 10 s (204)", await claim("main"), 204);
+    const wrow = async () => (await runOf("daily:2027-03-15"))?.jobs?.find((j) => j.kind === "daily.begin");
+    const r1 = await wrow();
+    check("waiting: counted as a later, not an attempt", r1?.state === "queued" && r1.laters === 1 && r1.attempt === 0, r1);
+    let same = true;
+    while (wj && wj.laters < 12) {
+      wt += 65; // 60 s on, and a few seconds for the clock running on between the calls
+      await setClock(wt);
+      wj = (await claim("main")).body?.job;
+      same &&= wj?.id === "daily:2027-03-15|daily.begin|0";
+      if (wj) await complete(wj, "later", { reason: "waiting", run_after: wt + 10, pause_lane_until: wt + 600 });
+    }
+    check("waiting: back each time a minute on", same && wj?.laters === 12, wj);
+    const r13 = await wrow();
+    check("waiting: 13 waits, past laters_max (12), and still queued", r13?.state === "queued" && r13.laters === 13 && r13.error === null, r13);
+    const st13 = await backend();
+    check("waiting: its lane never paused", st13?.lanes?.find((l) => l.lane === "main")?.paused_until <= st13?.now, st13?.lanes);
+    wt += 65;
+    await setClock(wt);
+    const back = (await claim("main")).body?.job;
+    check("waiting: claimed again once due", back?.id === "daily:2027-03-15|daily.begin|0" && back.laters === 13, back);
+    check("waiting: a partial hands it back at once", (await complete(back, "partial", { cursor: {} })).body?.state === "queued");
+  }
 
   // what never holds a market's scoring back (it is claimed and its checkpoint is 204): a heavy job behind its
   // barrier (the day's open.walk while daily.begin waits), in a paused lane, of a run past its deadline, and an add
@@ -911,7 +966,8 @@ async function queue() {
   expect("background: the day's open.walk, its barrier clear now, holds the scoring back (204)", await claim("add"), 204);
   const pausing = await claim("main");
   const pausedAt = pausing.body?.now;
-  await complete(pausing.body?.job, "later", { reason: "waiting", run_after: pausedAt, pause_lane_until: pausedAt + 600 });
+  // (a later that pauses its lane: any reason but waiting, which never does)
+  await complete(pausing.body?.job, "later", { reason: "model_busy", run_after: pausedAt, pause_lane_until: pausedAt + 600 });
   await notHeld("a heavy job in a paused lane (the main lane, its open.walk ready)");
   await setClock(iso("2027-03-16T08:00:00Z"));
   await notHeld("a heavy job of a run past its deadline (the day before's open.walk)");

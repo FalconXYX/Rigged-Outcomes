@@ -55,8 +55,9 @@ NEAR_CERTAIN_ODDS = 0.99
 
 def near_certain(df):
     """Boolean mask: positions whose average price is >= NEAR_CERTAIN_ODDS
-    (resolution sweeps). Used by whale_selection (and meant for export.py)
-    so every whale count on the site leaves them out the same way."""
+    (resolution sweeps). Used by whale_selection, so every whale count on the
+    site (export.py takes its whales from whale_set too) leaves them out the
+    same way."""
     if "avg_odds" not in df.columns:
         return pd.Series(False, index=df.index)
     return pd.to_numeric(df["avg_odds"], errors="coerce").fillna(0) >= NEAR_CERTAIN_ODDS
@@ -66,8 +67,7 @@ def whale_selection(df, threshold):
     """(whales, sweeps, exits): boolean masks over a clean frame that carries
     is_winner. whales = winning-outcome BUY positions >= threshold below
     NEAR_CERTAIN_ODDS; sweeps = the near-certain ones left out; exits = the
-    winning-outcome SELL rows >= threshold left out (see the module doc).
-    export.py should select its timeline whales with this too."""
+    winning-outcome SELL rows >= threshold left out (see the module doc)."""
     big_winner = df["is_winner"].astype(bool) & (pd.to_numeric(df["dollar_amount"], errors="coerce") >= threshold)
     if "side" in df.columns:
         buys = df["side"].astype(str).str.strip().str.upper() == "BUY"
@@ -82,6 +82,24 @@ def whale_threshold(total_volume):
     """clamp(0.1% of the market's volume, $1 000, $5 000)."""
     threshold = min(5000.0, 0.001 * float(total_volume))
     return 1000.0 if threshold < 1000 else threshold
+
+
+def winner_mask(df, correct_outcome):
+    """Boolean mask of a clean frame's positions on the winning side: the outcome named correct_outcome (any case),
+    else the rows whose win_status is WIN."""
+    if correct_outcome and "outcome" in df.columns:
+        return df["outcome"].astype(str).str.lower() == str(correct_outcome).lower()
+    return df["win_status"] == "WIN"
+
+
+def whale_set(df, threshold, highlighted):
+    """(mask, sweeps, exits) over a clean frame that carries is_winner: the market's whales, whale_selection's
+    positions plus every position of a highlightedUsers wallet (hand-picked wallets are always scored), and the
+    near-certain and SELL rows whale_selection left out. The one whale set of a market: select_whales scores these
+    positions, and export.py's timeline plots exactly these and shows their scores on the traders panel, so the
+    main page's whale count, the Timeline tab's and the Flagged traders tab's are one number."""
+    whales, sweeps, exits = whale_selection(df, threshold)
+    return whales | df["user_id"].isin(highlighted), sweeps, exits
 
 # _insiders.csv schema (export.py reads every one of these; the header is
 # written even when a market has no whale, so a small market never breaks
@@ -204,17 +222,10 @@ def select_whales(m, df, quiet=False):
 
     correct_outcome = m.get("correct_outcome")
     check_correct_outcome(df, correct_outcome, m["name"])
-    if correct_outcome and "outcome" in df.columns:
-        winner_mask = df["outcome"].astype(str).str.lower() == correct_outcome.lower()
-    else:
-        winner_mask = df["win_status"] == "WIN"
+    df["is_winner"] = winner_mask(df, correct_outcome)
+    mask, sweeps, exits = whale_set(df, threshold, highlighted)
 
-    df["is_winner"] = winner_mask
-    whale_mask, sweeps, exits = whale_selection(df, threshold)
-
-    hi_mask = df["user_id"].isin(highlighted)  # hand-picked wallets are always scored
-
-    whales = df[whale_mask | hi_mask].copy()
+    whales = df[mask].copy()
 
     if not quiet:
         if sweeps.any():

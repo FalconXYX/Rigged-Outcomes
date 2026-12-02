@@ -82,6 +82,14 @@ Gemini (verified 2026-11-10, see ../memory note on the key):
   403 (key refused) stops the run. Client.busy (Busy) counts a client's busy
   answers in a row: the callers that ask again (opennow.ask, the judge)
   pause 5-10 minutes after BUSY_STREAK of them, from a request's second try.
+  stats["busy"] counts every busy failure (a timeout, a network error, 408,
+  a 429 that is not the daily quota, a 5xx). A client made with
+  wait_after_last=False skips the wait after a model's last try (a gated
+  step's client: it leaves the story and waits outside the step instead).
+  Client.probe() sends PROBE_PROMPT once, with no retry and no wait, and
+  says whether the model is free now (an answer within PROBE_TIMEOUT_S),
+  busy, or unavailable (quota, refused, gone, error): watchlist.steps.Gate
+  makes one before an Open now step's first request. It carries no data.
 
 Cache: the store's ai_labels table, keyed by (market id, sha1 of the
 normalised rules). A changed rules text gets a new label; an unchanged one
@@ -99,6 +107,7 @@ Public API:
   apply_exclusions(groups, labels)  -> (kept_groups, [(market, label)])
   is_excluded(label) / EXCLUDED_TYPES / TYPES / REVEAL_KINDS / LABEL_REVEAL_KINDS
   Client(models=MODELS).generate(prompt, schema=None) -> (text, model, payload)
+  Client(...).probe() -> {"model", "result", "status", "seconds", "retry_after", "why"}
   validate(answer, rules, end_ts, today) / normalise / quote_in_rules /
   quote_long_enough / mentions_date / fallback_clause / date_only_in_fallback /
   rules_text / rules_sha1 / output_text / parse_json / build_prompt
@@ -133,6 +142,8 @@ URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-flash-latest",
           "gemini-3.8-flash")
 TIMEOUT = 120
+PROBE_PROMPT = "Reply with the word ok."   # a gated step's check that its model is free (steps.Gate): no market data
+PROBE_TIMEOUT_S = 30                       # no answer within this counts as busy
 RETRIES_PER_MODEL = 4       # attempts on one model for 429 / 5xx / network errors
 MAX_BACKOFF = 60.0
 MIN_INTERVAL = 4.2          # seconds between request starts, across threads: the free tier allows
@@ -386,10 +397,14 @@ class Client:
     the threads using this client). `stats` counts what happened (for run
     reports): requests (HTTP attempts), answered (by model), retries,
     timeouts, fallbacks, refused (requests a plain 4xx turned down), errors
-    (last few), seconds spent waiting on answers."""
+    (last few), seconds spent waiting on answers, busy (busy failures:
+    timeouts, network errors, 408, a 429 that is not the daily quota, 5xx)
+    and probes (probe() requests, not counted in requests).
+    wait_after_last=False: no wait after a model's last try (a gated step's
+    client, which waits outside the step instead)."""
 
     def __init__(self, models=MODELS, timeout=TIMEOUT, retries=RETRIES_PER_MODEL, min_interval=MIN_INTERVAL,
-                 temperature=TEMPERATURE, session=None, sleep=time.sleep):
+                 temperature=TEMPERATURE, session=None, sleep=time.sleep, wait_after_last=True):
         self.models = tuple(models)
         self.timeout = timeout
         self.retries = retries
@@ -397,12 +412,13 @@ class Client:
         self.temperature = temperature
         self.session = session or requests.Session()
         self.sleep = sleep
+        self.wait_after_last = wait_after_last
         self.skip = set()             # models given up on for this process
         self.busy = Busy()            # its busy answers in a row (the callers' waits between tries)
         self._lock = threading.Lock()
         self._next_start = 0.0
         self.stats = {"requests": 0, "answered": Counter(), "retries": 0, "timeouts": 0, "fallbacks": 0,
-                      "refused": 0, "errors": [], "seconds": 0.0}
+                      "refused": 0, "errors": [], "seconds": 0.0, "busy": 0, "probes": 0}
 
     def _space(self):
         with self._lock:
@@ -455,12 +471,15 @@ class Client:
                     with self._lock:
                         self.stats["seconds"] += time.monotonic() - t0
                     last = GeminiError(f"{model}: no answer within {self.timeout} s", model=model)
+                    self._note("busy")
                     self._note("timeouts", str(last))
                     break                                  # a slow model stays slow: next model
                 except requests.RequestException as e:
                     last = GeminiError(f"{model}: {type(e).__name__}: {e}", model=model)
+                    self._note("busy")                     # counted before the wait, which the deadline may cut
                     self._note("retries", str(last))
-                    step_sleep(min(MAX_BACKOFF, 2.0 * 2 ** attempt), "a retry of the model", self.sleep)
+                    if self.wait_after_last or attempt + 1 < self.retries:
+                        step_sleep(min(MAX_BACKOFF, 2.0 * 2 ** attempt), "a retry of the model", self.sleep)
                     continue
                 with self._lock:
                     self.stats["seconds"] += time.monotonic() - t0
@@ -488,14 +507,69 @@ class Client:
                         _report_gone(model, status, msg)
                     break
                 if status in (408, 429) or status >= 500:
+                    self._note("busy")                     # counted before the wait, which the deadline may cut
                     self._note("retries", str(last))
-                    step_sleep(_retry_after(resp, attempt), "a retry of the model", self.sleep)
+                    if self.wait_after_last or attempt + 1 < self.retries:
+                        step_sleep(_retry_after(resp, attempt), "a retry of the model", self.sleep)
                     continue
                 # any other 4xx: this request is refused, not this model. Skipping the model would send
                 # every later batch down the slower fallbacks; the caller splits the batch instead.
                 self._note("refused", str(last))
                 raise GeminiError(str(last), status=status, model=model, refused=True)
         raise last or GeminiError("no model left to try (all skipped)")
+
+    def probe(self):
+        """Whether the client's model is free now (watchlist.steps.Gate): one request of PROBE_PROMPT, no retry and no
+        sleep; never raises GeminiError (the step's deadline may still raise OutOfTime). Returns {"model", "result",
+        "status", "seconds", "retry_after", "why"}, result one of:
+          free     any HTTP 200 within PROBE_TIMEOUT_S (an unusable body too: the model is serving)
+          busy     no answer within PROBE_TIMEOUT_S, a network error, HTTP 408, a 429 that is not the daily quota, a 5xx
+          quota    a 429 that says per day (_DAILY_QUOTA)
+          refused  401 / 403, or no key (GeminiError(config=True) from api_key())
+          gone     404, or a 400 matching _MODEL_GONE (reported once with _report_gone, as generate does)
+          error    any other 4xx
+        why: the error message, scrubbed (_scrub), at most 120 characters; the key is only ever in the header.
+        The model is the first one not in skip (models[0] when every one is). No key: no request is sent."""
+        model = next((m for m in self.models if m not in self.skip), self.models[0])
+
+        def got(result, status=None, seconds=0.0, retry_after=None, why=None):
+            return {"model": model, "result": result, "status": status, "seconds": round(seconds, 1),
+                    "retry_after": retry_after, "why": None if why is None else _scrub(why)[:120]}
+        try:
+            key = api_key()
+        except GeminiError as e:
+            return got("refused", why=str(e))
+        self._space()
+        with self._lock:
+            self.stats["probes"] += 1
+        timeout = clamp_timeout(PROBE_TIMEOUT_S, f"a probe of {model}", floor=5)
+        t0 = time.monotonic()
+        try:
+            resp = self.session.post(URL, json=self.body(model, PROBE_PROMPT), headers={"x-goog-api-key": key},
+                                     timeout=timeout)
+        except requests.Timeout:
+            return got("busy", seconds=time.monotonic() - t0, why=f"no answer within {timeout:.0f} s")
+        except requests.RequestException as e:
+            return got("busy", seconds=time.monotonic() - t0, why=f"{type(e).__name__}: {e}")
+        seconds = time.monotonic() - t0
+        status = resp.status_code
+        wait = str((getattr(resp, "headers", None) or {}).get("Retry-After") or "").strip()
+        retry_after = float(wait) if re.fullmatch(r"\d+(\.\d+)?", wait) else None
+        if status == 200:
+            return got("free", status, seconds, retry_after)
+        msg = _error_text(resp)
+        if status == 429 and _DAILY_QUOTA.search(msg):
+            result = "quota"
+        elif status in (408, 429) or status >= 500:
+            result = "busy"
+        elif status in (401, 403):
+            result = "refused"
+        elif status == 404 or (status == 400 and _MODEL_GONE.search(msg)):
+            result = "gone"
+            _report_gone(model, status, msg)
+        else:
+            result = "error"
+        return got(result, status, seconds, retry_after, msg)
 
     def report(self):
         s = dict(self.stats)

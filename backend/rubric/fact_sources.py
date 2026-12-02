@@ -73,17 +73,24 @@ def _flags(prior, conc, first_x=None, percent=None):
 
 
 def from_frames(entry, raw, clean, ins, news=None):
-    """wallet_facts.Market of a markets.json-style entry ({name, slug, correct_outcome, importantDates?}) from its
-    fills (raw-CSV rows as a frame: polymarket_trades.format_row's columns), its clean frame and its insiders
-    frame: the whales are the insiders rows (the site's set), each joined to its clean row by wallet and first
-    trade."""
+    """wallet_facts.Market of a markets.json-style entry ({name, slug, correct_outcome, highlightedUsers?,
+    importantDates?}) from its fills (raw-CSV rows as a frame: polymarket_trades.format_row's columns), its clean
+    frame and its insiders frame: the whales are the market's whales as its page shows them (export.scored_rows:
+    scrape_insiders.whale_set's positions, each with its insiders row, in the insiders file's order), each joined
+    to its clean row by wallet and first trade. The rows an insiders file scored under an older whale rule (the 7
+    original markets' SELL exits and near-certain buys) are left out: not scored, and not counted as another
+    whale. Raises ValueError when a whale has no insiders row (export.scored_rows)."""
+    from pipeline import export
+    rows = None
+    if "user_id" in ins.columns and len(ins):
+        rows = export.scored_rows(export.prepare_market(entry, df=clean), ins)
     eoa = {}
     if "eoa_address" in clean.columns:
         for u, e in zip(clean["user_id"].astype(str).str.lower(), clean["eoa_address"]):
             if isinstance(e, str) and e.strip():
                 eoa.setdefault(u, e.strip().lower())
     whales = []
-    for r in ins.to_dict("records"):
+    for r in ([] if rows is None else rows.to_dict("records")):
         u = str(r["user_id"]).lower()
         whales.append({"wallet": eoa.get(u, u), "user_id": u, "first_trade": str(r["target_trade_time"]),
                        "first_buy_ts": _epoch(r["target_trade_time"]),

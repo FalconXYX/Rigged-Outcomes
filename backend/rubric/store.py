@@ -11,8 +11,9 @@ The rubric's results in the site's database (watchlist.blobs), next to each mark
                                  with the page part), saved with backend.site.put_market: page, record, index
   page_part(c, name)             the saved page part, or None (backend.site passes it whenever it rebuilds a page,
                                  so a rebuild keeps the scores)
-  merge_page(page, result, rubric)  a page from the API with a scored result attached, matched by wallet and
-                                 order (the local `pages` command; the backend rebuilds from the record instead)
+  merge_page(page, result, rubric)  a page from the API with a scored result attached, each row the score of its
+                                 own position (the local `pages` command; the backend rebuilds from the record
+                                 instead)
 """
 from backend.rubric import pipeline
 
@@ -91,23 +92,45 @@ def publish_page(c, name, part, now=None, by="vercel"):
     return site.put_market(c, entry, index, page, data, cid, now=now, by=by, added_at=added_at)
 
 
+def _same_stake(whale, position):
+    """Whether a scored whale's stake (its facts' position_usd, to the cent) is a page row's (position, to 4 dp);
+    a whale whose facts have no stake matches any."""
+    stake = (whale.get("facts") or {}).get("position_usd")
+    return stake is None or position is None or abs(float(stake) - float(position)) < 0.006
+
+
 def merge_page(page, result, rubric):
-    """A copy of a market page (export.py's shape) with traders.rubric and each scored row's spectrum: rows are
-    matched to the result's whales by wallet, in order (a page lists its rows in the insiders file's order, as
-    the facts files do). Returns (page, matched rows)."""
+    """A copy of a market page (export.py's shape) with traders.rubric and each scored row's spectrum. Each row
+    gets the score of its own position, the one export.build_traders gives it by "<wallet>@<first trade>" when the
+    backend builds the page, never just the next score of its wallet: a page leaves out the positions that are not
+    its market's whales (export.scored_rows), and a stored result can still score some (the 7 original markets'
+    insiders files, and so their facts, also hold SELL exits and near-certain buys). Of its wallet's scored
+    whales not given out yet, a row takes those with its stake, and of these the first whose first trade is a
+    whale of the page's timeline (export.page_time), else the first. Returns (page, matched rows)."""
     import copy
+    from collections import Counter
+
+    from pipeline import export
     page = copy.deepcopy(page)
     traders = (page.get("traders") or {}).get("traders") or []
+    dots = Counter((str(w["id"]).lower(), int(w["t"])) for w in (page.get("timeline") or {}).get("whales") or [])
     by_wallet = {}
     for w in result["whales"]:
         by_wallet.setdefault(str(w["user_id"]).lower(), []).append(w)
     matched = 0
     for t in traders:
         t.pop("spectrum", None)
-        queue = by_wallet.get(str(t["id"]).lower())
-        if not queue:
+        wallet = str(t["id"]).lower()
+        queue = by_wallet.get(wallet) or []
+        same = [i for i, w in enumerate(queue) if _same_stake(w, t.get("position"))]
+        if not same:
             continue
-        w = queue.pop(0)
+        key = {i: (wallet, export.page_time(queue[i]["first_buy"]) if queue[i].get("first_buy") else None)
+               for i in same}
+        i = next((i for i in same if dots[key[i]] > 0), same[0])
+        if dots[key[i]] > 0:
+            dots[key[i]] -= 1
+        w = queue.pop(i)
         fields = pipeline.trader_fields(w, rubric)
         if fields is not None:
             t["spectrum"] = fields

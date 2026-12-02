@@ -3,9 +3,10 @@ import { calDate, fmtDayAt, fmtInt, torontoDay } from "../../lib/format";
 import { openSheet, setQuery } from "../../lib/router";
 
 // What the Watchlist page's two sections share: times in words, the icons,
-// the cards' columns, the cards' "Details" button, the details panel that
-// opens under a card's row, and the panel's plain list of headlines (folded
-// when long). Every day and time is read on Toronto's clock (lib/format.ts).
+// the cards' columns, a short row's fill cells, the cards' "Details" button,
+// the details panel that opens under a card's row, and the panel's plain
+// list of headlines (folded when long). Every day and time is read on
+// Toronto's clock (lib/format.ts).
 
 export const ms = (iso: string) => Date.parse(iso);
 export const DAY_MS = 864e5;
@@ -35,8 +36,31 @@ export const Cross = () => (
   </svg>
 );
 
-/** Columns for a row of cards: its count, at least 3 (one card never stretches across the page), at most 5. */
-export const colsFor = (n: number) => Math.max(3, Math.min(n, 5));
+/**
+ * Columns in a row of cards: 3, a whole list (the grid's in watchlist.css is the same number), and the most
+ * either section shows: a longer list (one published before the cap, or an older copy kept in a browser) shows
+ * its first 3. A short row keeps its columns, so one card never stretches across the page.
+ */
+export const COLS = 3;
+
+/**
+ * A short row's empty columns: dashed, the first saying why in words ("Only 2 markets qualify today.").
+ * Narrower screens hide them and show the same words under the cards instead (FewNote).
+ */
+export function FillCells({ n, why }: { n: number; why: string }) {
+  return (
+    <>
+      {Array.from({ length: Math.max(0, COLS - n) }, (_, i) => (
+        <div key={`fill-${i}`} className="wl-fill" aria-hidden={i > 0 || undefined}>
+          {i === 0 && <p>{why}</p>}
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** The fill cells' words under a short row, on screens too narrow for its empty columns. */
+export const FewNote = ({ why }: { why: string }) => <p className="wl-few">{why}</p>;
 
 /** The id of a card's details panel, from its `?open=` key. */
 export const panelId = (key: string) => `wl-panel-${key}`;

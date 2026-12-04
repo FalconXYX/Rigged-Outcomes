@@ -11,15 +11,17 @@ import { Pipeline } from "./home/Pipeline";
 import { useReveal } from "./home/useReveal";
 import { useFlip } from "./home/useFlip";
 import {
-  DEFAULT_SORT,
+  DEFAULT_VIEW,
   RESOLVED_OPTIONS,
   SORT_OPTIONS,
   filterMarkets,
   isDefaultView,
-  parseFlagged,
-  parseResolved,
-  parseSort,
+  readSavedView,
+  saveView,
   sortMarkets,
+  viewFrom,
+  viewQuery,
+  type HomeView,
   type MarketFilters,
   type ResolvedFilter,
   type SortKey,
@@ -216,12 +218,13 @@ export function Home({ index }: { index: Async<MarketIndex> }) {
   }, [markets]);
 
   const query = useQuery();
-  const sort = parseSort(query.sort);
-  const filters = useMemo<MarketFilters>(
-    () => ({ resolved: parseResolved(query.resolved), flagged: parseFlagged(query.flagged) }),
-    [query.resolved, query.flagged],
-  );
+  // Read as home mounts, so a saved sort is the first order drawn.
+  const [saved, setSaved] = useState(readSavedView);
+  const { sort, resolved, flagged } = viewFrom(query, saved);
+  const filters = useMemo<MarketFilters>(() => ({ resolved, flagged }), [resolved, flagged]);
   const active = !isDefaultView(sort, filters);
+  // The address carries a sort or filter itself (a shared link, or Back to a changed view).
+  const linked = query.sort != null || query.resolved != null || query.flagged != null;
   const ordered = useMemo(
     () => (markets ? sortMarkets(filterMarkets(markets, filters), sort) : null),
     [markets, sort, filters],
@@ -229,32 +232,24 @@ export function Home({ index }: { index: Async<MarketIndex> }) {
   const orderKey = ordered ? ordered.map((m) => m.name).join("|") : "";
   const { register, snapshot } = useFlip(orderKey);
 
+  // Every change shows the whole view: saved as the visitor's choice (the default view forgets it) and written to the address.
+  const show = useCallback(
+    (next: HomeView) => {
+      snapshot();
+      setSaved(saveView(next));
+      setQuery(viewQuery(next));
+    },
+    [snapshot],
+  );
   const changeSort = useCallback(
     (s: SortKey) => {
-      if (s === sort) return;
-      snapshot();
-      setQuery({ sort: s === DEFAULT_SORT ? null : s });
+      if (s !== sort) show({ sort: s, ...filters });
     },
-    [sort, snapshot],
+    [sort, filters, show],
   );
-  const changeResolved = useCallback(
-    (r: ResolvedFilter) => {
-      snapshot();
-      setQuery({ resolved: r === "any" ? null : r });
-    },
-    [snapshot],
-  );
-  const changeFlagged = useCallback(
-    (v: boolean) => {
-      snapshot();
-      setQuery({ flagged: v ? "1" : null });
-    },
-    [snapshot],
-  );
-  const clearTools = useCallback(() => {
-    snapshot();
-    setQuery({ sort: null, resolved: null, flagged: null });
-  }, [snapshot]);
+  const changeResolved = useCallback((r: ResolvedFilter) => show({ sort, ...filters, resolved: r }), [sort, filters, show]);
+  const changeFlagged = useCallback((v: boolean) => show({ sort, ...filters, flagged: v }), [sort, filters, show]);
+  const clearTools = useCallback(() => show(DEFAULT_VIEW), [show]);
 
   return (
     <div className={`home${intro ? "" : " no-intro"}`}>
@@ -274,7 +269,14 @@ export function Home({ index }: { index: Async<MarketIndex> }) {
             <Legend items={PREVIEW_KEY} />
           </div>
         </div>
-        <Toolbar label="Sort & filter" active={active} onClear={clearTools} aria-label="Sort and filter markets">
+        {/* A view from the saved choice alone starts closed; its dot still shows. */}
+        <Toolbar
+          label="Sort & filter"
+          active={active}
+          defaultOpen={active && linked}
+          onClear={clearTools}
+          aria-label="Sort and filter markets"
+        >
           <ToolbarGroup label="Sort">
             <Segmented value={sort} options={SORT_OPTIONS} onChange={changeSort} label="Sort markets by" />
           </ToolbarGroup>

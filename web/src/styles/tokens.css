@@ -61,7 +61,7 @@
   --c-odds: #cf203e;
   --c-highlight: #e8730c;
   --c-new: #7c5cd6;
-  --c-notable: #6b7a90;
+  --c-notable: #68778d; /* white tile labels sit on it: 4.55:1 */
   --c-normal: var(--c-whale);
   --c-concentration: var(--c-highlight);
   --c-critical: var(--c-odds);

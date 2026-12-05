@@ -31,6 +31,7 @@ export function SiteFooter() {
             <a className="footer-link footer-gh" href={REPO_URL} target="_blank" rel="noopener noreferrer">
               <GitHubIcon size={13} />
               GitHub
+              <span className="visually-hidden"> (opens in a new tab)</span>
             </a>
           </span>
         </div>

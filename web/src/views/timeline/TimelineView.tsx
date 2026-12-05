@@ -2,8 +2,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent } from "react";
 import * as d3 from "d3";
 import type { MarketData } from "../../types";
-import { Legend, Segmented, Select, StatTile, Switch, type LegendItem } from "../../components/ui";
+import { DataTable, Legend, Segmented, Select, StatTile, Switch, type LegendItem } from "../../components/ui";
 import { fmtInt, fmtPct, fmtT, fmtUSD } from "../../lib/format";
+import { fmtOdds } from "./WhaleCard";
 import { prefersReducedMotion } from "../../lib/useSize";
 import { useQuery } from "../../lib/router";
 import { computeTimelineStats } from "./stats";
@@ -291,6 +292,42 @@ function TimelineInner({
     else setToggles((t) => ({ ...t, [key as Exclude<SeriesKey, "odds">]: !t[key as Exclude<SeriesKey, "odds">] }));
   };
 
+  /* ── the chart for screen readers: the odds and events in words, every whale position as a row ── */
+  const dataTable = useMemo(() => {
+    const { pct } = tl.odds;
+    const rows = [...tl.whales]
+      .sort((a, b) => a.t - b.t)
+      .map((w, i) => ({
+        key: `${w.id}-${i}`,
+        cells: [w.label ?? w.id, fmtT(w.t), fmtUSD(w.dollar), fmtOdds(w.odds), fmtUSD(w.profit), w.hedged ? `${w.outcome}, hedged` : w.outcome],
+      }));
+    return (
+      <DataTable
+        caption={`Whale positions, earliest first (${fmtInt(rows.length)})`}
+        summary={
+          <>
+            {pct.length > 1 && (
+              <p>
+                Odds moved from {fmtPct(pct[0], 0)} to {fmtPct(pct[pct.length - 1], 0)}. Total volume {fmtUSD(tl.totalVolume)}.
+              </p>
+            )}
+            {tl.events.length > 0 && (
+              <ul aria-label="Events">
+                {tl.events.map((e, i) => (
+                  <li key={i}>
+                    {fmtT(e.t)}: {e.label}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        }
+        columns={["Wallet", "First trade", "Bet", "Odds", "Net profit", "Outcome"]}
+        rows={rows}
+      />
+    );
+  }, [tl]);
+
   const coarse = useMedia("(hover: none)");
   // The one hint for the chart. Times say ET where they are read (tooltips,
   // the replay clock, the caption), so there is no "All times Eastern" line.
@@ -363,6 +400,7 @@ function TimelineInner({
           onReset={resetZoom}
           replay={replay}
         />
+        {dataTable}
       </div>
 
       <div className="tl-stats">
@@ -391,7 +429,7 @@ function TimelineInner({
               <StatTile label="Whale share" value={<span className="tabular">{fmtPct(stats.whaleSharePct)}</span>} hint="Whale volume ÷ total volume" />
               <StatTile label="Whale winnings" value={<span className="tabular">{fmtUSD(stats.whaleWinnings)}</span>} hint="Net profit taken home by whales" />
               <StatTile
-                label="Whale win / vol"
+                label="Whale share of winnings"
                 value={<span className="tabular">{fmtPct(stats.whaleWinPct)}</span>}
                 hint="Whale winnings ÷ net profit of every winning position"
               />

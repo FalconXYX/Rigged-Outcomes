@@ -101,6 +101,12 @@ BUSY_WAIT = (30, 45)
 # so a shorter wait does; one story per request, 20-90 s an answer.
 STEP_MODEL = "gemma-4-31b-it"
 STEP_BUSY_WAIT = (20, 35)
+# The step reading's model while Gemma is busy (Gemma stays the first choice: every claim checks it first). Gemma
+# answered 503 "high demand" from 04:00 to past 06:00 and from 10:00 to 12:00 on Dec 2 and 3, 2026, so the readings
+# gave up and the list was made without them. This one is free on the same key through the Interactions API, with
+# an allowance of its own (not OPEN_MODEL's), and a Gemini model, so Gemma's busy spells are not its own: on
+# 2026-12-04 it answered the probe in 1.9 s and a one-headline step reading on STEP_SCHEMA in 4 s.
+STEP_FALLBACK_MODEL = "gemini-3.1-flash-lite"
 
 
 # ── 1. embargoed releases (both lists, before any model call) ────────────────

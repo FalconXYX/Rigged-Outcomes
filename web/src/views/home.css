@@ -62,7 +62,7 @@
 
 .markets {
   padding-bottom: var(--sp-6);
-  scroll-margin-top: calc(var(--header-h) + 12px); /* "Explore markets" lands under the header */
+  scroll-margin-top: 4px; /* "Explore markets" lands under the header (with the page's scroll-padding-top) */
 }
 
 /* The title takes focus after "Explore markets"; it is not a control. */
@@ -291,6 +291,9 @@
 .mc-act-alt {
   position: relative;
   z-index: 2; /* above the stretched title link */
+  /* a 24px-tall target inside the card-wide title link, the text where it was */
+  padding-block: 4px;
+  margin-block: -4px;
 }
 
 .market-card:hover:not(:has(.mc-act-alt:hover)) .mc-act:not(.mc-act-alt),

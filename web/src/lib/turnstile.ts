@@ -11,7 +11,7 @@ const SILENT_MS = 20_000;
 const INTERACTIVE_MS = 120_000;
 const LOAD_MS = 15_000;
 
-export type BotAction = "marker" | "watch" | "request";
+export type BotAction = "marker" | "watch" | "unwatch" | "request";
 
 /** "bot_script": the script could not load (blocked or offline); "bot_check": the check did not pass */
 export class BotError extends Error {

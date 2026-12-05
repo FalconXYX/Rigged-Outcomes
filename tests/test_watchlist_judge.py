@@ -55,6 +55,18 @@ def test_parse_rss():
     assert news.parse("") == [] and news.parse(None) == []
 
 
+def test_a_headline_keeps_only_an_https_link():
+    # the lists publish a headline's link as it is (the page opens it): only an https:// one is kept, from the feed
+    # on (the security review of 2026-12-04); the headline itself stays, with "" for a link
+    hs = news.parse(RSS.replace("https://news.google.com/x", "javascript:alert(1)"))
+    assert [h["url"] for h in hs] == ["https://news.google.com/rss/articles/abc", ""]
+    assert hs[1]["title"] == "Banxico & the peso: what's next"
+    for url, kept in ((" https://a.example/b ", "https://a.example/b"), ("HTTPS://a.example/b", "HTTPS://a.example/b"),
+                      ("http://a.example/b", ""), ("data:text/html,x", ""), ("javascript:x", ""), ("//a.example", ""),
+                      ("https://", ""), ("", ""), (None, "")):
+        assert news.https_url(url) == kept, url
+
+
 def test_an_answer_that_is_not_a_feed_is_an_error():
     """A refusing Google answers 200 with a consent or captcha page: that is a failed search, never "no news"."""
     class Session:
@@ -400,6 +412,80 @@ def test_prompt_closed_check_6():
     assert judge.JUDGE_MODELS == ("gemini-3-flash-preview", "gemini-3.5-flash-lite")
     assert "{" not in p and "}" not in p                                        # the f-string left nothing unfilled
     assert "search query" not in p                                              # FakeClient tells the prompts apart by it
+
+
+def test_the_summary_is_the_known_facts_with_no_date():
+    # 2026-12-04: the weak cases' summaries said what the headlines did not show (", but no report was found in the
+    # provided headlines."; the card cut it mid-sentence), and the pardon card's "on December 3, 2026" (the UTC day)
+    # sat beside "Closed Dec 2" (Toronto's). The prompt asks for a short sentence of facts with no date and nothing
+    # about the headlines; the code keeps what came before such words and leaves a day out
+    p = judge.JUDGE_PROMPT
+    assert f"one short plain sentence of at most {judge.WHAT_WORDS} words stating the outcome as a fact" in p
+    assert "Write no date or time (the page shows when the news came out)" in p
+    assert "nothing about what the headlines do or do not show" in p and "leave public_at empty" in p
+    for gone in ("say no report was found", "and that no report was found", "the day it first became public"):
+        assert gone not in p, gone
+    same = None
+    for said, shown in (
+            ('The market resolved to "Yes", indicating a military strike occurred on November 29, but no report was '
+             'found in the provided headlines.', 'The market resolved to "Yes", indicating a military strike occurred.'),
+            ('The market resolved to "Yes," meaning Donald Trump met with Elon Musk, but no report of the actual '
+             'meeting was found.', 'The market resolved to "Yes," meaning Donald Trump met with Elon Musk.'),
+            ("Russia targeted Kyiv on November 6, 2026, but no report was found in the provided headlines.",
+             "Russia targeted Kyiv."),
+            ("Donald Trump issued a posthumous pardon to boxing legend Joe Louis on December 3, 2026.",
+             "Donald Trump issued a posthumous pardon to boxing legend Joe Louis."),
+            ("S&P Global announced on December 1 that Rocket Companies would be added to the S&P 500 index.",
+             "S&P Global announced that Rocket Companies would be added to the S&P 500 index."),
+            ("Reports on November 24, 2026 revealed Jensen Huang confessed to additional affairs.",
+             "Reports revealed Jensen Huang confessed to additional affairs."),
+            ("Trump, on Dec. 3, pardoned Joe Louis.", "Trump pardoned Joe Louis."),
+            ("It resolved Yes; no report was found.", "It resolved Yes."),
+            ("Acme agreed to buy Globex. No headline reports when it was announced.", "Acme agreed to buy Globex."),
+            # as written: a range of days, a day with no "on", facts with no such words, nothing else left
+            ("Israel struck Lebanon on November 29 and November 30.", same),
+            ("A U.S. military strike killed six people on a suspected drug boat in the Caribbean.", same),
+            ("The December 3 announcement named a new chief.", same),
+            ("No report was found.", same)):
+        assert judge.facts_only(said) == (shown or said), (said, judge.facts_only(said))
+    # normalise keeps what the model said for no_report: no public_at, or one that names no headline, is no report
+    c = judge.normalise({"verdict": "weak", "what_happened": "It resolved Yes; no report was found.", "public_at": ""})
+    assert c["what_happened"] == "It resolved Yes." and c["said_no_report"] and judge.no_report(c)
+    c = judge.normalise({"verdict": "potential case", "what_happened": "It resolved Yes; no report was found.",
+                         "public_at": "2026-11-05T21:00:00Z", "who_knew_first": "the board"})
+    assert judge.no_report(dict(c, headlines=[])) and judge.settle(dict(c, headlines=[]))["verdict"] == "weak"
+    c = judge.normalise({"verdict": "potential case", "what_happened": "Banxico cut by surprise.",
+                         "public_at": "2026-11-05T20:12:04Z"})
+    assert "said_no_report" not in c
+
+
+def test_the_models_words_are_capped_at_a_sentences_end():
+    # the security review (2026-12-04): the model's words are published, so each field has a cap its prompt states,
+    # and a longer answer is cut only at a sentence's end, never inside a word or a sentence (item 2's bug)
+    p = judge.JUDGE_PROMPT
+    assert f"a few words, at most {judge.WHO_WORDS}, naming the small group" in p
+    assert f"one or two short plain sentences, at most {judge.REASON_WORDS} words in all" in p
+    assert (judge.WHAT_CHARS, judge.WHO_CHARS, judge.REASON_CHARS) == (120, 80, 300)
+    # sentences end at a mark before a space, never at an initial or an abbreviation
+    assert judge.sentences_of("A U.S. strike hit it. Dr. Who said so on Dec. 3. Then") == [
+        "A U.S. strike hit it.", "Dr. Who said so on Dec. 3.", "Then"]
+    reason = "The U.S. Navy's command planned it. Dr. Smith confirmed it at the briefing. " + "It was a long day. " * 30
+    c = judge.normalise({"verdict": "weak", "what_happened": "Acme bought Globex.", "reason": reason,
+                         "who_knew_first": "the U.S. Navy's command"})
+    assert len(c["reason"]) <= judge.REASON_CHARS and c["reason"].endswith("It was a long day."), c["reason"]
+    assert c["reason"].startswith("The U.S. Navy's command planned it. Dr. Smith confirmed it at the briefing.")
+    assert c["what_happened"] == "Acme bought Globex." and c["who_knew_first"] == "the U.S. Navy's command"
+    two = "Acme agreed to buy Globex for its chips unit after months of talks. " * 2
+    assert judge.whole_sentences(two, judge.WHAT_CHARS) == two.split(". ")[0] + "."
+    # one sentence over its cap is kept whole (up to twice the cap), never cut; a runaway answer is unusable: the
+    # market is judged again at the next run, as one with no verdict
+    long_one = "Acme " + "and Globex " * 10 + "agreed to merge."
+    assert judge.WHAT_CHARS < len(long_one) <= 2 * judge.WHAT_CHARS and judge.whole_sentences(long_one, 120) == long_one
+    assert judge.whole_sentences("word " * 100 + "end.", judge.WHAT_CHARS) is None
+    assert judge.normalise({"verdict": "weak", "what_happened": "word " * 100 + "end."}) is None
+    assert judge.normalise({"verdict": "weak", "who_knew_first": "the board " * 20}) is None
+    assert judge.normalise({"verdict": "weak", "reason": "Long. " * 200})["reason"] == ("Long. " * 50).strip()
+    assert judge.whole_sentences("", 10) == "" and judge.whole_sentences("  a   b  ", 10) == "a b"
 
 
 class FakeClient:

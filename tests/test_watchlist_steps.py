@@ -1300,6 +1300,180 @@ def test_unavailable_probes_go_on():
     assert rec["spells"] == [[TO.NOW, TO.NOW + 600]] and len(gemma.steps_asked()) == 6
 
 
+class Chain(Steps):
+    """The step reading's client with its fallback (opennow.make_step_client, 2026-12-04): fake-gemma, then
+    fake-flash. says {model: "free" | "busy" | "quota"} (shared, so a test can change it between claims) answers
+    probe(model) and the step prompts: a step prompt goes to the first model of chain() (a model passed over goes
+    after the other) that says free, else it is busy (503). by: the model that answered each step prompt;
+    probes: the models probed, in order."""
+
+    models = ("fake-gemma", "fake-flash")
+
+    def __init__(self, says):
+        super().__init__()
+        self.says, self.passed, self.by, self.probes = says, {}, [], []
+
+    def pass_over(self, model, seconds=None):
+        self.passed[model] = seconds is None or seconds > 0
+
+    def chain(self):
+        live = [m for m in self.models if m not in self.skip]
+        return [m for m in live if not self.passed.get(m)] + [m for m in live if self.passed.get(m)]
+
+    def probe(self, model=None):
+        model = model or self.models[0]
+        self.probed += 1
+        self.probes.append(model)
+        says = self.says[model]
+        return {"model": model, "result": says, "status": {"free": 200, "busy": 503, "quota": 429}[says],
+                "seconds": 0.5, "retry_after": 30 if says == "busy" else None,
+                "why": None if says == "free" else f"fake {says}"}
+
+    def generate(self, prompt, schema=None):
+        if "Market question:" not in prompt:
+            return super().generate(prompt, schema)
+        for m in self.chain():
+            if self.says[m] == "free":
+                text, _, payload = super().generate(prompt, schema)
+                with self.lock:
+                    self.by.append(m)
+                return text, m, payload
+        with self.lock:
+            self.prompts.append(prompt)
+            self.stats["busy"] += 1
+        raise ai.GeminiError("fake: HTTP 503: high demand", status=503, model=self.chain()[-1])
+
+
+def _stored_models(w, run):
+    """The models that made the step readings a run's open.read stored (the code's own "rule" ones aside)."""
+    return {v["row"]["model"] for k, v in w.results[run].items()
+            if k.startswith("open.read:open_answers:") and v["row"].get("model") != "rule"}
+
+
+def test_a_busy_gemma_hands_the_step_readings_to_its_fallback():
+    # Gemma busy at the claim's check and its fallback free: the claim reads on the fallback from its first request,
+    # with no wait and no step prompt to Gemma; the record says so (state "fallback", Gemma's busy check kept as its
+    # last) and the run's report names the fallback. The next claim with work checks Gemma first again
+    api, w = _fresh()
+    client = TO.FakeClient()
+    says = {"fake-gemma": "busy", "fake-flash": "free"}
+    step = Chain(says)
+    run = _open_day(api, w, client)
+    with _gated(client, step):
+        assert steps.open_read(_octx(api, w, "open.read", run)) is None
+    rec = w.results[run]["gate:open.read"]
+    assert rec["state"] == "fallback" and rec["last"]["result"] == "busy" and rec["last"]["status"] == 503, rec
+    assert rec["fallback"]["model"] == "fake-flash" and rec["fallback"]["uses"] == 1, rec["fallback"]
+    assert rec["fallback"]["first_at"] == TO.NOW and rec["checks"] == rec["busy_checks"] == 1
+    assert not rec.get("busy_since") and not rec.get("spells") and step.probes == ["fake-gemma", "fake-flash"]
+    assert step.passed == {"fake-gemma": True} and len(step.by) == 6 and set(step.by) == {"fake-flash"}, step.by
+    assert _stored_models(w, run) == {"fake-flash"}
+    assert steps._fallback_lines(_octx(api, w, "daily.end", run)) == [
+        f"Open now's step readings ran on fake-flash while {K.STEP_MODEL} was busy (from 04:00)"]
+    # the next claim with work: Gemma is free again, so it reads on Gemma (one probe, no look at the fallback)
+    says["fake-gemma"] = "free"
+    gate = steps.Gate(_octx(api, w, "open.read", run, now=TO.NOW + 600), "open.read", K.STEP_MODEL)
+    again = Chain(says)
+    assert gate.ready(again) and again.probes == ["fake-gemma"] and again.passed == {}
+    assert w.results[run]["gate:open.read"]["state"] == "free"
+
+
+def test_a_busy_gemma_with_no_free_fallback_waits_as_before():
+    # the fallback's day spent (or busy) too: the step waits for Gemma as it did, its record Gemma's busy check
+    api, w = _fresh()
+    client = TO.FakeClient()
+    step = Chain({"fake-gemma": "busy", "fake-flash": "quota"})
+    run = _open_day(api, w, client)
+    with _gated(client, step):
+        e = raises(lambda: steps.open_read(_octx(api, w, "open.read", run)), Later)
+    assert e.reason == "waiting" and e.run_after == TO.NOW + 600 and e.pause_lane_until is None
+    rec = w.results[run]["gate:open.read"]
+    assert rec["state"] == "busy" and rec["last"]["status"] == 503 and rec["last"]["retry_after"] == 30, rec
+    assert rec["fallback"]["last"]["result"] == "quota" and not rec["fallback"].get("uses")
+    assert step.by == [] and step.passed == {} and step.probes == ["fake-gemma", "fake-flash"]
+    assert steps._fallback_lines(_octx(api, w, "daily.end", run)) == []
+
+
+def test_a_waiting_step_reads_on_the_fallback_once_it_is_free():
+    # both busy: the step waits; ten minutes on Gemma is still busy but the fallback is free: the claim's first
+    # check (before anything is loaded, on a client of its own) sends it to the fallback, and the run's own client
+    # passes Gemma over too, so no step prompt goes to Gemma; the busy spell ends there
+    api, w = _fresh()
+    client = TO.FakeClient()
+    says, made = {"fake-gemma": "busy", "fake-flash": "busy"}, []
+
+    def make(**kw):
+        made.append(Chain(says))
+        return made[-1]
+    run = _open_day(api, w, client)
+    with _gated(client, TO.FakeClient()), Patch((O, "make_step_client", make)):
+        raises(lambda: steps.open_read(_octx(api, w, "open.read", run)), Later)
+        says["fake-flash"] = "free"
+        assert steps.open_read(_octx(api, w, "open.read", run, now=TO.NOW + 600)) is None
+    first, run_client = made[-2], made[-1]                  # the second claim's check, then its run's client
+    assert first.probes == ["fake-gemma", "fake-flash"] and run_client.probes == []
+    assert run_client.passed == {"fake-gemma": True} and len(run_client.by) == 6 and set(run_client.by) == {"fake-flash"}
+    rec = w.results[run]["gate:open.read"]
+    assert rec["state"] == "fallback" and rec["waited_s"] == 600 and rec["spells"] == [[TO.NOW, TO.NOW + 600]], rec
+    assert _stored_models(w, run) == {"fake-flash"}
+
+
+def test_the_next_check_counts_from_the_busy_check_however_long_the_fallback_took():
+    # wait.mjs's "later" on the stack (2026-12-04): Gemma's check answers 503 at once, and the look at its fallback (the
+    # stand-in's 429 "per day") comes after the step client's 4.2 s spacing; the next check must still be
+    # PROBE_EVERY_S after Gemma's check, not after the fallback's (it was 604 s). The check before the stop is still
+    # set for the stop, the stop still gives up, and a claim let in still counts from its end
+    api, w = _fresh()
+    client = TO.FakeClient()
+    says = {"fake-gemma": "busy", "fake-flash": "quota"}
+    run = _open_day(api, w, client)
+
+    class SlowFallback(Chain):
+        """Chain whose look at the fallback takes 5 s on the claim's clock (the spacing and the answer)."""
+
+        def __init__(self, ctx):
+            super().__init__(says)
+            self.ctx = ctx
+
+        def probe(self, model=None):
+            if model == "fake-flash":
+                self.ctx._now += 5
+            return super().probe(model)
+
+    ctx = _octx(api, w, "open.read", run)
+    with _gated(client, SlowFallback(ctx)):
+        e = raises(lambda: steps.open_read(ctx), Later)
+    rec = w.results[run]["gate:open.read"]
+    assert rec["last"]["at"] == TO.NOW and ctx.now() == TO.NOW + 5 and rec["state"] == "busy", rec
+    assert e.reason == "waiting" and e.run_after == rec["next_at"] == TO.NOW + steps.PROBE_EVERY_S, (e.run_after, rec)
+    # five minutes before the stop (allday's clock move): that claim's next check is the stop itself
+    stop = rec["stop_at"]
+    ctx2 = _octx(api, w, "open.read", run, now=stop - 300)
+    with _gated(client, SlowFallback(ctx2)):
+        e2 = raises(lambda: steps.open_read(ctx2), Later)
+    assert e2.run_after == w.results[run]["gate:open.read"]["next_at"] == stop, (e2.run_after, stop)
+    # at the stop it gives up, as before
+    ctx3 = _octx(api, w, "open.read", run, now=stop)
+    with _gated(client, SlowFallback(ctx3)):
+        assert steps.open_read(ctx3) is None
+    assert w.results[run]["gate:open.read"]["state"] == "gave_up"
+    # a claim let in (it read, then met a busy model) counts its next check from its end, as before
+    api, w = _fresh()
+    run = _open_day(api, w, client)
+    ctx4 = _octx(api, w, "open.read", run)
+
+    class Ticking(Steps):
+        def generate(self, prompt, schema=None):
+            if "Market question:" in prompt:
+                ctx4._now += 30
+            return super().generate(prompt, schema)
+    with _gated(client, Ticking(fail=lambda p, n: "busy" if n > 2 else None)):
+        e4 = raises(lambda: steps.open_read(ctx4), Later)
+    rec4 = w.results[run]["gate:open.read"]
+    assert rec4["last"]["at"] == TO.NOW and ctx4.now() > TO.NOW and rec4["wasted"] == 0, rec4
+    assert e4.run_after == rec4["next_at"] == ctx4.now() + steps.PROBE_EVERY_S, (e4.run_after, ctx4.now())
+
+
 def test_open_publish_keeps_the_last_cards_only_when_the_checks_did_not_finish():
     # day 1 makes three cards; on day 2 the readings do not finish. The "already out" checks are what a card needs:
     # open.out cancelled at the deadline keeps the last list's cards that still stand ("not updated today"), never

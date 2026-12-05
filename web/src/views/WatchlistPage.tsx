@@ -14,14 +14,13 @@ import {
   torontoDay,
 } from "../lib/format";
 import { closeSheet, setQuery, useQuery } from "../lib/router";
+import { announce } from "../lib/announce";
 import { ErrorNote, Loading, Select } from "../components/ui";
 import { OpenNow, isOpenKey } from "./watchlist/OpenNow";
 import { AddToMain, CardAdd } from "./watchlist/controls";
 import {
   COLS,
   Chevron,
-  FewNote,
-  FillCells,
   MoreButton,
   NewsList,
   Panel,
@@ -375,7 +374,10 @@ function DayPicker({ data, day }: { data: ClosedData; day: ClosedDay }) {
   }, [i, days.length]);
   const step = (s: "before" | "after", e: MouseEvent<HTMLButtonElement>) => {
     stepped.current = e.detail === 0 ? s : null;
-    go(days[s === "before" ? i + 1 : i - 1]);
+    const to = days[s === "before" ? i + 1 : i - 1];
+    go(to);
+    // the arrows carry no date of their own: say the day they landed on
+    if (to) announce(dayShort(to.day));
   };
   return (
     <div className="cl-daypick" role="group" aria-label="Day">
@@ -534,8 +536,6 @@ function ClosedSection({ data, mainSlugs }: { data: ClosedData | null; mainSlugs
   // 3 at most on screen, whatever a list holds (one an older count published with more, or a kept copy)
   const picks = shownPicks(day, mainSlugs);
   const n = picks.length;
-  // fewer than a full row: the empty columns (or, on a narrow screen, a line under the cards) say so
-  const few = `${n === 1 ? "Only 1 market qualifies" : `Only ${fmtInt(n)} markets qualify`} ${span.words}${dayCut}.`;
   // a card opened from a link that names no day, on a day other than the default: closing it stays on its day
   const keepDay =
     !data.days.some((d) => d.day === query.day) && day !== chosenDay(data, mainSlugs, undefined) ? day.day : null;
@@ -564,7 +564,8 @@ function ClosedSection({ data, mainSlugs }: { data: ClosedData | null; mainSlugs
       </header>
 
       {n ? (
-        <div className="cl-cards">
+        // a short row (1 or 2 cards): the cards share the row, no empty columns (watchlist.css)
+        <div className="cl-cards" data-cards={n}>
           {picks.map((p) => {
             const open = query.open === shortId(p);
             const onMain = mainSlugs.get(p.slug) ?? null;
@@ -575,13 +576,10 @@ function ClosedSection({ data, mainSlugs }: { data: ClosedData | null; mainSlugs
               </Fragment>
             );
           })}
-          {/* a short row: its empty columns say why, the first in words */}
-          <FillCells n={n} why={few} />
         </div>
       ) : (
         <p className="cl-empty">No market qualifies {span.words}{dayCut}.</p>
       )}
-      {n > 0 && n < COLS && <FewNote why={few} />}
 
       <HowPicked data={data} />
     </>

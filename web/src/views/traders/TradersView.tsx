@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { MarketData, TraderCategory, TradersData } from "../../types";
-import { StatTile } from "../../components/ui";
+import { DataTable, StatTile } from "../../components/ui";
 import { fmtInt, fmtPct, fmtUSD, smartQuotes } from "../../lib/format";
 import {
   CATEGORY_ORDER,
@@ -107,6 +107,32 @@ function TradersBody({ title, data }: { title: string; data: TradersData }) {
       return next;
     });
 
+  // Both charts for screen readers: every whale wallet as a row.
+  const dataTable = useMemo(() => {
+    const total = summary.totalVolume;
+    const rows = [...data.traders]
+      .sort((a, b) => b.position - a.position)
+      .map((t) => ({
+        key: t.id,
+        cells: [
+          t.id,
+          names[t.category].label,
+          fmtUSD(t.position),
+          fmtPct(total > 0 ? (t.position / total) * 100 : 0),
+          fmtInt(t.priorBets),
+          fmtPct(t.concentration),
+          t.riskScore.toFixed(1),
+        ],
+      }));
+    return (
+      <DataTable
+        caption={`Whale wallets, largest position first (${fmtInt(rows.length)})`}
+        columns={["Wallet", "Category", "Position", "Share of whale stake", "Prior bets", "Portfolio concentration", "Risk score out of 100"]}
+        rows={rows}
+      />
+    );
+  }, [data, names, summary]);
+
   const firstX = fmtThreshold(data.thresholds.firstX);
   const pctVol = fmtThreshold(data.thresholds.percentVolume);
   const zoomed = zoomCat ? tree.children.find((c) => c.category === zoomCat) : undefined;
@@ -131,8 +157,14 @@ function TradersBody({ title, data }: { title: string; data: TradersData }) {
       <section className="tr-narrative" aria-label="Summary">
         {summary.flaggedAccounts === 0 ? (
           <p className="tr-lead">
-            None of the <span className="tabular">{fmtInt(summary.totalWhales)}</span> whales in “
-            {smartQuotes(title, { nested: true })}” match either flag.
+            {summary.totalWhales === 1 ? (
+              <>The only whale in “{smartQuotes(title, { nested: true })}” doesn’t match either flag.</>
+            ) : (
+              <>
+                None of the <span className="tabular">{fmtInt(summary.totalWhales)}</span> whales in “
+                {smartQuotes(title, { nested: true })}” match either flag.
+              </>
+            )}
           </p>
         ) : summary.pctSuspicious < 10 ? (
           <p className="tr-lead">
@@ -148,7 +180,7 @@ function TradersBody({ title, data }: { title: string; data: TradersData }) {
             {/* the flag rule in words (scrape_insiders.analyze_whale): at most firstX trades before the account's first
                 trade here, or this position at least pctVol% of everything it had staked by then */}
             <p className="tr-callout rule-key" style={keyed(CRITICAL)}>
-              <strong className="tabular">{fmtPct(summary.pctSuspicious)}</strong> of it (
+              <strong className="tabular">{fmtPct(summary.pctSuspicious)}</strong> of whale capital (
               <strong className="tabular">{fmtUSD(summary.suspiciousVolume)}</strong>) is held by accounts that had made{" "}
               <span className="tabular">{firstX}</span> or fewer trades before their first bet here, or that put{" "}
               <span className="tabular">{pctVol}%</span> or more of their money into this market.
@@ -253,6 +285,7 @@ function TradersBody({ title, data }: { title: string; data: TradersData }) {
           />
         </section>
       </div>
+      {dataTable}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent,
   type ReactNode,
 } from "react";
 import type { MarketData, MarketIndex, MarketIndexEntry } from "../types";
@@ -14,7 +15,7 @@ import { ErrorNote, Loading } from "../components/ui";
 import { TimelineView } from "./timeline/TimelineView";
 import { TradersView } from "./traders/TradersView";
 import { ScoreView } from "./traders/ScoreView";
-import { flaggedCount, hasSpectrum, indexFlaggedCount } from "./traders/spectrum";
+import { flaggedBands, flaggedCount, hasSpectrum, indexFlaggedCount } from "./traders/spectrum";
 import { NotFound } from "./NotFound";
 import { ResolvedChip, fmtSpan, shortTitle, spanTitle } from "./Home";
 import "../components/shell.css";
@@ -52,8 +53,9 @@ interface HeaderInfo {
   end: number;
   positions: number;
   flagged: number | null;
-  /** The Insider score tab: present when the market's page carries the rubric. */
-  score: { label: string; flagged: number | null } | null;
+  /** The Insider score tab: present when the market's page carries the rubric. `cut`: the score its count starts at
+   *  (the page's rubric; the index has no cut-offs, so null until the page is here). */
+  score: { label: string; flagged: number | null; cut: number | null } | null;
 }
 
 const fromEntry = (e: MarketIndexEntry): HeaderInfo => ({
@@ -65,7 +67,7 @@ const fromEntry = (e: MarketIndexEntry): HeaderInfo => ({
   end: e.end,
   positions: e.positions,
   flagged: e.flaggedAccounts,
-  score: e.spectrum && e.spectrum.bands.length > 0 ? { label: e.spectrum.name, flagged: indexFlaggedCount(e.spectrum) } : null,
+  score: e.spectrum && e.spectrum.bands.length > 0 ? { label: e.spectrum.name, flagged: indexFlaggedCount(e.spectrum), cut: null } : null,
 });
 
 const fromData = (d: MarketData): HeaderInfo => ({
@@ -77,7 +79,9 @@ const fromData = (d: MarketData): HeaderInfo => ({
   end: d.timeline.span.end,
   positions: d.timeline.positions,
   flagged: d.traders?.flaggedAccounts ?? null,
-  score: hasSpectrum(d.traders) ? { label: d.traders.rubric.name, flagged: flaggedCount(d.traders) } : null,
+  score: hasSpectrum(d.traders)
+    ? { label: d.traders.rubric.name, flagged: flaggedCount(d.traders), cut: flaggedBands(d.traders.rubric).from }
+    : null,
 });
 
 /** The flagged count's key: critical red, as a dot beside the (ink) number. */
@@ -85,6 +89,16 @@ const CRITICAL_KEY = { "--key": "var(--c-critical)" } as CSSProperties;
 
 /* ── View tabs (real links, text + sliding underline) ───────────────────── */
 
+/** The ids that tie each tab to the panel under it (the page's one tablist). */
+const tabId = (view: View) => `market-tab-${view}`;
+const PANEL_ID = "market-panel";
+
+/**
+ * A tablist of links: each tab keeps its address (open in a new tab, copy,
+ * Back), and the keys are a tablist's. Tab reaches the selected tab only; the
+ * arrow keys, Home and End move focus along the row; Enter or Space opens the
+ * focused one.
+ */
 function ViewTabs({
   name,
   view,
@@ -106,7 +120,7 @@ function ViewTabs({
     const nav = ref.current;
     if (!nav) return;
     const measure = () => {
-      const a = nav.querySelector<HTMLElement>('[aria-current="page"]');
+      const a = nav.querySelector<HTMLElement>('[aria-selected="true"]');
       if (!a) return;
       const next = { x: a.offsetLeft, w: a.offsetWidth };
       setInd((p) => (p && p.x === next.x && p.w === next.w ? p : next));
@@ -119,17 +133,39 @@ function ViewTabs({
     return () => ro.disconnect();
   }, [view, flagged, score?.label, score?.flagged]);
 
-  const tabs: { key: View; label: string; count?: number | null }[] = [
+  // `counted`: what the count's tooltip calls the wallets ("120 flagged accounts"; on the score tab "123 scored 60+")
+  const tabs: { key: View; label: string; count?: number | null; counted?: string }[] = [
     { key: "timeline", label: "Timeline" },
-    { key: "traders", label: "Flagged traders", count: flagged },
+    { key: "traders", label: "Flagged traders", count: flagged, counted: "flagged accounts" },
   ];
-  if (score) tabs.push({ key: "score", label: score.label, count: score.flagged });
+  if (score)
+    tabs.push({ key: "score", label: score.label, count: score.flagged, counted: score.cut != null ? `scored ${score.cut}+` : undefined });
+
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    const all = [...(ref.current?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])];
+    const at = all.indexOf(e.target as HTMLElement);
+    if (at < 0 || e.altKey || e.metaKey || e.ctrlKey) return;
+    let to = -1;
+    if (e.key === "ArrowRight") to = (at + 1) % all.length;
+    else if (e.key === "ArrowLeft") to = (at - 1 + all.length) % all.length;
+    else if (e.key === "Home") to = 0;
+    else if (e.key === "End") to = all.length - 1;
+    else if (e.key === " ") {
+      e.preventDefault();
+      all[at].click();
+      return;
+    } else return;
+    e.preventDefault();
+    all[to].focus();
+  };
 
   return (
     <nav
       ref={ref}
       className={`view-tabs${ind ? " measured" : ""}`}
+      role="tablist"
       aria-label="Market views"
+      onKeyDown={onKeyDown}
     >
       {ind && (
         <span
@@ -147,13 +183,17 @@ function ViewTabs({
             t.key,
             t.key === "timeline" ? timelineQuery : undefined,
           )}
-          aria-current={view === t.key ? "page" : undefined}
+          role="tab"
+          id={tabId(t.key)}
+          aria-selected={view === t.key}
+          aria-controls={PANEL_ID}
+          tabIndex={view === t.key ? 0 : -1}
         >
           {t.label}
           {t.count != null && (
             <span
               className="tab-count tabular"
-              title={`${fmtInt(t.count)} flagged accounts`}
+              title={t.counted ? `${fmtInt(t.count)} ${t.counted}` : undefined}
             >
               {t.count > 0 && (
                 <span className="key-dot" style={CRITICAL_KEY} aria-hidden />
@@ -316,7 +356,7 @@ export function MarketPage({
   return (
     <div className="market-page">
       <MarketHeader name={name} view={view} info={info} />
-      <div className="container market-body">
+      <div className="container market-body" id={PANEL_ID} role="tabpanel" aria-labelledby={tabId(view)}>
         {stale && (
           <div className="stale-note" role="status">
             <span className="stale-pill">

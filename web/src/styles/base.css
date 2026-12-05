@@ -7,6 +7,8 @@
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  /* a control scrolled into view by Tab stops below the sticky header, never under it */
+  scroll-padding-top: calc(var(--header-h) + 8px);
 }
 
 /* Montserrat: 400 for prose only; UI text is 500+ (set per component). */

@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import type { OpenCard, OpenData } from "../../types";
-import { fmtDate, fmtDay, fmtDayAt, fmtInt, fmtStamp, polymarketMarket, torontoDay } from "../../lib/format";
+import { fmtDate, fmtDay, fmtDayAt, fmtInt, fmtStamp, httpsOnly, polymarketMarket, torontoDay } from "../../lib/format";
 import { closeSheet, useQuery } from "../../lib/router";
 import {
   COLS,
@@ -129,21 +129,29 @@ function DateBlock({ c, day }: { c: OpenCard; day: string }) {
 /**
  * The headline that put the market on the list, as a quote: the headline in
  * ink after the section's indigo rule, "Reuters · Nov 12" under it, the whole
- * of it a link to the article. With no headline, a dated card shows its date
- * block; an any-day card (not expected) says until when.
+ * of it a link to the article (plain text when its address isn't https:
+ * httpsOnly). With no headline, a dated card shows its date block; an any-day
+ * card (not expected) says until when.
  */
 function Quote({ c, day }: { c: OpenCard; day: string }) {
   const h = c.headline;
   const t = c.timing;
   if (!h && t.kind === "dated") return <DateBlock c={c} day={day} />;
   if (!h) return <p className="op-quote op-quote-text">Could happen any day{t.until && ` until ${nb(t.until, day)}`}</p>;
-  return (
-    <a className="op-quote" href={h.url} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>
+  const url = httpsOnly(h.url);
+  const words = (
+    <>
       <span className="op-quote-text">{h.title}</span>
       <span className="op-quote-src">
         {h.source}
         {h.published && <> ·&nbsp;{fmtDayAt(h.published)}</>}
       </span>
+    </>
+  );
+  if (!url) return <div className="op-quote">{words}</div>;
+  return (
+    <a className="op-quote" href={url} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>
+      {words}
     </a>
   );
 }

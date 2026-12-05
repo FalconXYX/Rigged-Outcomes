@@ -1,6 +1,7 @@
 import { Component, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ErrorInfo, type ReactNode } from "react";
 import { href, redirectOldPaths, useRoute } from "./lib/router";
 import { useIndex } from "./lib/data";
+import { ANNOUNCER_ID } from "./lib/announce";
 import { SiteHeader } from "./components/SiteHeader";
 import { SiteFooter } from "./components/SiteFooter";
 import { ErrorNote, Loading } from "./components/ui";
@@ -238,6 +239,8 @@ export default function App() {
         </div>
       </main>
       <SiteFooter />
+      {/* What `announce` speaks through: filled and emptied outside React. */}
+      <div id={ANNOUNCER_ID} className="visually-hidden" role="status" aria-live="polite" />
     </>
   );
 }

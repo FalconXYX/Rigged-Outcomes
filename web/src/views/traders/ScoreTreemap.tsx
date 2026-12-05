@@ -17,7 +17,7 @@ import {
   type TreemapWallet,
   tint,
 } from "./groups";
-import { font, headerMix, inkOn, restMix, subInkOn, textWidth, useFontVersion, usePalette } from "./paint";
+import { font, headerMix, inkOn, restMix, subInkOn, textWidth, tileName, useFontVersion, usePalette } from "./paint";
 import { GroupKey, PinCard, SpectrumTipRows } from "./ScoreCard";
 
 const HEADER = 20; // category header band height
@@ -750,7 +750,7 @@ export function ScoreTreemap({ data, tree, grouping, rubric, focus, onFocus, onL
       const cy = y0 + h / 2;
       const kx = x0 + HDR_PAD + DOT / 2;
       return (
-        <g key={key} {...common} aria-label={`${c.label}, ${fmtUSD(c.value)}. ${zoomCat === cat ? "Zoom out" : "Zoom in"}`}>
+        <g key={key} {...common} aria-label={`${tileName([lab?.name, lab?.pct, lab?.money], [lab?.name ? "" : c.label, lab?.money ? "" : fmtUSD(c.value)])}. ${zoomCat === cat ? "Zoom out" : "Zoom in"}`}>
           <rect x={x0} y={y0} width={w} height={h} rx={Math.min(TILE_RX, h / 2, w / 2)} style={{ fill: tint(group.color, hdrMix) }} />
           {lab && (
             <g className="hdr-label">
@@ -764,6 +764,8 @@ export function ScoreTreemap({ data, tree, grouping, rubric, focus, onFocus, onL
                       {lab.name}
                     </tspan>
                   )}
+                  {/* a space with no width: the label reads "Normal whale 96.9%" to a screen reader, drawn as before */}
+                  {lab.name && lab.pct && <tspan style={{ fontSize: 0 }}> </tspan>}
                   {lab.pct && (
                     <tspan className="hdr-p" dx={lab.name ? 5 : 0} style={{ fill: ink.hdrSub }}>
                       {lab.pct}
@@ -790,14 +792,15 @@ export function ScoreTreemap({ data, tree, grouping, rubric, focus, onFocus, onL
     const lab = !animating ? leafLabel(p, narrow) : null;
     const rx = Math.min(TILE_RX, Math.min(w, h) / 3);
     const s1 = lab?.lines[0]?.size ?? 12;
+    const shown = lab?.lines.map((l) => l.text) ?? [];
     return (
       <g
         key={key}
         {...common}
         aria-label={
           leaf.kind === "wallet"
-            ? `Wallet ${leaf.id}, ${fmtUSD(leaf.value)}, ${fmtPct(leaf.pctOfTotal)} of total. Pin details`
-            : `${leaf.count} more wallets, ${fmtUSD(leaf.value)}`
+            ? `${tileName(shown, [`wallet ${leaf.id}`, fmtUSD(leaf.value), [`${fmtPct(leaf.pctOfTotal)} of total`, fmtPct(leaf.pctOfTotal)]])}. Pin details`
+            : tileName(shown, [[`${leaf.count} more wallets`, " more"], fmtUSD(leaf.value)])
         }
       >
         <rect x={x0} y={y0} width={w} height={h} rx={rx} style={{ fill }} />

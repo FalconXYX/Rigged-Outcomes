@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { calDate, fmtDayAt, fmtInt, torontoDay } from "../../lib/format";
+import { calDate, fmtDayAt, fmtInt, httpsOnly, torontoDay } from "../../lib/format";
 import { openSheet, setQuery } from "../../lib/router";
 
 // What the Watchlist page's two sections share: times in words, the icons,
@@ -113,13 +113,16 @@ export function MoreButton({ id, open, panel, onToggle }: { id: string; open: bo
 /**
  * "Polymarket ↗": the market on Polymarket in a new tab, as the market page
  * links it. On a card's face it never opens the card's details; `name` (the
- * card's question) tells a screen reader which market it is.
+ * card's question) tells a screen reader which market it is. An address
+ * that isn't https (httpsOnly) shows "Polymarket" as plain text instead.
  */
 export function PolymarketLink({ href, name, className }: { href: string; name?: string; className?: string }) {
+  const url = httpsOnly(href);
+  if (!url) return <span className={`cl-ext-plain${className ? ` ${className}` : ""}`}>Polymarket</span>;
   return (
     <a
       className={`cl-link cl-ext${className ? ` ${className}` : ""}`}
-      href={href}
+      href={url}
       target="_blank"
       rel="noopener noreferrer"
       onClick={(e) => e.stopPropagation()}
@@ -328,11 +331,16 @@ export function NewsList<T extends Story>({
         {list.map((h, i) => {
           if (shown.size && !shown.has(i)) return null;
           const m = mark?.(h);
+          const url = httpsOnly(h.url);
           return (
             <li key={`${i}-${h.url || h.title}`} data-mark={m || undefined}>
-              <a href={h.url} target="_blank" rel="noopener noreferrer">
-                {h.title}
-              </a>
+              {url ? (
+                <a href={url} target="_blank" rel="noopener noreferrer">
+                  {h.title}
+                </a>
+              ) : (
+                <span className="wl-news-plain">{h.title}</span>
+              )}
               <span className="wl-news-src">
                 {/* "Reuters · Nov 12" stays on one line; a long name ("ABC News - Breaking News, …") may wrap, its date kept with its last word */}
                 <span className={h.source.length > NOWRAP ? undefined : "wl-nowrap"}>

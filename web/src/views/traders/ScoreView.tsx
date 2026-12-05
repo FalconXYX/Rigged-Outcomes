@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { MarketData, RubricDisplay, TradersData } from "../../types";
-import { StatTile } from "../../components/ui";
+import { DataTable, StatTile } from "../../components/ui";
 import { fmtInt, fmtPct, fmtUSD, smartQuotes } from "../../lib/format";
 import { TOP_N, rowsByWallet } from "./model";
 import {
   buildGroupTreemap,
   computeGroupSummary,
   countByGroup,
+  groupOf,
   restRowsByGroup,
   sameFocus,
   type Focus,
@@ -17,7 +18,7 @@ import {
 import { andList, bandGrouping, countedQuestions, flaggedBands, hasSpectrum, orList, rangeText, spectrumData, spectrumGuide } from "./spectrum";
 import { useViewportHeight } from "../../lib/useSize";
 import { ZOOM_MOD, useEscape } from "./paint";
-import { GroupKey } from "./ScoreCard";
+import { GroupKey, scoreText } from "./ScoreCard";
 import { ScoreConstellation } from "./ScoreConstellation";
 import { SpectrumStrip } from "./SpectrumStrip";
 import { ScoreTreemap } from "./ScoreTreemap";
@@ -97,6 +98,25 @@ function ScoreBody({ title, data }: { title: string; data: TradersData & { rubri
       return next;
     });
 
+  // The three charts for screen readers: every scored wallet as a row, highest score first.
+  const dataTable = useMemo(() => {
+    const total = summary.totalVolume;
+    const rows = view.traders
+      .map((t, row) => ({ t, band: groupOf(grouping, row).label }))
+      .sort((a, b) => (b.t.spectrum?.score ?? 0) - (a.t.spectrum?.score ?? 0) || b.t.position - a.t.position)
+      .map(({ t, band }) => ({
+        key: t.id,
+        cells: [t.id, band, t.spectrum ? scoreText(t.spectrum.score) : "—", fmtUSD(t.position), fmtPct(total > 0 ? (t.position / total) * 100 : 0)],
+      }));
+    return (
+      <DataTable
+        caption={`Whale wallets, highest ${rubric.name} first (${fmtInt(rows.length)})`}
+        columns={["Wallet", "Band", `${rubric.name} out of ${rubric.scale[1]}`, "Position", "Share of whale stake"]}
+        rows={rows}
+      />
+    );
+  }, [view, grouping, summary, rubric]);
+
   const zoomed = zoomCat ? tree.children.find((c) => c.category === zoomCat) : undefined;
   const zoomGroup = zoomCat ? grouping.byId.get(zoomCat) : undefined;
   const chartH = Math.round(Math.min(CHART_MAX, Math.max(CHART_MIN, viewportH - CHROME_H)));
@@ -108,20 +128,31 @@ function ScoreBody({ title, data }: { title: string; data: TradersData & { rubri
         <StatTile label="Total whale vol" value={fmtUSD(summary.totalVolume)} hint="Sum of every scored whale's position in this market" />
         <StatTile label="Flagged vol" value={fmtUSD(summary.suspiciousVolume)} color={CRITICAL} hint={`Volume held by wallets rated ${words.flagged}`} />
         <StatTile
-          label="Flagged capital"
+          label={words.cut ? `Capital scored ${words.cut}` : "Flagged capital"}
           value={fmtPct(summary.pctSuspicious)}
           color={CRITICAL}
           emphasis
           hint={`Share of whale capital held by wallets rated ${words.flagged} (flagged volume ÷ total whale volume)`}
         />
         <StatTile label="Total whales" value={fmtInt(summary.totalWhales)} />
-        <StatTile label="Flagged accounts" value={fmtInt(summary.flaggedAccounts)} color={CRITICAL} hint={`Wallets rated ${words.flagged}`} />
+        <StatTile
+          label={words.cut ? `Scored ${words.cut}` : "Flagged accounts"}
+          value={fmtInt(summary.flaggedAccounts)}
+          color={CRITICAL}
+          hint={`Wallets rated ${words.flagged}`}
+        />
       </div>
 
       <section className="tr-narrative" aria-label="Summary">
         {summary.flaggedAccounts === 0 ? (
           <p className="tr-lead">
-            None of the <span className="tabular">{fmtInt(summary.totalWhales)}</span> whales in “{quoted}” is rated {words.flagged}.
+            {summary.totalWhales === 1 ? (
+              <>The only whale in “{quoted}” isn’t rated {words.flagged}.</>
+            ) : (
+              <>
+                None of the <span className="tabular">{fmtInt(summary.totalWhales)}</span> whales in “{quoted}” is rated {words.flagged}.
+              </>
+            )}
           </p>
         ) : summary.pctSuspicious < 10 ? (
           <p className="tr-lead">
@@ -132,7 +163,7 @@ function ScoreBody({ title, data }: { title: string; data: TradersData & { rubri
           <>
             <p className="tr-lead">In “{quoted}”, a large share of the whale capital sits with flagged wallets.</p>
             <p className="tr-callout rule-key" style={keyed(CRITICAL)}>
-              <strong className="tabular">{fmtPct(summary.pctSuspicious)}</strong> of it (
+              <strong className="tabular">{fmtPct(summary.pctSuspicious)}</strong> of whale capital (
               <strong className="tabular">{fmtUSD(summary.suspiciousVolume)}</strong>) is held by{" "}
               <span className="tabular">{fmtInt(summary.flaggedAccounts)}</span> wallet{summary.flaggedAccounts === 1 ? "" : "s"} rated{" "}
               {words.flagged}
@@ -269,6 +300,7 @@ function ScoreBody({ title, data }: { title: string; data: TradersData & { rubri
         </section>
       </div>
 
+      {dataTable}
       {rubric.about ? <AboutScore about={rubric.about} /> : null}
     </div>
   );
@@ -297,6 +329,8 @@ function spectrumWords(rubric: RubricDisplay) {
     flagged: orList(f.labels),
     /** "Insider score 60–100", when the flagged bands are the top of the scale */
     range: f.from != null ? rangeText(rubric, f.from, f.to) : null,
+    /** "60+", the same cut-off for the stat tiles ("Scored 60+"), so they never share the Flagged traders tab's labels */
+    cut: f.from != null ? `${f.from}+` : null,
     /** "Insider score 0–100" */
     scale: rangeText(rubric, lo, hi),
     span: `${lo}–${hi}`,

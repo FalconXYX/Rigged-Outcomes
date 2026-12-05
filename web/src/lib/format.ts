@@ -101,6 +101,9 @@ export function polymarketMarket(slug: string) {
   return s.includes("/") ? `https://polymarket.com/event/${s}` : `https://polymarket.com/market/${s}`;
 }
 
+/** A link from the data, kept only when it starts with https:// (never javascript:, data: or http:); null otherwise, and its words then show as plain text. */
+export const httpsOnly = (url: unknown): string | null => (typeof url === "string" && url.startsWith("https://") ? url : null);
+
 /**
  * Typographic quotes for display text: apostrophes become ’, double quotes
  * become “…”, or ‘…’ when the text is itself shown inside “…” (`nested`).

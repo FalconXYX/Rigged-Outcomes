@@ -639,6 +639,22 @@ CHECKED = [("Will Taylor Swift be Spotify Wrapped's top artist of 2026?", "Spoti
            ("Jensen Huang announced resignation or removal by November 12, 2026?", "Jensen Huang out as Nvidia CEO?")]
 
 
+def test_a_pick_publishes_only_https_links():
+    # closed.json publishes each headline the check read with its link as it is (the page opens it): only an
+    # https:// one is kept (the security review of 2026-12-04); the headline stays, its link ""
+    m = _market("0xpk", "Will Acme buy Globex?", "Acme Globex", "e-pk")
+    check = {"verdict": "weak", "what_happened": "Acme bought Globex.", "public_at": "", "surprise": "unknown",
+             "who_knew_first": "Acme's board", "public_signals": "unknown", "reason": "",
+             "headlines": [{"title": "Acme buys Globex", "source": "AP", "published": "2026-11-12T18:00:00Z",
+                            "url": "https://news.google.com/rss/articles/a"},
+                           {"title": "Acme and Globex", "source": "Blog", "published": "2026-11-12T19:00:00Z",
+                            "url": "javascript:alert(1)"}]}
+    p = up.pick(m, None, [], check)
+    assert [(h["title"], h["url"]) for h in p["headlines"]] == [("Acme buys Globex", "https://news.google.com/rss/articles/a"),
+                                                              ("Acme and Globex", "")], p["headlines"]
+    assert p["url"] == "https://polymarket.com/event/ev-e-pk" and check["headlines"][1]["url"] == "javascript:alert(1)"
+
+
 def test_embargoed_releases_dropped_before_any_model_call():
     ms = [_market(f"x{i}", q, t, f"e{i}") for i, (q, t) in enumerate(EMBARGOED + CHECKED)]
     ms.append(_market("m", 'Will Trump say "Bibi" this week?', "What will Trump say this week?", "em"))

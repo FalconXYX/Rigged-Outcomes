@@ -209,6 +209,8 @@ const FilterGlyph = () => (
  * is true only when the visitor has changed something (a dot on the button and
  * a Clear link in the bar say so). Starts open only when `active` on mount
  * (a shared link that already carries a sort or filter), or `defaultOpen`.
+ * Escape, from the button or anything in the bar, closes it and puts focus
+ * back on the button.
  *
  *   <Toolbar label="Filter" active={active} onClear={clear} aria-label="Filter wallets">
  *     <ToolbarGroup label="Sort"><Segmented … /></ToolbarGroup>
@@ -234,9 +236,17 @@ export function Toolbar({
 }) {
   const [open, setOpen] = useState(() => defaultOpen ?? active);
   const id = `tb${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const button = useRef<HTMLButtonElement>(null);
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Escape" || !open || e.defaultPrevented) return;
+    e.preventDefault();
+    setOpen(false);
+    button.current?.focus();
+  };
   return (
-    <div className="toolbar">
+    <div className="toolbar" onKeyDown={onKeyDown}>
       <button
+        ref={button}
         type="button"
         className={`toolbar-btn${open ? " is-open" : ""}${active ? " is-active" : ""}`}
         aria-expanded={open}
@@ -246,6 +256,7 @@ export function Toolbar({
         <FilterGlyph />
         {label}
         {active && <span className="toolbar-dot" aria-hidden />}
+        {active && <span className="visually-hidden"> (changed)</span>}
       </button>
       {open && (
         <div id={id} className="toolbar-bar" role="group" aria-label={ariaLabel ?? label}>
@@ -397,6 +408,58 @@ export function TipRow({ color, value, label, shape = "line" }: { color?: string
       {color ? <LegendKey shape={shape} color={color} /> : <span className="tip-nokey" />}
       <span className="tip-value">{value}</span>
       <span className="tip-label">{label}</span>
+    </div>
+  );
+}
+
+/* ── Chart data, as a table ────────────────────────────────────────────── */
+
+/**
+ * What a chart draws, as a table for screen readers (visually hidden): the
+ * caption says what a row is, `summary` (optional) is the chart in a sentence
+ * or two above it, and each row's first cell is its header.
+ */
+export function DataTable({
+  caption,
+  summary,
+  columns,
+  rows,
+}: {
+  caption: string;
+  summary?: ReactNode;
+  columns: string[];
+  rows: { key: string; cells: ReactNode[] }[];
+}) {
+  return (
+    <div className="visually-hidden chart-data">
+      {summary}
+      <table>
+        <caption>{caption}</caption>
+        <thead>
+          <tr>
+            {columns.map((c) => (
+              <th key={c} scope="col">
+                {c}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key}>
+              {r.cells.map((cell, i) =>
+                i === 0 ? (
+                  <th key={i} scope="row">
+                    {cell}
+                  </th>
+                ) : (
+                  <td key={i}>{cell}</td>
+                ),
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

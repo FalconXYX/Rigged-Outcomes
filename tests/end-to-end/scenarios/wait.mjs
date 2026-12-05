@@ -31,7 +31,8 @@
 //                        before the 23:00 deadline: the step readings only rank): the next check is set for the
 //                        stop; at the stop open.read gives up (gave_up, its steps_down WAITED_OUT); open.out runs on
 //                        flash-lite; the day is "updated", made without a step reading (1 to 3 cards, at least one
-//                        of them a seeded named candidate, no card's place a step);
+//                        of them a seeded named candidate, no card's place a new step: only a step card of
+//                        yesterday's list keeps its step);
 //                        the reloaded page reads "Updated" the run's time, no hedging words; the report says "stayed
 //                        busy from ... to" the stop and is partial; the next 04:00 makes a new daily run and leaves
 //                        this one as it was
@@ -43,6 +44,15 @@
 //                        "updated" without step readings, the report "could not be used (probe: HTTP 403...)"; then,
 //                        on a second stack
 //                        on the same ports, both models on today's 429 "per day": no wait either
+//   fallback  (base+20)  about 12 min, the clock moved to 04:00 only (nothing waits for a model, so there is no next
+//                        check to move it to): Gemma busy, its fallback (kinds.STEP_FALLBACK_MODEL) free, flash-lite
+//                        free. open.read's first claim checks Gemma (503), then the fallback (200), and reads on the
+//                        fallback from its first request, with no `waiting` later; every step prompt goes to the
+//                        fallback and none to Gemma; gate:open.read is "fallback"; the day is "updated", made with
+//                        the fallback's step readings; the report says "Open now's step readings ran on <fallback>
+//                        while <Gemma> was busy (from HH:MM)" with no "stayed busy" or "waited", and backend.status
+//                        lists the run as done with no wait. (In the other groups the stand-in answers the fallback
+//                        with today's 429 "per day", so they wait for Gemma as before.)
 //
 //   node tests/end-to-end/scenarios/wait.mjs --only later [--port-base 9800] [--shots DIR] [--state DIR]
 //                                            [--headed] [--verbose] [--keep]
@@ -65,7 +75,7 @@ import { REPO, TERMINAL, parseArgs, stackOptions, startStack } from "../stack.mj
 
 const args = parseArgs(process.argv.slice(2));
 const BASE = Number(args["port-base"] ?? 9800);
-const GROUPS = ["later", "partway", "allday", "names", "refused"];
+const GROUPS = ["later", "partway", "allday", "names", "refused", "fallback"];
 const ONLY = args.only ? String(args.only).split(",") : GROUPS;
 const unknown = ONLY.filter((g) => !GROUPS.includes(g));
 if (unknown.length) {
@@ -81,6 +91,9 @@ const MIN = 60_000;
 const KINDS_PY = readFileSync(join(REPO, "watchlist", "kinds.py"), "utf8");
 const GEMMA = /^STEP_MODEL\s*=\s*"([^"]+)"/m.exec(KINDS_PY)?.[1] ?? "gemma-4-31b-it";
 const LITE = /^OPEN_MODEL\s*=\s*"([^"]+)"/m.exec(KINDS_PY)?.[1] ?? "gemini-3.5-flash-lite";
+// the step readings' model while Gemma is busy (the step client's next model; the stand-in answers it with today's 429
+// "per day" in every group but fallback, which gives it a line)
+const FALLBACK = /^STEP_FALLBACK_MODEL\s*=\s*"([^"]+)"/m.exec(KINDS_PY)?.[1] ?? "gemini-3.1-flash-lite";
 /** open.read:left's steps_down once the run stopped waiting for its model (watchlist/opennow.py WAITED_OUT) */
 const WAITED_OUT = "the model was still busy when the run stopped waiting for it";
 /** watch.mjs's hedging words (lib/scenario.mjs HEDGE is the other list the page is checked against) */
@@ -750,11 +763,15 @@ await group("allday", 8, {}, async (g) => {
     // at least one card, one of the seed's named candidates: every() over an empty list is true of nothing, and a
     // list made without step readings that shows none of them would prove nothing
     const seededShown = cards.filter((c) => named.has(c.id));
+    // no step reading was made today, so no card takes a place by a new step; a step card of yesterday's list keeps
+    // the step it showed while its market is open (watchlist/opennow.py Run.keep_step_cards, 2026-12-04)
+    const stepBefore = new Set((seeded.cards ?? []).filter((c) => c.headline?.step).map((c) => c.id));
+    const placed = (c) => ["deadline", "dated"].includes(c.place) || (c.place === "new step" && stepBefore.has(c.id) && !!c.headline?.step);
     report.row(
       "the list is made without the step readings",
-      `open.out runs (it checks ${LITE}: free); the day is "updated" (not the last list kept), ${GEMMA} answered no step prompt, and the list holds 1 to 3 cards, at least one of them a seeded named candidate (${[...named].join(", ")}), no card's place a step ("deadline" or "dated")`,
-      `the run ${ended?.run.state ?? "did not end"}; open.out ${out?.state}, gate:open.out ${gateLine(outRec)}; today's list ${today?.day} ${today?.status} with ${cards.length} card(s) (${cards.map((c) => `${c.id}: ${c.place}`).join(", ") || "none"}), ${seededShown.length} of them seeded named candidate(s); ${answered.length} step prompt(s) answered`,
-      out?.state === "done" && outRec?.state === "free" && today?.day === run.day && today?.status === "updated" && !answered.length && cards.length >= 1 && cards.length <= 3 && seededShown.length >= 1 && cards.every((c) => ["deadline", "dated"].includes(c.place)),
+      `open.out runs (it checks ${LITE}: free); the day is "updated" (not the last list kept), ${GEMMA} answered no step prompt, and the list holds 1 to 3 cards, at least one of them a seeded named candidate (${[...named].join(", ")}), no card's place a new step ("deadline" or "dated", or "new step" only for a step card of yesterday's list, its step on its face)`,
+      `the run ${ended?.run.state ?? "did not end"}; open.out ${out?.state}, gate:open.out ${gateLine(outRec)}; today's list ${today?.day} ${today?.status} with ${cards.length} card(s) (${cards.map((c) => `${c.id}: ${c.place}${stepBefore.has(c.id) ? " (a step card yesterday)" : ""}`).join(", ") || "none"}), ${seededShown.length} of them seeded named candidate(s); ${answered.length} step prompt(s) answered`,
+      out?.state === "done" && outRec?.state === "free" && today?.day === run.day && today?.status === "updated" && !answered.length && cards.length >= 1 && cards.length <= 3 && seededShown.length >= 1 && cards.every(placed),
     );
   }
 
@@ -904,5 +921,84 @@ await group(
   },
   "refused-default",
 );
+
+// fallback: Gemma busy and its fallback free: the step readings go to the fallback at once, with no wait
+await group("fallback", 20, {}, async (g) => {
+  const { stack } = g;
+  const t0 = Date.now();
+  namedCards(stack);
+  stack.models({ [GEMMA]: "busy", [FALLBACK]: "free", [LITE]: "free" });
+  const run = await startDaily(g);
+  const { id, tr } = run;
+  const first = await nextProbe(stack, tr, GEMMA, "open.read", 40 * MIN);
+  if (!first.probe) throw new Error(`no step reading to ask: ${first.why}. The seed's named cards gave open.read nothing to read, so this group proves nothing`);
+  // nothing here waits for a model: the run goes on from its first check, so there is no next check to move the clock to
+  const ended = await stack.waitRun(id, { ms: 25 * MIN }).catch(() => null);
+  const steps = modelCalls(stack).filter((c) => c.prompt === "steps");
+  const fSteps = steps.filter((c) => c.model === FALLBACK);
+  const gSteps = steps.filter((c) => c.model === GEMMA);
+  const gProbe = callsOf(stack, GEMMA, "probe")[0];
+  const fProbe = callsOf(stack, FALLBACK, "probe")[0];
+  const job = (ended?.jobs ?? (await stack.run(id))?.jobs ?? []).find((x) => x.kind === "open.read");
+  const waitedLog = stepLog(stack).includes(`${id}|open.read|0: later (waiting)`);
+  const rec = await gateOf(stack, id, "open.read");
+  const fb = rec?.fallback ?? {};
+  // the readings open.read stored (its result rows), the code's own ("rule") aside
+  const rows = Object.values(await resultsOf(stack, id, "open.read:open_answers:")).map((v) => v?.row).filter((r) => r && r.model !== "rule");
+  const left = (await resultsOf(stack, id, "open.read:left"))["open.read:left"];
+  const today = ((await openDoc(stack)).days ?? [])[0];
+  {
+    // the two checks one claim made (the same Worker minute, a few seconds apart: the client's spacing), then the step
+    // prompts: the first of them to the fallback, after its check
+    const s0 = steps[0];
+    const oneClaim = !!gProbe && !!fProbe && fProbe.at >= gProbe.at && fProbe.at - gProbe.at <= 30 && fProbe.worker_at - gProbe.worker_at <= 30;
+    report.row(
+      "a busy Gemma hands the step readings to its fallback at once",
+      `open.read's first claim checks ${GEMMA} (busy: 503), then ${FALLBACK} (free: 200), and its first step prompt goes to ${FALLBACK} after that check; open.read never waits (no later, no "later (waiting)" in vercel.log) and is done`,
+      `${GEMMA}'s first check ${gProbe ? `HTTP ${gProbe.status} at ${hm(gProbe.worker_at)}` : "none"}; ${FALLBACK}'s first check ${fProbe ? `HTTP ${fProbe.status}, ${(fProbe.at - (gProbe?.at ?? fProbe.at)).toFixed(1)} s after it` : "none"}; the first step prompt ${s0 ? `to ${s0.model} (HTTP ${s0.status}), ${(s0.at - (fProbe?.at ?? s0.at)).toFixed(1)} s after ${FALLBACK}'s check` : "none"}; open.read ${job?.state ?? "not made"} with ${job?.laters ?? 0} later(s)${waitedLog ? ', "later (waiting)" in vercel.log' : ""}; the run ${ended?.run.state ?? "did not end within 25 min"}`,
+      gProbe?.status === 503 && fProbe?.status === 200 && oneClaim && s0?.model === FALLBACK && s0.at >= fProbe.at && job?.state === "done" && !job.laters && !waitedLog,
+    );
+  }
+  report.row(
+    "the step prompts go to the fallback, none to Gemma",
+    `every step prompt goes to ${FALLBACK} and is answered (200), none to ${GEMMA}; every step reading open.read stored is ${FALLBACK}'s`,
+    `${fSteps.length} step prompt(s) to ${FALLBACK} (HTTP ${[...new Set(fSteps.map((c) => c.status))].join(", ") || "-"}), ${gSteps.length} to ${GEMMA}, ${steps.length} in all; ${rows.length} stored reading(s), by ${[...new Set(rows.map((r) => r.model))].join(", ") || "-"}`,
+    fSteps.length > 0 && fSteps.every((c) => c.status === 200) && !gSteps.length && steps.length === fSteps.length && rows.length > 0 && rows.every((r) => r.model === FALLBACK),
+  );
+  report.row(
+    'gate:open.read is "fallback"',
+    `gate:open.read's state is "fallback": its model ${GEMMA}, its last check ${GEMMA}'s (busy, HTTP 503), its fallback ${FALLBACK} (free at its last check, used by a claim or more), and no busy spell (it never waited)`,
+    `gate:open.read ${gateLine(rec)}; its fallback ${JSON.stringify(fb)}; busy since ${rec?.busy_since ?? "-"}, spells ${JSON.stringify(rec?.spells ?? [])}, waited ${rec?.waited_s ?? 0} s`,
+    rec?.state === "fallback" && rec.model === GEMMA && rec.last?.result === "busy" && rec.last?.status === 503 && fb.model === FALLBACK && fb.uses >= 1 && fb.last?.result === "free" && !rec.busy_since && !(rec.spells ?? []).length && !(rec.waited_s > 0),
+  );
+  report.row(
+    "the day is made with the fallback's step readings",
+    `the day (${run.day}) is "updated", made with step readings (open.read:open_answers: rows), and the step readings were not given up (open.read:left's steps_down and down none)`,
+    `today's list ${today?.day} ${today?.status} with ${today?.cards?.length ?? 0} card(s) (${(today?.cards ?? []).map((c) => `${c.id}: ${c.place}`).join(", ") || "none"}); ${rows.length} stored step reading(s); open.read:left steps_down ${JSON.stringify(left?.steps_down ?? null)}, down ${JSON.stringify(left?.down ?? null)}`,
+    today?.day === run.day && today?.status === "updated" && rows.length > 0 && !!left && !left.steps_down && !left.down,
+  );
+  {
+    const st = await stack.status();
+    const rep = ended ? reportOf(st, ended.run.started_at) : null;
+    const summary = rep?.summary ?? "";
+    // the line daily.end writes for a gate whose fallback read (watchlist/steps.py _fallback_lines): from its first use
+    const want = fb.first_at ? `Open now's step readings ran on ${FALLBACK} while ${GEMMA} was busy (from ${hm(fb.first_at)})` : null;
+    report.row(
+      "the report names the fallback",
+      `the run's report (job_runs) says "Open now's step readings ran on ${FALLBACK} while ${GEMMA} was busy (from ${fb.first_at ? hm(fb.first_at) : "HH:MM"})", with no "stayed busy" or "waited" line`,
+      `report ${rep ? `${rep.status}: "${summary}"` : "not found"}`,
+      !!want && summary.includes(want) && !/stayed busy/.test(summary) && !/\bwaited\b/.test(summary),
+    );
+    const status = await stack.python(["-m", "backend.status"]);
+    const line = status.out.split("\n").find((l) => l.includes(id)) ?? "";
+    report.row(
+      "backend.status shows the run",
+      `python3 -m backend.status (exit 0) lists ${id} as done with no "(Open now waited ...)" note, and its report with the fallback's line`,
+      `exit ${status.code}; the run's line "${norm(line)}"; the fallback's line ${want && status.out.includes(want) ? "among its reports" : "not among its reports"}`,
+      status.code === 0 && /\bdone\b/.test(line) && !/Open now waited/.test(line) && !!want && status.out.includes(want),
+    );
+  }
+  say(`fallback: the group took ${secs(t0)} s`);
+});
 
 report.finish(ONLY.join("-"));

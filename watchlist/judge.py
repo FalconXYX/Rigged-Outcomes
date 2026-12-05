@@ -39,8 +39,12 @@ code (settled_late), never by the model.
     check_markets(markets, conn, client=None) -> {condition_id: check}
 
 A check is {"query", "headlines", "what_happened", "public_at", "surprise",
-"who_knew_first", "public_signals", "verdict", "reason", "model", "tries"},
-cached in the store by (condition_id, PROMPT_VERSION). A check that found no
+"who_knew_first", "public_signals", "verdict", "reason", "model", "tries"}
+(and "said_no_report" when its what_happened said so), cached in the store by
+(condition_id, PROMPT_VERSION). Its words are the ones the closed list
+publishes: what_happened a short sentence of facts with no date, never what
+the headlines did not show, and each field within its cap, cut only at a
+sentence's end (normalise, 2026-12-04). A check that found no
 report of the resolution is searched and judged once more on the next run
 (needs_check: RECHECKS); any other check is final. A market whose news or
 judgement failed is left out of the answer (and tried again next run). A
@@ -65,7 +69,10 @@ from watchlist.common import DAY, iso, log, to_epoch
 PACIFIC = ZoneInfo("America/Los_Angeles")   # Google News stamps a report dated but not timed at midnight here
 
 # closed-check-4 is skipped on purpose: it is the name of an untested draft with judgement changes in an
-# earlier proposal's evidence, so its answers can never be mistaken for these in the cache.
+# earlier proposal's evidence, so its answers can never be mistaken for these in the cache. The wording of
+# 2026-12-04 (what_happened: a short sentence of facts with no date; the length limits) keeps the version: the
+# verdicts are asked as before, and a new version would judge again, and change, the published cards of every list
+# made again.
 PROMPT_VERSION = "closed-check-6"
 # The verdicts want a stronger free model than flash-lite; flash-lite (fast, 15 a minute) answers when it
 # is busy. Not gemini-3.8-flash: its free tier allows 20 requests a day and it is often "high demand" (503).
@@ -88,6 +95,15 @@ NEAR_AFTER_HOURS = 6      # ... then the nearest the close, those up to this lon
 RULES_CHARS = 900
 SETTLED_LATE_DAYS = 3     # an answer public this long before the close is old news, whatever the end date
 RECHECKS = 1              # a check that found no report is searched and judged once more, on the next run
+# What a check publishes of the model's own words (2026-12-04: a weak case's summary was cut mid-sentence on its
+# card, and the words were kept with no cap). The prompt asks for at most these many words ...
+WHAT_WORDS = 12           # what_happened: one short sentence (a closed card shows two lines of it)
+WHO_WORDS = 10            # who_knew_first: a few words
+REASON_WORDS = 40         # reason: one or two short sentences
+# ... and the code keeps at most these many characters, whole sentences only (whole_sentences): a first sentence
+# longer than its cap is kept whole up to twice the cap, and past that the answer is unusable (left out, and the
+# market judged again at the next run, as one with no verdict)
+WHAT_CHARS, WHO_CHARS, REASON_CHARS = 120, 80, 300
 
 VERDICTS = ("potential case", "weak", "not a case")
 SURPRISE = ("yes", "somewhat", "unknown", "no")
@@ -128,17 +144,17 @@ Not a case:
 - the winning answer means nothing happened: a deadline passed, a thing did not occur;
 - the answer itself was announced or scheduled in public in advance (a date set for a reveal is not the answer).
 
-Be honest when the headlines do not cover the market: say no report was found, use "unknown" where you cannot tell, and never invent events.
+Be honest when the headlines do not cover the market: leave public_at empty, use "unknown" where you cannot tell, and never invent events.
 
 For each market return:
 - id: as given.
-- what_happened: one plain sentence: what the outcome was and the day it first became public (the earliest headline that reports it). If no headline reports it, say what the market's resolution means and that no report was found.
-- public_at: that earliest report's time exactly as given (a date alone when only the date is given), or "" when none reports it. A preview, a forecast or a report that it might happen is not a report of the outcome.
+- what_happened: one short plain sentence of at most {WHAT_WORDS} words stating the outcome as a fact: what happened and who did it, from the headlines, or from the market's resolution when no headline reports it. Write no date or time (the page shows when the news came out), and nothing about what the headlines do or do not show.
+- public_at: the time of the earliest headline that reports the outcome, exactly as given (a date alone when only the date is given), or "" when none reports it. A preview, a forecast or a report that it might happen is not a report of the outcome.
 - surprise: "yes" when the headlines show the outcome or its timing was unexpected; "somewhat" when there was real doubt either way; "no" when it was expected; "unknown" when the headlines do not say.
-- who_knew_first: a few words naming the small group (point 1), or "nobody".
+- who_knew_first: a few words, at most {WHO_WORDS}, naming the small group (point 1), or "nobody".
 - public_signals: "none", "some", "clear" or "unknown": public signs before the announcement that it was coming (an official schedule, a warning, reports that it was coming).
 - verdict: "potential case" when both points hold, "weak" when one of them is doubtful, "not a case" when one of them fails.
-- reason: one or two plain sentences a non-expert understands: who held the answer, and how it came out. No trading numbers.
+- reason: one or two short plain sentences, at most {REASON_WORDS} words in all, that a non-expert understands: who held the answer, and how it came out. No trading numbers.
 
 Markets:
 """
@@ -231,9 +247,103 @@ def card(market, headlines=None):
     return out
 
 
+# A full stop that ends no sentence: after an initial or an abbreviation ("U.S.", "Dr.", "Dec.")
+_ABBREV = re.compile(r"(?:\b[A-Z]\.(?:[A-Z]\.)*|\b(?:Mr|Mrs|Ms|Dr|St|Jr|Sr|Inc|Ltd|Co|Corp|vs|No|Gen|Gov|Sen|Rep|Lt|"
+                     r"Col|Sgt|Capt|Prof|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.)$")
+_SENTENCE_MARK = re.compile(r"[.!?]+[\"'”’)\]]*(?=\s|$)")
+
+
+def sentences_of(text):
+    """text as its sentences, each with its end mark: a ., ! or ? before a space or the end, unless the word before a
+    full stop is an initial or an abbreviation (_ABBREV). Text after the last mark is a sentence too."""
+    s, out, start = str(text or ""), [], 0
+    for m in _SENTENCE_MARK.finditer(s):
+        if s[m.start()] == "." and _ABBREV.search(s[start:m.start() + 1]):
+            continue
+        out.append(s[start:m.end()].strip())
+        start = m.end()
+    out.append(s[start:].strip())
+    return [x for x in out if x]
+
+
+def whole_sentences(text, limit):
+    """text within `limit` characters, cut only at a sentence's end, never inside one (a cut sentence is what the
+    closed card showed: "...but no report was found in…"): its first sentences while they fit; the first alone when
+    it is longer, up to twice the limit; None past that (a runaway answer: the check is unusable). Spaces are made
+    single; "" stays ""."""
+    s = " ".join(str(text or "").split())
+    if len(s) <= limit:
+        return s
+    parts, keep = sentences_of(s), ""
+    for p in parts:
+        if len(f"{keep} {p}".strip()) > limit:
+            break
+        keep = f"{keep} {p}".strip()
+    if keep:
+        return keep
+    return parts[0] if parts and len(parts[0]) <= 2 * limit else None
+
+
+# What the headlines did not show, in what_happened (the prompt asked for it until 2026-12-04: "..., but no report
+# was found in the provided headlines."): NO_REPORT's forms, and a report "of" something "was not found"
+_UNSHOWN = re.compile(r"\bno\s+(?:[\w'’-]+\s+){0,2}?(?:reports?|headlines?|articles?|coverage)\b(?:\s+[\w'’,-]+){0,8}?"
+                      r"\s+(?:was|were|could be|has been|have been)\s+(?:found|available|provided)\b|"
+                      r"\b(?:the\s+)?(?:provided\s+|given\s+)?headlines\s+(?:do|did)\s+not\b|"
+                      r"\bnone of the (?:provided\s+|given\s+)?headlines\b|"
+                      r"\b(?:could not|couldn't|did not|didn't) find (?:a|any) (?:reports?|headlines?|articles?)\b|"
+                      r"\bnot (?:been )?(?:reported|mentioned|covered|confirmed) (?:in|by) (?:the )?"
+                      r"(?:provided |given )?headlines\b", re.I)
+# what joins such a clause on to the facts before it (", but no report was found ...", "; no report ...", " - no ...")
+_HEDGE_JOIN = re.compile(r"(?:[,;]\s*(?:but|yet|although|though|however,?|while)|\s+(?:but|although|though))\s+|"
+                         r";\s*|\s+[-–—]\s+", re.I)
+# A day written in what_happened ("on December 3, 2026", "on Dec. 1", "on 3 December"), which the prompt asks it to
+# leave out: the model reads UTC times, and the card's days are Toronto's (2026-12-04: the pardon card said "on
+# December 3, 2026" beside "Closed Dec 2"). One followed by "and", "or", "to", "through", "until" or a dash (a
+# range) stays: leaving it out would break the sentence.
+_ON_DATE = re.compile(r",?\s+on\s+(?:(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday),?\s+)?"
+                      r"(?:(?:" + _MONTHS + r")\.?\s+\d{1,2}(?:st|nd|rd|th)?|\d{1,2}(?:st|nd|rd|th)?\s+(?:" + _MONTHS +
+                      r")\.?)(?:,?\s+20\d\d)?(?![\w-])(?=\s*(?:[.,;:!?)]|$)|\s+(?!(?:and|or|to|through|until)\b)\w)",
+                      re.I)
+
+
+def _drop_dates(text):
+    """text without the days _ON_DATE finds; one set off by commas (", on December 3,") takes both with it."""
+    out, last = [], 0
+    for m in _ON_DATE.finditer(text):
+        out.append(text[last:m.start()])
+        last = m.end()
+        if m.group(0).startswith(",") and text[last:last + 1] == ",":
+            last += 1
+    return "".join(out) + text[last:]
+
+
+def facts_only(text):
+    """what_happened as the card shows it: what happened, never what the headlines did not show, and no date. A
+    sentence with such words (NO_REPORT, _UNSHOWN) keeps what comes before the word joining them on (", but no
+    report was found ..." goes), or goes whole when nothing is left before it; then a day _ON_DATE finds goes. When
+    that would leave fewer than three words, the text stands as the model wrote it."""
+    s = " ".join(str(text or "").split())
+    kept = []
+    for p in sentences_of(s):
+        m = NO_REPORT.search(p) or _UNSHOWN.search(p)
+        if m is None:
+            kept.append(p)
+            continue
+        joins = list(_HEDGE_JOIN.finditer(p, 0, m.start()))
+        head = p[:joins[-1].start()].rstrip(" ,;:") if joins else ""
+        if len(head.split()) >= 3:
+            end = p.rstrip()[-1:]
+            kept.append(head + (end if end in ("!", "?") else "."))
+    out = _drop_dates(" ".join(kept)).strip()
+    return out if len(out.split()) >= 3 else s
+
+
 def normalise(check):
-    """A model check with its fields cut to the allowed values; None when the
-    verdict is missing."""
+    """A model check with its fields cut to the allowed values; None when the verdict is missing, or when
+    what_happened, who_knew_first or reason runs far past its cap (whole_sentences: a runaway answer is asked
+    again at the next run). The words kept are the ones published: what_happened's facts only (facts_only), and
+    each field within its cap (WHAT_CHARS, WHO_CHARS, REASON_CHARS) at a sentence's end. said_no_report: the model's
+    what_happened said no report was found (NO_REPORT), for no_report once those words are left out."""
     c = {k: str(check.get(k) or "").strip() for k in ("what_happened", "public_at", "surprise", "who_knew_first",
                                                      "public_signals", "verdict", "reason")}
     c["verdict"] = c["verdict"].lower()
@@ -241,6 +351,13 @@ def normalise(check):
         return None
     c["surprise"] = c["surprise"].lower() if c["surprise"].lower() in SURPRISE else "unknown"
     c["public_signals"] = c["public_signals"].lower() if c["public_signals"].lower() in SIGNALS else "unknown"
+    if NO_REPORT.search(c["what_happened"]):
+        c["said_no_report"] = True
+    for key, limit, text in (("what_happened", WHAT_CHARS, facts_only(c["what_happened"])),
+                             ("who_knew_first", WHO_CHARS, c["who_knew_first"]), ("reason", REASON_CHARS, c["reason"])):
+        c[key] = whole_sentences(text, limit)
+        if c[key] is None:
+            return None
     return c
 
 
@@ -277,12 +394,14 @@ def said_headlines(check):
 
 def no_report(check):
     """True when a check found no report of the resolution: no public_at, or what_happened says none was found
-    while public_at names none of the headlines it read. A public_at that is one of its headlines' times is a
-    report, whatever what_happened says about earlier ones."""
+    (or said it before normalise left those words out: said_no_report) while public_at names none of the headlines
+    it read. A public_at that is one of its headlines' times is a report, whatever what_happened says about earlier
+    ones."""
     c = check or {}
     if not str(c.get("public_at") or "").strip():
         return True
-    return not said_headlines(c) and bool(NO_REPORT.search(str(c.get("what_happened") or "")))
+    said = bool(c.get("said_no_report")) or bool(NO_REPORT.search(str(c.get("what_happened") or "")))
+    return not said_headlines(c) and said
 
 
 def tries(check):

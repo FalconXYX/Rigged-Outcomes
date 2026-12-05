@@ -217,10 +217,14 @@ failed, the key was refused or the day's allowance is spent), the day keeps
 the last list's cards that are still candidates and not held back, adds
 none, and is stored as "not updated today"; but a list already made that
 day stands as it was (and the run's report says so, watchlist.problems).
-The step model being down (three step readings in a row failed, every step
-reading failed, or the gated step gave up waiting for it: 2 hours at most,
-watchlist.steps.GATE_WAIT_MAX_S) only stops the step readings
-(Run.steps_down): the list is made without them. When
+The step readings go to kinds.STEP_FALLBACK_MODEL while Gemma is busy
+(make_step_client). Both being down (three step readings in a row failed,
+every step reading failed, or the gated step gave up waiting for them: 2
+hours at most, watchlist.steps.GATE_WAIT_MAX_S) only stops the step readings
+(Run.steps_down): the list is made without new ones, and each card of the
+last list that held its place by a step keeps that step while its market is
+open (Run.keep_step_cards), so a day with no readings never drops a step
+card for the stories due soonest. When
 Polymarket does not answer the pool's walk, it is asked again for about 7.5
 minutes (net.patiently); then the run stops before it changes anything, and
 open.json and the stored days stay as they were. The news feed counts as
@@ -287,7 +291,14 @@ from watchlist.common import (CACHE_DIR, DAY, ROOT, Budget, iso, local_bounds, l
 
 OUT_PATH = os.path.join(ROOT, "web", "public", "data", "open.json")
 NEWS_CACHE = os.path.join(CACHE_DIR, "open_news.json")
-KEEP_DAYS = 14              # days kept in open.json
+# Days kept in open.json (2026-12-04, the user: "publish one or two days"): the page reads the newest list and the
+# last updated list's run time (OpenNow.tsx), the catalog the newest two days' cards (sync.OPEN_DAYS: a card a
+# visitor still has open from the day before can be watched), so two, and the newest "updated" day when neither is
+# (open_doc). The stored days (store.open_days) are kept as before.
+KEEP_DAYS = 2
+# What the stored cards keep for the backend alone (the closed list's matching and the watchlist's markets,
+# store.open_story_idents), left out of open.json: nothing on the page or in the Worker reads them
+INTERNAL_CARD_KEYS = ("entered", "event_ids", "slugs")
 # The step reading, frozen (a new wording is a new version and reads again). "open-step-1" was the narrow,
 # numbered, decider-named reading on kinds.STEP_MODEL that passed the bars on 2026-11-13's yardstick (the module
 # docstring). "open-step-2" (2026-11-26) reads the market's own question, deadline and resolving sentence, every
@@ -328,7 +339,10 @@ GATED_STEP_RETRIES = 2      # a gated step client's tries of one reading (Retry-
 GATED_STEP_BUSY_TRIES = 1   # busy failures of one step reading before a gated run leaves it (its client tried twice)
 GATED_OPEN_BUSY_TRIES = 2   # busy failures of one names or "already out" request before a gated run waits (BUSY_WAIT
                             # apart)
-STEP_INTERVAL = 2.5         # seconds between step requests' starts
+STEP_INTERVAL = ai.MIN_INTERVAL     # seconds between step requests' starts: the fallback's free tier allows 15 a
+                                    # minute (kinds.STEP_FALLBACK_MODEL); Gemma's 20-90 s answers are no slower for it
+STEP_PASS_OVER_S = 600      # a busy Gemma is asked after its fallback this long, then first again (the gate's
+                            # PROBE_EVERY_S: a busy model is retried every 10 minutes)
 OUT_RESERVE_MINUTES = 20    # a run's last minutes, kept for the "already out" readings: no step reading starts in them
 SEARCHES_PER_STORY = LISTS["open_searches_per_story"]   # 1: one news search a story
 # 1: one step reading a story, and a second (in reverse order) only for the stories that would take the places;
@@ -783,7 +797,7 @@ For each market return:
 - search_names: the main names to search the news for, 1 to 4 words (such as "Jane Doe", "Ruritania Freedonia", "Acme Globex").
 - search_event: those names plus the words of the event that would settle the market, 3 to 8 words, no dates (such as "Jane Doe resign fired", "Ruritania Freedonia attack", "Acme Globex merger").
 
-Fill every slot the kind needs, in plain words, with "the" where English needs it. Write "" for a slot you cannot fill from the market's words.
+Fill every slot the kind needs, in plain words, with "the" where English needs it. Write "" for a slot you cannot fill from the market's words. Each slot is at most 80 characters (the question at most 160).
 
 Then put your names into the kind's question and read it back: it must be one plain, correct English question. Made-up examples:
 - After a verb in the question (carry out, order, announce, hold, agree to, launch, release, name, make, have), "what" is a noun phrase with its article, never a verb: "Will Ruritania carry out an invasion of Freedonia?" (what = "an invasion of Freedonia", not "invade Freedonia" or "strike on Freedonia"); "Will Ruritania announce its withdrawal from the Northern Pact?" (not "leave the Northern Pact"); "Will Freedonia agree to a ceasefire with Ruritania?" (not "agrees to a ceasefire").
@@ -1159,12 +1173,16 @@ def open_client(gated=False):
 
 
 def make_step_client(gated=False):
-    """The step reading's model alone (kinds.STEP_MODEL, free, with its own allowance): no fallback, since no
-    other model has passed the bars. Its 503s come back in under a second, so the client retries them itself.
-    gated: a gated step's client (Run.gate): GATED_STEP_RETRIES tries and no wait after the last, so a busy
-    reading fails in about 31 s (Gemma's Retry-After is 30 s) and the step waits outside."""
-    return ai.Client(models=(K.STEP_MODEL,), retries=GATED_STEP_RETRIES if gated else 6, min_interval=STEP_INTERVAL,
-                     wait_after_last=not gated)
+    """The step reading's models: kinds.STEP_MODEL (Gemma, free, with its own allowance) first, then
+    kinds.STEP_FALLBACK_MODEL while Gemma is busy (2026-12-04: Gemma's "high demand" left the step readings
+    unmade on Dec 2 and 3). Gemma's 503s come back in under a second, so the client retries them itself; a
+    reading whose every try of Gemma failed busy goes to the fallback, and Gemma is asked after it for
+    STEP_PASS_OVER_S, then first again. A gated step's gate (watchlist.steps.Gate) checks Gemma first each claim
+    and, while it is busy, the fallback, so a claim reads on the fallback from its first request. gated: a gated
+    step's client (Run.gate): GATED_STEP_RETRIES tries a model and no wait after the last, so a busy reading fails
+    in about 31 s (Gemma's Retry-After is 30 s) when both are busy, and the step waits outside."""
+    return ai.Client(models=(K.STEP_MODEL, K.STEP_FALLBACK_MODEL), retries=GATED_STEP_RETRIES if gated else 6,
+                     min_interval=STEP_INTERVAL, wait_after_last=not gated, pass_over_s=STEP_PASS_OVER_S)
 
 
 def answers_by_id(parsed, key):
@@ -2259,10 +2277,11 @@ def clean_title(title, source):
 
 
 def _out_headline(h, steps, on_card):
+    """A headline as open.json publishes it; its link only when it is an https:// one (news.https_url), else ""."""
     k = _key(h)
     return {"title": clean_title(h["title"], h.get("source")), "source": clean_source(h.get("source")),
-            "published": h.get("published"), "url": h.get("url") or "", "step": k in {_key(s) for s in steps},
-            "on_card": on_card is not None and k == _key(on_card)}
+            "published": h.get("published"), "url": news.https_url(h.get("url")),
+            "step": k in {_key(s) for s in steps}, "on_card": on_card is not None and k == _key(on_card)}
 
 
 def story_markets(story, now):
@@ -2597,19 +2616,25 @@ def build_card(story, pick, label, listed_since, steps, reveal, now, checked_at=
 
 
 def open_doc(conn, now, keep_days=KEEP_DAYS):
-    """open.json from the stored days, newest first, each day's cards cut to
-    PER_DAY (as upsets.make_doc does), so a day stored under the older five
-    places is published as its best three. Days before the first one with a
-    card are left out: until a list has a card, the page has nothing to
-    show (it says "Coming soon")."""
+    """open.json from the stored days, newest first: the newest keep_days
+    (KEEP_DAYS: the page reads the newest, the catalog the newest two), and,
+    when none of them is "updated", the newest day that is (the page's
+    "Updated" time is that list's run, OpenNow.tsx). Each day's cards are cut
+    to PER_DAY (as upsets.make_doc does), so a day stored under the older
+    five places is published as its best three, and carry no
+    INTERNAL_CARD_KEYS. Days before the first one with a card are left out:
+    until a list has a card, the page has nothing to show (it says "Coming
+    soon")."""
     stored = store.open_days(conn)
     first = min((d["day"] for d in stored if d["cards"]), default=None)
+    shown = [d for d in stored if first is not None and d["day"] >= first]
+    kept = shown[:keep_days]
+    if kept and not any(d["status"] == STATUS_UPDATED for d in kept):
+        kept += [d for d in shown[keep_days:] if d["status"] == STATUS_UPDATED][:1]
     days = []
-    for d in stored[:keep_days]:
-        if first is None or d["day"] < first:
-            continue
+    for d in kept:
         info = d.get("info") or {}
-        cards = [{k: v for k, v in c.items() if k != "entered"} for c in d["cards"][:K.PER_DAY]]
+        cards = [{k: v for k, v in c.items() if k not in INTERNAL_CARD_KEYS} for c in d["cards"][:K.PER_DAY]]
         new = int(info.get("new_today") or 0)
         days.append({"day": d["day"], "status": d["status"], "run_at": _iso_z(d["run_at"]), "cards": cards,
                      "new_today": min(new, sum(1 for c in cards if c.get("label") == "new")),
@@ -2684,6 +2709,8 @@ class Run:
         self.step_client = step_client if step_client is not None else client
         self.workers = max(1, int(workers or 1))
         self.model_steps = {}            # {story: step_verdicts()} from the stored step readings
+        self.kept = {}                   # {story: [step headline]}: the last list's step cards kept on a day with no
+                                         # step readings (keep_step_cards)
         self.step_stats = Counter()      # what the step reading did this run
         self.step_failed = set()         # stories whose step reading failed this run (read again next run)
         self.step_failed_busy = set()    # of them, those the model was busy for (a catch-up reads them again)
@@ -3805,6 +3832,51 @@ class Run:
                 out.append(h)
         return out
 
+    def card_steps(self, key, provisional=False):
+        """The steps a story ranks and shows with (rows, cards): its readings' (steps), and on a day with no step
+        readings those its card on the last list kept (keep_step_cards). The "already out" check reads the
+        readings' alone (given), as the day's earlier steps did."""
+        out = self.steps(key, provisional)
+        mine = {_key(h) for h in out}
+        return out + [h for h in self.kept.get(key) or () if _key(h) not in mine]
+
+    def keep_step_cards(self, prev):
+        """A day the step readings could not be made (steps_down: the step model and its fallback busy, failing
+        or refused): each card of the last list (prev) that held its place by a step (a step on its face) keeps
+        the steps it showed (kept, which card_steps reads for the ranking and the card) while its story can still
+        take a place: due_of (an insider kind with names, its card's market open after today), not answered. On
+        Dec 2, 2026 three step cards whose events were still open fell to the stories due soonest: the new step
+        prompt had no reading yet and Gemma was busy. A step headline a reading of today's version judged (read
+        and not marked, or the two readings disagreed) stays out: the readings decide what they read. A kept step
+        ranks as any step (a live step that counts, step_tier), so it leaves after LIVE_DAYS as it would on a day
+        with readings; the "already out" check reads what it always reads (given), and a card shows only when that
+        check read it clean today. Returns kept ({} on a day with the readings)."""
+        self.kept = {}
+        if not self.steps_down:
+            return self.kept
+        for c in (prev or {}).get("cards") or []:
+            k, face = c.get("id"), c.get("headline") or {}
+            if not (face.get("step") and k in self.stories) or k in self.answered or self.due_of(k) is None:
+                continue
+            hist = self.step_hist(k) if self.step_readable(k) else []
+            v = self.model_steps.get(k) or {}
+            judged = read_keys(hist, 1) - {_key(h) for h in list(v.get("both") or []) + list(v.get("pending") or [])}
+            own = self.stories[k].get("headlines") or []
+            by_key, by_url = {_key(h): h for h in own}, {h["url"]: h for h in own if h.get("url")}
+            steps, seen = [], set()
+            for h in [face] + [x for x in c.get("headlines") or [] if x.get("step")]:
+                h = _bare(by_key.get(_key(h)) or by_url.get(h.get("url")) or h)   # the story's own copy when it has one
+                if _key(h) not in seen and _key(h) not in judged:
+                    seen.add(_key(h))
+                    steps.append(h)
+            if steps:
+                self.kept[k] = steps
+        if self.kept:
+            self.counts["step cards kept from the last list (no step readings today)"] = len(self.kept)
+            log(f"  no step readings today ({ai._scrub(str(self.steps_down))[:120]}): the last list's step cards "
+                f"keep their steps: {', '.join(sorted(self.kept))}")
+        return self.kept
+
     def against(self, key):
         """The story's headlines the readings called a denial, a no from the other side, a step away or a plan past
         the deadline (AGAINST)."""
@@ -3873,7 +3945,7 @@ class Run:
                               news=news, needs_step=self.needs_step(k))
                 dated.append(r)
             else:
-                r = story_row(k, s["group"], caps["deciders"], caps["thread"], day, self.steps(k, provisional),
+                r = story_row(k, s["group"], caps["deciders"], caps["thread"], day, self.card_steps(k, provisional),
                               [h for h, _ in out_headlines(rs)], self.now, kind=s["kind"], family=caps["family"],
                               events=caps["events"], against=self.against(k), end_ts=m.get("end_ts"), news=news,
                               needs_step=self.needs_step(k))
@@ -3890,13 +3962,16 @@ class Run:
     def build(self, prev, prev_updated=None):
         """Steps 5-7: the step reading, then rounds of the list, with the
         stories it would take read ("already out") until they hold still or
-        the run's time is spent. Returns (picks, held, readings)."""
+        the run's time is spent; on a day the step readings could not be
+        made, the last list's step cards keep their steps (keep_step_cards).
+        Returns (picks, held, readings)."""
         self.answered = store.open_answered(self.conn) | self.answered
         self.shortlist(prev_updated if prev_updated is not None else prev)
         self.read_all_steps()
         prev_cards = (prev or {}).get("cards") or []
         if not self.dry_run:
             self.released_works(list(self.stories))
+        self.keep_step_cards(prev)
         readings = {k: self.history(k) for k in self.stories if self.due_of(k) is not None}
         asked = set()
         recheck = [] if self.dry_run else self.recheck_jobs(prev_cards, readings)
@@ -3953,7 +4028,7 @@ class Run:
             label, since = label_of(p["id"], prev_cards, store.open_story_days(self.conn, p["id"]), self.today)
             rs = readings.get(p["id"]) or []
             checked = max((r["data"].get("read_at") or r["created_at"] for r in rs), default=None)
-            out.append(build_card(s, p, label, since, self.steps(p["id"]), self.reveal.get(p["id"]), self.now,
+            out.append(build_card(s, p, label, since, self.card_steps(p["id"]), self.reveal.get(p["id"]), self.now,
                                   checked_at=checked, denials=self.against(p["id"]), written_at=self.written_at))
         return out
 

@@ -8,7 +8,9 @@ it was called a surprise.
     search(query, after=None, before=None, limit=LIMIT) -> [headline]
 
 A headline is {"title", "source", "published" (ISO UTC), "url"}, in Google's
-relevance order. after / before (epoch seconds or ISO) become Google's own
+relevance order; its url is an https:// link or "" (https_url: the lists
+publish only https links, the security review of 2026-12-04). after / before
+(epoch seconds or ISO) become Google's own
 after:YYYY-MM-DD / before:YYYY-MM-DD operators, on Toronto days. Requests
 are spaced MIN_INTERVAL apart by the job's Spacer (SPACING, set per job: no
 state is kept at module level); errors raise NewsError (transient for a
@@ -74,9 +76,17 @@ def _tag(block, name):
     return html.unescape(text).strip()
 
 
+def https_url(url):
+    """The link when it is an https:// one, else "": a headline's link is published as it is (the page opens it),
+    so a javascript:, data: or plain http: link from a feed never reaches it."""
+    u = str(url or "").strip()
+    return u if u[:8].lower() == "https://" and len(u) > 8 else ""
+
+
 def parse(xml):
     """[headline] from a Google News RSS document. The title's trailing
-    " - Source" is cut when it repeats the item's source."""
+    " - Source" is cut when it repeats the item's source; a link that is not
+    https:// is kept as "" (https_url)."""
     out = []
     for block in _ITEM.findall(xml or ""):
         title, source = _tag(block, "title"), _tag(block, "source")
@@ -88,7 +98,8 @@ def parse(xml):
         except (TypeError, ValueError):
             published = None
         if title:
-            out.append({"title": title, "source": source, "published": published, "url": _tag(block, "link")})
+            out.append({"title": title, "source": source, "published": published,
+                        "url": https_url(_tag(block, "link"))})
     return out
 
 

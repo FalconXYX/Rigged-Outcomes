@@ -113,6 +113,8 @@ async function botFailOnly() {
   expect("bot-fail: seed catalog", cat, 200);
   const r = await call("POST", "/api/markers", { body: { market: mA, t: 1.77e9, label: "Should fail", token: TOKEN } });
   expect("bot-fail: a token the secret rejects is 403 bot_check", r, 403, "bot_check");
+  const un = await call("DELETE", `/api/watch?story=${encodeURIComponent(`story ${RUN} a`)}`, { body: { token: TOKEN } });
+  expect("bot-fail: stopping a watch with a token the secret rejects is 403 bot_check", un, 403, "bot_check");
 }
 
 async function productionOnly() {
@@ -120,6 +122,9 @@ async function productionOnly() {
   expect("production: seed catalog", cat, 200);
   const r = await call("POST", "/api/markers", { body: { market: mA, t: 1.77e9, label: "Wrong host", token: TOKEN } });
   expect("production: a token from another hostname is 403 bot_check", r, 403, "bot_check");
+  const un = await call("DELETE", `/api/watch?story=${encodeURIComponent(`story ${RUN} a`)}`, { body: { token: TOKEN } });
+  expect("production: stopping a watch with a token from another hostname is 403 bot_check", un, 403, "bot_check");
+  expect("production: the owner's marker removal is there (an unknown marker is 404)", await call("DELETE", `/api/job/markers/${crypto.randomUUID()}`, { auth: JOB }), 404, "not_found");
   for (let i = 1; i <= 10; i++) await call("GET", "/api/job/status", { visitor: `p${i}`, auth: "wrong" });
   expect("production: X-Test-Visitor is ignored (ten wrong tokens from one address lock it)", await call("GET", "/api/job/status", { visitor: "other", auth: "wrong" }), 429, "locked");
   expect("production: the right token still gets in from that address", await call("GET", "/api/job/status", { visitor: "other", auth: JOB }), 200);
@@ -290,6 +295,30 @@ async function suite() {
     check("markers: the undone marker is gone", !list.body?.markers?.some((m) => m.id === id));
 
   }
+  {
+    // the owner (the job token) lists a market's markers and removes anyone's, as its author's undo would
+    const m = await call("POST", "/api/markers", { visitor: "own", body: { market: mA, t: t0 + 95_000, label: "Owner removes this", token: TOKEN } });
+    check("owner: a visitor's marker to remove", m.status === 201, m);
+    const id = m.body?.marker?.id;
+    const mine = (r) => r.body?.markers?.some((x) => x.id === id);
+    const owned = await call("GET", `/api/job/markers?market=${mA}`, { auth: JOB });
+    check("owner: the list holds the market's live markers", owned.status === 200 && owned.body?.market === mA && owned.body.listed === true && mine(owned), owned.body);
+    check("owner: ...in the Marker shape", Object.keys(owned.body?.markers?.[0] ?? {}).sort().join() === "created_at,id,label,source,t");
+    expect("owner: the list needs the job token", await call("GET", `/api/job/markers?market=${mA}`, { visitor: "own-x" }), 401, "unauthorized");
+    expect("owner: a bad market name is 400", await call("GET", "/api/job/markers?market=Bad%20Name", { auth: JOB }), 400, "bad_request");
+    expect("owner: removing with no token is 401", await call("DELETE", `/api/job/markers/${id}`, { visitor: "own-x" }), 401, "unauthorized");
+    expect("owner: ...with a wrong one 401", await call("DELETE", `/api/job/markers/${id}`, { visitor: "own-x", auth: "wrong" }), 401, "unauthorized");
+    expect("owner: ...with the author's undo token 401", await call("DELETE", `/api/job/markers/${id}`, { visitor: "own-x", headers: { "x-undo": m.body?.undo } }), 401, "unauthorized");
+    check("owner: ...and the marker is still there", mine(await call("GET", `/api/markers?market=${mA}`)));
+    const del = await call("DELETE", `/api/job/markers/${String(id).toUpperCase()}`, { auth: JOB });
+    check("owner: removed with the job token (any case of its id)", del.status === 200 && JSON.stringify(del.body) === JSON.stringify({ marker: { id, market: mA, t: t0 + 95_000, label: "Owner removes this" } }), del);
+    check("owner: ...so it leaves the timeline for everyone", !mine(await call("GET", `/api/markers?market=${mA}`, { visitor: "someone" })));
+    check("owner: ...and the owner's list", !mine(await call("GET", `/api/job/markers?market=${mA}`, { auth: JOB })));
+    expect("owner: removing it again is 404", await call("DELETE", `/api/job/markers/${id}`, { auth: JOB }), 404, "not_found");
+    expect("owner: its author's undo then finds nothing (404, as the site expects)", await call("DELETE", `/api/markers/${id}`, { visitor: "own", headers: { "x-undo": m.body?.undo } }), 404, "not_found");
+    expect("owner: an unknown marker is 404", await call("DELETE", `/api/job/markers/${crypto.randomUUID()}`, { auth: JOB }), 404, "not_found");
+    expect("owner: an id that isn't a marker's is 400", await call("DELETE", "/api/job/markers/nope", { auth: JOB }), 400, "bad_request");
+  }
 
   {
     // 60 live markers on one market (6 visitors x 10, over three test days: a timeline takes 20 new ones a
@@ -342,10 +371,16 @@ async function suite() {
     check("watch: every visitor sees it on the watchlist", seen.body?.watching === true && !("count" in (seen.body ?? {})), seen.body);
     const other = await call("POST", "/api/watch", { visitor: "b", body: { story: stories.a, token: TOKEN } });
     check("watch: another visitor's watch changes nothing", other.status === 200 && other.body?.watching === true, other);
-    const un = await call("DELETE", `/api/watch?story=${s}`, { visitor: "b" });
+    // stopping takes a bot-check token as watching does (in a JSON body), checked before anything is spent
+    expect("watch: stopping with no token is 403 bot_check", await call("DELETE", `/api/watch?story=${s}`, { visitor: "b", body: {} }), 403, "bot_check");
+    expect("watch: stopping with an empty token is 403 bot_check", await call("DELETE", `/api/watch?story=${s}`, { visitor: "b", body: { token: "" } }), 403, "bot_check");
+    expect("watch: stopping with an overlong token is 403 bot_check", await call("DELETE", `/api/watch?story=${s}`, { visitor: "b", body: { token: "x".repeat(2049) } }), 403, "bot_check");
+    expect("watch: a stop with no body (a page from before the check) is 415 bad_request", await call("DELETE", `/api/watch?story=${s}`, { visitor: "b" }), 415, "bad_request");
+    check("watch: ...and none of those took it off", (await call("GET", `/api/watch?story=${s}`)).body?.watching === true);
+    const un = await call("DELETE", `/api/watch?story=${s}`, { visitor: "b", body: { token: TOKEN } });
     check("watch: anyone takes it off, for everyone", un.status === 200 && Object.keys(un.body ?? {}).join() === "watching" && un.body.watching === false, un);
     check("watch: ...so the first visitor sees it off too", (await call("GET", `/api/watch?story=${s}`)).body?.watching === false);
-    const un2 = await call("DELETE", `/api/watch?story=${s}`);
+    const un2 = await call("DELETE", `/api/watch?story=${s}`, { body: { token: TOKEN } });
     check("watch: stopping twice changes nothing", un2.status === 200 && un2.body?.watching === false, un2.body);
     const back = await call("POST", "/api/watch", { body: { story: stories.a, token: TOKEN } });
     check("watch: back on (job/work and the overview read it below)", back.body?.watching === true, back.body);
@@ -361,13 +396,17 @@ async function suite() {
     for (let i = 0; i < 15; i++) {
       const a = await call("POST", "/api/watch", { visitor: "wl", body: { story: stories.limit, token: TOKEN } });
       const a2 = await call("POST", "/api/watch", { visitor: "wl", body: { story: stories.limit, token: TOKEN } });
-      const b = await call("DELETE", `/api/watch?story=${L}`, { visitor: "wl" });
-      const b2 = await call("DELETE", `/api/watch?story=${L}`, { visitor: "wl" });
+      const b = await call("DELETE", `/api/watch?story=${L}`, { visitor: "wl", body: { token: TOKEN } });
+      const b2 = await call("DELETE", `/api/watch?story=${L}`, { visitor: "wl", body: { token: TOKEN } });
       if ([a, a2, b, b2].every((r) => r.status === 200)) changes += 2;
       else check(`watch: cycle ${i}`, false, [a, a2, b, b2].map((r) => r.status));
     }
     check("watch: 30 changes fit (no-ops spend nothing)", changes === 30, changes);
     expect("watch: the 31st change is 429 limit", await call("POST", "/api/watch", { visitor: "wl", body: { story: stories.limit, token: TOKEN } }), 429, "limit");
+    check("watch: ...someone else puts it back on", (await call("POST", "/api/watch", { visitor: "wl2", body: { story: stories.limit, token: TOKEN } })).body?.watching === true);
+    expect("watch: at the limit, a stop with no token is still 403 bot_check (the check comes before the limit)", await call("DELETE", `/api/watch?story=${L}`, { visitor: "wl", body: {} }), 403, "bot_check");
+    expect("watch: ...and a stop with one is 429 limit", await call("DELETE", `/api/watch?story=${L}`, { visitor: "wl", body: { token: TOKEN } }), 429, "limit");
+    check("watch: ...so it stays on", (await call("GET", `/api/watch?story=${L}`)).body?.watching === true);
   }
 
   // ---------- "Add to main page": added at once, no review ----------

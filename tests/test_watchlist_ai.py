@@ -737,6 +737,55 @@ def test_the_client_counts_busy_failures_and_can_skip_the_last_wait():
         problems.note = old_note
 
 
+def test_a_busy_model_is_asked_after_the_next_one_for_a_while():
+    # the step reading's client (opennow.make_step_client: Gemma, then its fallback, 2026-12-04): a request whose every
+    # try of Gemma is busy goes to the fallback, and the client asks the fallback first for pass_over_s, Gemma after
+    # it, then Gemma first again. A busy Gemma is still asked when nothing else is left (the fallback's day spent). A
+    # client made with no pass_over_s (every other one) keeps its order, and an unusable answer passes no model over
+    gemma, flash = "fake-gemma", "fake-flash"
+
+    def busy_gemma(body):
+        if body["model"] == gemma:
+            return FakeResp(503, {"error": {"message": "high demand"}}, headers={"Retry-After": "30"})
+        return FakeResp(200, interaction(json.dumps({"ok": 1}), model=flash))
+    with fake_key():
+        c = client(busy_gemma, models=(gemma, flash), retries=2, pass_over_s=600)
+        _, model, _ = c.generate("p1")
+        assert model == flash and [x["json"]["model"] for x in c.session.calls] == [gemma, gemma, flash]
+        assert c.chain() == [flash, gemma] and c.stats["fallbacks"] == 1 and c.stats["busy"] == 2
+        c.generate("p2")
+        assert [x["json"]["model"] for x in c.session.calls[3:]] == [flash]          # straight to the fallback
+        c.pass_over(gemma, 0)                                                       # its time is up: first again
+        assert c.chain() == [gemma, flash]
+        c.pass_over(gemma)
+        c.skip.add(flash)
+        assert c.chain() == [gemma]                                                 # the only one left
+        plain = client(busy_gemma, models=(gemma, flash), retries=2)
+        plain.generate("p")
+        assert plain.chain() == [gemma, flash] and plain.passed == {}
+
+        def unusable_gemma(body):
+            if body["model"] == gemma:
+                return FakeResp(200, {"status": "completed", "steps": []})
+            return FakeResp(200, interaction("{}", model=flash))
+        c = client(unusable_gemma, models=(gemma, flash), retries=1, pass_over_s=600)
+        c.generate("p")
+        assert c.chain() == [gemma, flash] and c.passed == {}
+
+
+def test_a_probe_checks_the_model_it_is_given():
+    # the gate's look at the next model of the chain while the first is busy (watchlist.steps.Gate): probe(model)
+    seen = []
+
+    def answer(body):
+        seen.append(body["model"])
+        return FakeResp(200, interaction("ok", model=body["model"]))
+    with fake_key():
+        c = client(answer, models=("fake-gemma", "fake-flash"))
+        assert c.probe()["model"] == "fake-gemma" and c.probe(model="fake-flash")["model"] == "fake-flash"
+    assert seen == ["fake-gemma", "fake-flash"] and c.stats["probes"] == 2 and c.stats["requests"] == 0
+
+
 def test_api_key_from_environment_or_env_file():
     old_env = os.environ.pop("GEMINI_API_KEY", None)
     old_file = ai.ENV_FILE

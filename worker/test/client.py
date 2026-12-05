@@ -172,11 +172,46 @@ def status(base):
           "\nFailed steps (last 14 days):\n" in out and "\nReports:\n" in out, out[:300])
 
 
+def markers(base):
+    """python3 -m backend.markers against the real Worker: a visitor's marker listed with its id, then removed by
+    the owner, so it leaves the timeline for everyone."""
+    from backend import markers as M
+    c = sync.Client(base, "dev-job-token", retry_waits=())
+    tag = secrets.token_hex(4)
+    name = f"client-{tag}"
+    c.request("PUT", "/api/job/catalog", {"markets": [{"name": name, "slug": f"client-slug-{tag}"}]})
+    visitor = {"x-test-visitor": f"client-{tag}", "x-test-day": f"client-{tag}"}
+    r = requests.post(f"{base}/api/markers", json={"market": name, "t": 1772240100, "label": "Client marker",
+                                                   "token": "XXXX.DUMMY.TOKEN.XXXX"}, headers=visitor, timeout=20)
+    mid = r.json().get("marker", {}).get("id") if r.status_code == 201 else None
+    check("markers: a visitor's marker", mid is not None, r.text)
+
+    def run(*argv):
+        out, err, old = io.StringIO(), io.StringIO(), sync.client
+        sync.client = lambda *a, **k: c
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = M.main(list(argv))
+        finally:
+            sync.client = old
+        return code, out.getvalue(), err.getvalue()
+    code, out, _ = run("list", name)
+    check("markers: listed with its id",
+          code == 0 and f'  {mid}  Feb 28 2026 00:55 ET  "Client marker"  (added ' in out, out)
+    code, out, _ = run("delete", mid)
+    check("markers: the owner removes it", code == 0 and out.startswith('Removed "Client marker"'), out)
+    left = requests.get(f"{base}/api/markers", params={"market": name}, timeout=20).json()
+    check("markers: ...so it leaves the timeline for everyone", left["listed"] and not left["markers"], left)
+    code, _, err = run("delete", mid)
+    check("markers: removing it again says why", code == 1 and "not_found (HTTP 404)" in err, err)
+
+
 if __name__ == "__main__":
     try:
         main(sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8788")
         watched(sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8788")
         status(sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8788")
+        markers(sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8788")
     except Exception as e:                                        # noqa: BLE001
         import traceback
         traceback.print_exc()

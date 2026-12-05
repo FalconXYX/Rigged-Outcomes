@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore, type RefObject } from "react";
 import type { ClosedPick, OpenCard } from "../../types";
 import { href } from "../../lib/router";
+import { announce } from "../../lib/announce";
 import { addedHere, onSite } from "../../lib/data";
 import {
   OFFLINE,
@@ -49,13 +50,27 @@ export const Plus = () => (
 /** Where the bot check shows if Cloudflare wants a click: a footer row of its own, empty (and hidden) otherwise. */
 const TsSlot = ({ slot }: { slot: RefObject<HTMLSpanElement | null> }) => <span className="ts-slot" ref={slot} />;
 
-/** Moves focus to `ref` once `when` turns true, if the control's button had it (the button is gone). */
-function useFocusAfter(ref: RefObject<HTMLElement | null>, when: boolean, had: RefObject<boolean>) {
+/**
+ * Moves focus to `ref` once `when` turns true, if the control's button had it (the button is gone). `state` is
+ * what the control shows: a change kept in this browser swaps the button with `when` true throughout.
+ */
+function useFocusAfter(ref: RefObject<HTMLElement | null>, when: boolean, had: RefObject<boolean>, state?: unknown) {
   useEffect(() => {
     if (!when || !had.current) return;
     had.current = false;
     ref.current?.focus({ preventScroll: true });
-  }, [when, ref, had]);
+  }, [when, ref, had, state]);
+}
+
+/** Tells a screen reader what a click on Watch or Stop watching did, once it is done (an error is read by its own alert). */
+function sayWatch(k: string) {
+  const s = watches.get(k);
+  if (!s.busy && !s.error) announce(s.got.watching ? "Watching" : "Stopped watching");
+}
+
+/** The same for "Add to main page". */
+function sayAdd(k: string) {
+  if (onItsWay(requests.get(k).got.request)) announce(ADDING);
 }
 
 /* ── One state per market, shared by the card and its panel ──────────── */
@@ -324,7 +339,7 @@ export function AddToMain({ p, onMain }: { p: ClosedPick; onMain: string | null 
           onClick={() => {
             if (busy) return;
             hadFocus.current = document.activeElement instanceof HTMLButtonElement;
-            sendRequest(p.condition_id, "panel", slot.current);
+            void sendRequest(p.condition_id, "panel", slot.current).then(() => sayAdd(p.condition_id));
           }}
         >
           {addLabel}
@@ -374,7 +389,7 @@ export function CardAdd({ p, onMain }: { p: ClosedPick; onMain: string | null })
         onClick={() => {
           if (busy) return;
           hadFocus.current = document.activeElement instanceof HTMLButtonElement;
-          sendRequest(p.condition_id, "card", null);
+          void sendRequest(p.condition_id, "card", null).then(() => sayAdd(p.condition_id));
         }}
       >
         {addLabel}
@@ -427,7 +442,7 @@ function useWatch(card: OpenCard): Shared<WatchState> {
   return s;
 }
 
-/** Put it on the site's watchlist (a bot check first) or take it off, for everyone; kept here and sent later when the API can't take it now. */
+/** Put it on the site's watchlist or take it off, for everyone (a bot check first, either way); kept here and sent later when the API can't take it now. */
 async function saveWatch(k: string, on: boolean, by: Where, slot: HTMLElement | null) {
   const { got, busy } = watches.get(k);
   if (busy) return;
@@ -440,7 +455,7 @@ async function saveWatch(k: string, on: boolean, by: Where, slot: HTMLElement | 
   watches.set(k, { busy: true, error: null, by });
   const r = on
     ? await apiSend<{ watching: boolean }>("POST", "/api/watch", { story: k }, { bot: "watch", slot })
-    : await apiSend<{ watching: boolean }>("DELETE", watchPath(k));
+    : await apiSend<{ watching: boolean }>("DELETE", watchPath(k), {}, { bot: "unwatch", slot });
   if (r.ok && typeof r.data?.watching === "boolean") {
     setWatchToSend(k, null);
     setWatchedHere(k, r.data.watching);
@@ -461,12 +476,12 @@ export function WatchControl({ card }: { card: OpenCard }) {
   const slot = useRef<HTMLSpanElement>(null);
   const focusTo = useRef<HTMLButtonElement>(null);
   const hadFocus = useRef(false);
-  useFocusAfter(focusTo, !saving, hadFocus);
+  useFocusAfter(focusTo, !saving, hadFocus, got.watching);
 
   const save = (on: boolean) => {
     if (saving) return;
     hadFocus.current = document.activeElement instanceof HTMLButtonElement;
-    saveWatch(card.id, on, "panel", slot.current);
+    void saveWatch(card.id, on, "panel", slot.current).then(() => sayWatch(card.id));
   };
   const failed = error && (
     <span className="cl-note cl-note-wrap" role="alert">
@@ -507,12 +522,12 @@ export function CardWatch({ card }: { card: OpenCard }) {
   const error = by !== "panel" ? err : null;
   const focusTo = useRef<HTMLButtonElement>(null);
   const hadFocus = useRef(false);
-  useFocusAfter(focusTo, !saving, hadFocus);
+  useFocusAfter(focusTo, !saving, hadFocus, got.watching);
 
   const save = (on: boolean) => {
     if (saving) return;
     hadFocus.current = document.activeElement instanceof HTMLButtonElement;
-    saveWatch(card.id, on, "card", null);
+    void saveWatch(card.id, on, "card", null).then(() => sayWatch(card.id));
   };
   const failed = error && (
     <span className="cl-note wl-act-error" role="alert">

@@ -483,6 +483,11 @@ def test_names_prompt():
     assert "Kind: choose" in p and "Kind: ipo_filing" in p and p.count("Jane Roe out by December 31?") == 1
     assert "- us_official [any_day]: Will {subject} leave {post}?" in p and "{question}" in p
     assert not re.search(r"\b(volume|outcomePrices|price of|\d+%)", p)
+    # Open now's model words on a card are the names in its sentences: the prompt states their cap (the security
+    # review of 2026-12-04), and a longer name is refused whole, never cut (the kind's usual one stands in)
+    assert "Each slot is at most 80 characters (the question at most 160)." in p
+    assert O._clean("x" * 80) == "x" * 80 and O._clean("x" * 81) == "" and O._clean("Jane " + "Roe" * 30) == ""
+    assert O._clean("y" * 160, 160) == "y" * 160 and O._clean("y" * 161, 160) == ""
 
 
 # ── copies, headlines ────────────────────────────────────────────────────────
@@ -2133,8 +2138,9 @@ def _run(conn, now, client, out, search=fake_search):
                    news_cache_path=None, sleep=lambda s: None, workers=1)
 
 
+# a card as open.json publishes it; the stored card also keeps event_ids and slugs (O.INTERNAL_CARD_KEYS)
 CARD_KEYS = {"id", "label", "listed_since", "place", "kind", "group", "question", "timing", "headline", "who_knows",
-             "why_watched", "other_side", "polymarket", "headlines", "checked_at", "event_ids", "slugs"}
+             "why_watched", "other_side", "polymarket", "headlines", "checked_at"}
 HEADLINE_KEYS = {"title", "source", "published", "url", "step", "on_card"}
 ROE_K, ACME_K, TURNER_K, RUR_K = (O.story_key(t) for t in (
     "Jane Roe out as Secretary of Widgets by...?", "Acme and Globex merger announced by...?",
@@ -2600,6 +2606,142 @@ def test_open_json_publishes_three_a_day():
     assert "to reveal_at on a dated card" in O.TIMING_RULE and "Since 2026-11-30" in O.TIMING_RULE
 
 
+def test_open_json_publishes_the_newest_two_days_with_no_internal_fields():
+    # the page reads the newest list and the last updated list's run time (OpenNow.tsx), the catalog the newest two
+    # days' cards (sync.OPEN_DAYS): open.json holds the newest two days (2026-12-04: it held 14), and the newest
+    # "updated" one too when neither of them is. Its cards carry no event ids or slugs; the store keeps every day
+    # with them, where the closed list and the watchlist read them (store.open_story_idents)
+    from watchlist import sync
+    assert O.KEEP_DAYS == 2 and O.KEEP_DAYS >= sync.OPEN_DAYS
+    conn = store.connect(":memory:")
+
+    def card(i):
+        return {"id": f"c{i}", "place": "deadline", "label": "listed", "listed_since": "2026-11-20",
+                "question": f"Question {i}?", "polymarket": {"url": f"https://polymarket.com/event/e{i}"},
+                "event_ids": [str(i)], "slugs": [f"s{i}"], "entered": "2026-11-20"}
+    for n, day in enumerate(("2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23")):
+        store.save_open_day(conn, day, O.STATUS_UPDATED, NOW + n * DAY, [card(n)], info={"new_today": 0})
+    doc = O.open_doc(conn, NOW)
+    assert [d["day"] for d in doc["days"]] == ["2026-11-23", "2026-11-22"]
+    assert all(not set(c) & {"event_ids", "slugs", "entered"} for d in doc["days"] for c in d["cards"])
+    assert store.open_story_idents(conn, "c3") == (["3"], ["s3"]) and len(store.open_days(conn)) == 4
+    # what visitors may watch: the newest two days' cards, as before
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "open.json")
+        O.write_json(doc, path)
+        rows = sync.catalog_payload(markets_path=os.path.join(tmp, "none"), closed_path=os.path.join(tmp, "none"),
+                                    open_path=path)["open"]
+    assert [r["story"] for r in rows] == ["c3", "c2"] and rows[0]["url"] == "https://polymarket.com/event/e3"
+    # the newest two not updated today (their run kept the last cards): the newest updated day is published too,
+    # since the page's "Updated" time is that list's run
+    for n, day in enumerate(("2026-11-24", "2026-11-25")):
+        store.save_open_day(conn, day, O.STATUS_STALE, NOW + (4 + n) * DAY, [card(3)], info={"new_today": 0})
+    doc = O.open_doc(conn, NOW)
+    assert [(d["day"], d["status"]) for d in doc["days"]] == [("2026-11-25", O.STATUS_STALE),
+                                                             ("2026-11-24", O.STATUS_STALE),
+                                                             ("2026-11-23", O.STATUS_UPDATED)], doc["days"]
+
+
+def test_a_published_headline_keeps_only_an_https_link():
+    # the lists publish only https links (the security review of 2026-12-04): a javascript:, data: or http: link
+    # from a feed is published as "", wherever it was kept from
+    steps = [{"title": "Acme and Globex in merger talks", "source": "Bloomberg", "published": ts_iso(-2),
+              "url": "javascript:alert(1)"}]
+    got = O._out_headline(steps[0], steps, steps[0])
+    assert got["url"] == "" and got["step"] and got["on_card"] and got["title"] == "Acme and Globex in merger talks"
+    for url, kept in (("https://news.google.com/rss/articles/x", True), ("HTTPS://example.com/a", True),
+                      ("http://example.com/a", False), ("data:text/html,x", False), (" javascript:x", False),
+                      ("https://", False), ("", False), (None, False)):
+        assert O._out_headline(dict(steps[0], url=url), [], None)["url"] == (url.strip() if kept else ""), url
+
+
+INITECH = event(8, "Initech and Hooli merger announced by...?",
+                [market(81, "Initech and Hooli merger announced by December 20?", end="2026-12-21T00:00:00Z")])
+INITECH_K = O.story_key(INITECH["title"])
+KEPT = "step cards kept from the last list (no step readings today)"
+
+
+@contextlib.contextmanager
+def initech():
+    """A merger due Dec 20 with news but no step (its one headline has no step word), beside the fixture's stories:
+    two weeks before Roe's and Acme's deadlines, in the same ring until Nov 14 (36 days on), so a step moves them up
+    past it there; on Nov 15 (35 days on) it is in the nearer ring."""
+    heads = [(-8, "Reuters", "Initech and Hooli boards to review the merger terms")]
+    saved_names, saved_news = dict(NAMES), dict(NEWS)
+    NAMES[INITECH["title"]] = dict(kind="merger_acquisition", subject="Initech and Hooli", decider="Initech's board",
+                                   search_names="Initech Hooli", search_event="Initech Hooli merger")
+    NEWS.update({"Initech Hooli": heads, "Initech Hooli merger": heads})
+    try:
+        yield
+    finally:
+        NAMES.clear()
+        NAMES.update(saved_names)
+        NEWS.clear()
+        NEWS.update(saved_news)
+
+
+def _list_day(conn, now, out, step_client, events):
+    """One day's list (O.daily) with the names and "already out" model up and step_client for the step readings:
+    (summary, the day as open.json has it)."""
+    with contextlib.redirect_stdout(io.StringIO()):
+        s = O.daily(conn=conn, now=now, client=FakeClient(), step_client=step_client, walk=lambda: events,
+                    search=fake_search, out_path=out, news_cache_path=None, sleep=lambda s: None, workers=1)
+    return s, json.load(open(out))["days"][0]
+
+
+def _day_one(conn, out):
+    """Nov 13's list on the step prompt before this one (open-step-1): Turner, then Roe's and Acme's steps."""
+    new, O.PROMPT_VERSION = O.PROMPT_VERSION, "open-step-1"
+    try:
+        _, d1 = _list_day(conn, NOW, out, FakeClient(), EVENTS + [INITECH])
+    finally:
+        O.PROMPT_VERSION = new
+    assert [(c["id"], c["place"]) for c in d1["cards"]] == [(TURNER_K, "dated"), (ROE_K, "new step"),
+                                                           (ACME_K, "new step")], d1["cards"]
+    return d1
+
+
+def test_a_day_with_no_step_readings_keeps_the_last_step_cards():
+    # Dec 2, 2026: the step prompt changed overnight and Gemma stayed busy, so no reading of the new version could be
+    # made, and the three step cards fell to stories due sooner, with no headline. Now, on a day with no step
+    # readings, each step card of the last list keeps the step it showed while its market is open: Roe and Acme hold
+    # their places and faces against Initech-Hooli (due Dec 20, no step). The "already out" checks are made as always
+    # (their model is up), so the day is "updated"
+    with initech(), tempfile.TemporaryDirectory() as tmp:
+        conn, out = store.connect(":memory:"), os.path.join(tmp, "open.json")
+        d1 = _day_one(conn, out)
+        # Nov 14: no step reading of the new version can be made (the step model and its fallback down)
+        s2, d2 = _list_day(conn, NOW + DAY, out, FakeClient(down=True), EVENTS + [INITECH])
+        assert s2["status"] == "updated" and s2["steps_down"] and not s2["model_down"], s2
+        assert [(c["id"], c["place"]) for c in d2["cards"]] == [(TURNER_K, "dated"), (ROE_K, "new step"),
+                                                               (ACME_K, "new step")], d2["cards"]
+        assert [c["headline"] for c in d2["cards"]] == [c["headline"] for c in d1["cards"]]
+        assert d2["cards"][1]["headline"]["title"] == "White House weighs Jane Roe's future, officials say"
+        assert all(c["label"] == "listed" and c["checked_at"] == "2026-11-14T09:00:00Z" for c in d2["cards"])
+        assert s2["counts"][KEPT] == 2
+        # Nov 15: Roe's market has closed (its event left the open pool), so only Acme's card is kept; Initech-Hooli,
+        # now within the nearer ring, takes the place ahead of it, with no step
+        s3, d3 = _list_day(conn, NOW + 2 * DAY, out, FakeClient(down=True), EVENTS[1:] + [INITECH])
+        assert [(c["id"], c["place"]) for c in d3["cards"]] == [(TURNER_K, "dated"), (INITECH_K, "deadline"),
+                                                               (ACME_K, "new step")], d3["cards"]
+        assert d3["cards"][1]["headline"] is None and d3["cards"][2]["headline"] == d1["cards"][2]["headline"]
+        assert s3["counts"][KEPT] == 1
+
+
+def test_the_step_readings_decide_on_a_day_they_are_made():
+    # the same Nov 14 with the step readings made (this version marks no step): nothing is kept, Roe's and Acme's old
+    # steps count no more, and Initech-Hooli, due sooner, takes a place: what Dec 2 showed, now only when the
+    # readings say so
+    with initech(), tempfile.TemporaryDirectory() as tmp:
+        conn, out = store.connect(":memory:"), os.path.join(tmp, "open.json")
+        _day_one(conn, out)
+        s2, d2 = _list_day(conn, NOW + DAY, out, FakeClient(mark=lambda n, t: False), EVENTS + [INITECH])
+    assert not s2["steps_down"] and KEPT not in s2["counts"], s2["counts"]
+    got = [(c["id"], c["place"], c["headline"]) for c in d2["cards"]]
+    assert got[:2] == [(TURNER_K, "dated", None), (INITECH_K, "deadline", None)], got
+    assert got[2][0] in (ROE_K, ACME_K) and got[2][1:] == ("deadline", None), got
+
+
 def test_one_failed_reading_leaves_its_story_unread():
     conn = store.connect(":memory:")
     with tempfile.TemporaryDirectory() as tmp:
@@ -2697,8 +2839,10 @@ def test_a_down_rerun_keeps_the_days_list():
 def test_the_models_down_keep_the_last_cards_that_can_still_take_a_place():
     # the last list was made on the step reading before this one (its readings are another PROMPT_VERSION's), and
     # the next run finds every model down: no "already out" reading can be made, so the day is "not updated today"
-    # and keeps the last list's cards that can still take a place, each rebuilt on today's data (its timing; no
-    # step of this version moves it up, so none shows one), never dropped for want of a reading of the new version
+    # and keeps the last list's cards that can still take a place, each rebuilt on today's data (its timing), never
+    # dropped for want of a reading of the new version. No step reading could be made either (the step model and its
+    # fallback down), so each step card keeps the step it showed (Run.keep_step_cards, 2026-12-04), its place and
+    # its face as they were, rather than fall to a deadline card
     conn = store.connect(":memory:")
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "open.json")
@@ -2712,9 +2856,11 @@ def test_the_models_down_keep_the_last_cards_that_can_still_take_a_place():
                                                                (ACME_K, "new step")]
         s = _run(conn, NOW + DAY, FakeClient(down=True), out)
         d2 = json.load(open(out))["days"][0]
-        assert s["status"] == O.STATUS_STALE and d2["status"] == "not updated today"
-        assert [(c["id"], c["place"]) for c in d2["cards"]] == [(TURNER_K, "dated"), (ROE_K, "deadline"),
-                                                               (ACME_K, "deadline")], d2["cards"]
+        assert s["status"] == O.STATUS_STALE and d2["status"] == "not updated today" and s["steps_down"]
+        assert [(c["id"], c["place"]) for c in d2["cards"]] == [(TURNER_K, "dated"), (ROE_K, "new step"),
+                                                               (ACME_K, "new step")], d2["cards"]
+        assert [c["headline"] for c in d2["cards"]] == [c["headline"] for c in d1["cards"]]
+        assert s["counts"]["step cards kept from the last list (no step readings today)"] == 2
         assert all(c["label"] == "listed" and c["checked_at"] == "2026-11-13T09:00:00Z" for c in d2["cards"])
         assert [c["timing"]["left_s"] for c in d2["cards"]] == [c["timing"]["left_s"] - DAY for c in d1["cards"]]
         # three days on Turner's answer is out (revealed November 15): its card goes; the others stay
@@ -3448,8 +3594,12 @@ def test_a_gated_run_gets_the_short_retry_clients():
         ai.requests.Session.post = saved
     for r in (gated, plain):
         assert isinstance(r.client, ai.Client) and isinstance(r.step_client, ai.Client)
-        assert r.client.models == (K.OPEN_MODEL,) and r.step_client.models == (K.STEP_MODEL,)
-        assert r.client.retries == 1 and r.step_client.min_interval == O.STEP_INTERVAL
+        # the step readings: Gemma first, its fallback while it is busy (2026-12-04), spaced for the fallback's
+        # 15 a minute
+        assert r.client.models == (K.OPEN_MODEL,) and r.step_client.models == (K.STEP_MODEL, K.STEP_FALLBACK_MODEL)
+        assert K.STEP_FALLBACK_MODEL not in (K.STEP_MODEL, K.OPEN_MODEL)         # an allowance of its own
+        assert r.client.retries == 1 and r.step_client.min_interval == O.STEP_INTERVAL >= ai.MIN_INTERVAL
+        assert r.step_client.pass_over_s == O.STEP_PASS_OVER_S and r.client.pass_over_s is None
     assert gated.step_client.retries == O.GATED_STEP_RETRIES == 2
     assert gated.step_client.wait_after_last is False and gated.client.wait_after_last is False
     assert gated.step_busy_tries == O.GATED_STEP_BUSY_TRIES and gated.open_busy_tries == O.GATED_OPEN_BUSY_TRIES

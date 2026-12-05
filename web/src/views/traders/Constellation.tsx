@@ -52,6 +52,8 @@ function hexPath(r: number) {
 interface Annotation {
   key: string;
   head: [number, number];
+  /** The category the callout names: it is left out while the chart shows none of its wallets (as in ScoreConstellation). */
+  group: TraderCategory;
   /**
    * Tail offsets from the head in screen px (Plotly ax / ay). The first is the
    * Dash figure's; the others are fallbacks tried when it would cover dots.
@@ -67,6 +69,7 @@ const ANNOTATIONS: Annotation[] = [
   {
     key: "core",
     head: [15, 15],
+    group: "critical",
     offs: [
       [40, 40],
       [64, 14],
@@ -82,6 +85,7 @@ const ANNOTATIONS: Annotation[] = [
   {
     key: "orbit",
     head: [-80, -80],
+    group: "normal",
     offs: [
       [-40, -40],
       [-60, -10],
@@ -483,6 +487,9 @@ export function Constellation({
     return textWidth("THE MARKET", font(700, MARKET_FS)) + 10 * 0.08 * MARKET_FS;
   }, [fontVersion]);
 
+  /** Per callout: does the chart show a wallet of its category? (No core callout on a market with no critical wallet.) */
+  const shown = useMemo(() => ANNOTATIONS.map((a) => visible.some((d) => d.tr.category === a.group)), [visible]);
+
   const placement = useMemo(() => {
     if (W <= 0) return null;
     const pts = visible.map((d) => ({ x: d.bx, y: d.by, r: d.r0 }));
@@ -493,6 +500,10 @@ export function Constellation({
     const placed: Box[] = [];
     const offIdx: number[] = [];
     ANNOTATIONS.forEach((a, ai) => {
+      if (!shown[ai]) {
+        offIdx.push(0);
+        return;
+      }
       const hx = cx + a.head[0] * ppu;
       const hy = cy - a.head[1] * ppu;
       let best = 0;
@@ -536,13 +547,14 @@ export function Constellation({
       }
     }
     return { offIdx, angle };
-  }, [W, H, cx, cy, ppu, hexR, visible, annotSize, marketLabelW]);
+  }, [W, H, cx, cy, ppu, hexR, visible, annotSize, marketLabelW, shown]);
 
   /* ── Annotations (screen space, clamped inside the chart) ───────── */
 
   const annots = useMemo(() => {
     if (W <= 0 || !placement) return [];
     return ANNOTATIONS.flatMap((a, ai) => {
+      if (!shown[ai]) return [];
       const hx = t.applyX(cx + a.head[0] * ppu);
       const hy = t.applyY(cy - a.head[1] * ppu);
       if (hx < 4 || hx > W - 4 || hy < 4 || hy > H - 4) return [];
@@ -550,7 +562,7 @@ export function Constellation({
       const b = annotBox(hx, hy, a.offs[placement.offIdx[ai]], w, annotSize.h, W, H);
       return [{ ...a, ...annotSize, left: b.x0, top: b.y0, w, arrow: annotArrow(b, hx, hy, a.width) }];
     });
-  }, [W, H, t, cx, cy, ppu, placement, annotSize]);
+  }, [W, H, t, cx, cy, ppu, placement, annotSize, shown]);
 
   /* ── Render ─────────────────────────────────────────────────────── */
 

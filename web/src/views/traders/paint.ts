@@ -223,6 +223,18 @@ export const useFontVersion = () => useSyncExternalStore(subscribeFonts, () => f
 
 /* ── Misc ─────────────────────────────────────────────────────────── */
 
+/**
+ * A tile's name for screen readers and speech input: the words drawn on it
+ * first (a control is asked for by what it shows), then each of `more` the
+ * label doesn't already say. A `more` item is its text, or [text, the piece
+ * of the label that makes it redundant].
+ */
+export function tileName(shown: readonly (string | null | undefined)[], more: readonly (string | readonly [string, string])[]): string {
+  const label = shown.filter(Boolean).join(" ");
+  const rest = more.filter((m) => !label.includes(typeof m === "string" ? m : m[1])).map((m) => (typeof m === "string" ? m : m[0]));
+  return [label, ...rest].filter(Boolean).join(", ");
+}
+
 /** Modifier key that turns a wheel over a chart into a zoom (⌘ on Apple platforms; Ctrl works everywhere). */
 export const ZOOM_MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent) ? "⌘" : "Ctrl";
 

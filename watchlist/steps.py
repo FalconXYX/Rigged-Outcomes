@@ -47,9 +47,11 @@ claim's first request a 5-word probe checks the model, and while it is busy
 the job leaves the queue (Later "waiting", every PROBE_EVERY_S, doubled after
 claims that stored nothing, never pausing the lane), keeping every reading
 stored; its next claim probes before it loads anything and asks only what is
-still missing. Waiting stops GATE_STOP_S before the run's deadline (22:00
-and 22:50), and open.read's GATE_WAIT_MAX_S (2 hours) after its first
-check at most. The step readings only rank (a story needs none to take a
+still missing. open.read reads on kinds.STEP_FALLBACK_MODEL while Gemma is
+busy (its gate checks Gemma first each claim, then the fallback), so it
+waits only while both are busy. Waiting stops GATE_STOP_S before the run's
+deadline (22:00 and 22:50), and open.read's GATE_WAIT_MAX_S (2 hours) after
+its first check at most. The step readings only rank (a story needs none to take a
 place), so open.read giving up, failing or not finishing leaves the list to
 be made without its missing readings, and a busy Gemma never holds the day's
 list back (the day's record says what it left: the catch-up from 10:00
@@ -458,12 +460,20 @@ class Gate:
     to a busy model. One record per job, the run's result gate:<kind>, checkpointed at every check and change (a
     later keeps it; open.publish, daily.end and backend.status read it):
 
-      {"kind", "model", "state": "free" | "busy" | "unavailable" | "gave_up" (no record: nothing checked yet),
-       "checks", "busy_checks", "first_at", "busy_since" (the busy spell going on, else None), "waited_s" (busy
-       spells already ended), "spells" (the last 5 busy spells, [from, to]), "wasted" (claims in a row let in that
-       stored nothing and ended waiting), "wasted_total", "next_at" (the waiting later's run_after), "stop_at",
-       "unavailable" ({"result", "status", "why"} of a quota / refused / gone / error probe), "last" (the last
-       probe: at, result, status, seconds, retry_after, why), "gave_up_at"}
+      {"kind", "model", "state": "free" | "busy" | "fallback" | "unavailable" | "gave_up" (no record: nothing
+       checked yet), "checks", "busy_checks", "first_at", "busy_since" (the busy spell going on, else None),
+       "waited_s" (busy spells already ended), "spells" (the last 5 busy spells, [from, to]), "wasted" (claims in a
+       row let in that stored nothing and ended waiting), "wasted_total", "next_at" (the waiting later's
+       run_after), "stop_at", "unavailable" ({"result", "status", "why"} of a quota / refused / gone / error
+       probe), "last" (the last probe of the step's model: at, result, status, seconds, retry_after, why),
+       "fallback" (the step client's next model, looked at while the step's model was busy: {"model",
+       "first_at" (the first claim it read for), "uses" (the claims it read for), "last" (its last probe)}),
+       "gave_up_at"}
+
+    A step whose client has a next model in its chain (open.read: Gemma, then kinds.STEP_FALLBACK_MODEL) looks at
+    it when the probe finds the step's model busy: free, the claim reads on it (state "fallback", the busy model
+    passed over in the claim's client, ai.Client.pass_over), and the next claim checks the step's model first
+    again; busy or unavailable too, the step waits as before.
 
     first(make_client): a claim of a job whose record says busy probes before it loads anything (Later "waiting",
     or "stop" at the stop time); ready(client), through opennow.Run.gate_ok: a claim probes just before its first
@@ -480,8 +490,9 @@ class Gate:
         self.ctx, self.kind, self.model = ctx, kind, model
         got = result(ctx, f"gate:{kind}")
         self.rec = dict(got) if isinstance(got, dict) else {}
-        self.checked = None          # this claim's probe answer
+        self.checked = None          # this claim's probe answer (the fallback's, when the claim reads on it)
         self.why = None              # why the probe found the model busy (opennow.Run.wait)
+        self.passed = None           # the busy model this claim passes over for its client's next one
 
     @property
     def stop_at(self):
@@ -502,24 +513,52 @@ class Gate:
         return None
 
     def ready(self, client):
-        """Whether the run may ask its model now: this claim's probe, else none when the record says it answers."""
+        """Whether the run may ask its model now: this claim's probe, else none when the record says it answers (the
+        step's model itself: a claim after one that read on the fallback checks the step's model again)."""
         if self.checked is not None:
+            if self.passed and hasattr(client, "pass_over"):
+                client.pass_over(self.passed)            # first()'s probe sent this claim to the fallback
             return self.checked["result"] != "busy"
         if self.rec.get("state") in ("free", "unavailable"):
             return True
         return self.check(client)["result"] != "busy"
 
+    @staticmethod
+    def _next_model(client, model):
+        """The model after `model` in the client's chain (not skipped) that a claim may read on while `model` is
+        busy, or None: a client of one model, or one that cannot pass a model over."""
+        models = list(getattr(client, "models", None) or ())
+        if model not in models or not hasattr(client, "pass_over"):
+            return None
+        skip = set(getattr(client, "skip", None) or ())
+        return next((m for m in models[models.index(model) + 1:] if m not in skip), None)
+
     def check(self, client):
-        """One probe (ai.Client.probe), into the record. Returns the probe's answer."""
+        """One probe (ai.Client.probe) of the step's model, into the record; when it is busy and the client has a
+        next model, a probe of that one too: free, the claim reads on it. Returns the answer the claim goes by
+        (the fallback's when it reads on it)."""
         p = client.probe()
         now, rec = int(self.ctx.now()), self.rec
         rec.setdefault("first_at", now)                         # before stop_at, which may count from it
         rec.update(kind=self.kind, model=self.model, stop_at=self.stop_at)
         rec["checks"] = rec.get("checks", 0) + 1
         rec["last"] = dict(at=now, **{k: p.get(k) for k in ("result", "status", "seconds", "retry_after", "why")})
-        ended = None
+        ended, fb = None, None
+        other = self._next_model(client, p.get("model")) if p["result"] == "busy" else None
+        if other is not None:
+            f = client.probe(model=other)
+            got = dict(rec.get("fallback") or {}, model=other)
+            got["last"] = dict(at=now, **{k: f.get(k) for k in ("result", "status", "seconds", "retry_after", "why")})
+            if f["result"] == "free":
+                fb = f
+                got.setdefault("first_at", now)
+                got["uses"] = int(got.get("uses") or 0) + 1
+                client.pass_over(p["model"])                    # this claim reads on the fallback from its first request
+                self.passed = p["model"]
+            rec["fallback"] = got
         if p["result"] == "busy":
             rec["busy_checks"] = rec.get("busy_checks", 0) + 1
+        if p["result"] == "busy" and fb is None:
             self.why = f"the probe found {self.model} busy ({_said(p)})"
         else:
             if rec.get("state") == "busy" and rec.get("busy_since"):          # the busy spell ends: no more waiting
@@ -528,25 +567,32 @@ class Gate:
                 if rec.get("spells"):
                     rec["spells"][-1][1] = now
                 rec["busy_since"] = None
-            if p["result"] == "free":
+            if fb is not None:
+                rec["state"] = "fallback"
+            elif p["result"] == "free":
                 rec["state"] = "free"
             else:
                 rec["state"] = "unavailable"
                 rec["unavailable"] = {"result": p["result"], "status": p.get("status"), "why": p.get("why")}
-        self.checked = p
+        self.checked = fb or p
         self.save()
         doing = "naming" if self.kind == "open.name" else "reading"
-        if p["result"] == "free":
+        if fb is not None:
+            log(f"gate {self.kind}: {self.model} busy ({_said(p)}); {fb['model']} free ({_said(fb)})"
+                + (f" after {_dur(ended)} of waiting" if ended is not None else "") + f"; {doing} on it")
+        elif p["result"] == "free":
             log(f"gate {self.kind}: {self.model} free ({_said(p)})"
                 + (f" after {_dur(ended)} of waiting" if ended is not None else "") + f"; {doing}")
         elif p["result"] != "busy":                                           # the busy line comes with the wait
             log(f"gate {self.kind}: {self.model} unavailable ({_status_why(p)}); going on as today")
-        return p
+        return self.checked
 
     def wait(self, stored=0):
         """The end of a claim that met a busy model (and first()'s busy probe): the busy spell (a new one unless one
         is going on), the claims that stored nothing counted, then Later("waiting") at the next check, or "stop"
-        once it is the stop time. stored: what this claim stored (readings, stories named)."""
+        once it is the stop time. A claim that only checked (never let in) sets its next check PROBE_EVERY_S after
+        that check's own time (rec["last"]["at"]), however long the look at the fallback took since; one let in,
+        after now. stored: what this claim stored (readings, stories named)."""
         now, rec = int(self.ctx.now()), self.rec
         rec.update(kind=self.kind, model=self.model, stop_at=self.stop_at)
         if rec.get("state") != "busy":                                        # a new busy spell
@@ -562,7 +608,10 @@ class Gate:
         if now >= self.stop_at:
             self.save()
             return "stop"
-        nxt = min(now + min(PROBE_EVERY_S * 2 ** min(rec.get("wasted", 0), 12), PROBE_BACKOFF_MAX_S), self.stop_at)
+        # a claim that only checked counts from its check: the probe of the client's next model (the fallback, through
+        # the client's request spacing) may have taken seconds since, and the next check stays PROBE_EVERY_S after it
+        base = now if let_in else int((rec.get("last") or {}).get("at") or now)
+        nxt = min(base + min(PROBE_EVERY_S * 2 ** min(rec.get("wasted", 0), 12), PROBE_BACKOFF_MAX_S), self.stop_at)
         rec["next_at"] = nxt
         self.save()
         if let_in:
@@ -1419,6 +1468,19 @@ def _wait_lines(ctx):
     return lines
 
 
+def _fallback_lines(ctx):
+    """One line of the run's report a gated Open now step that read on its client's next model while its own was
+    busy ("Open now's step readings ran on gemini-3.1-flash-lite while gemma-4-31b-it was busy (from 04:09)"): not
+    a problem, the readings were made."""
+    lines = []
+    for kind, rec in _gates(ctx).items():
+        fb = rec.get("fallback") or {}
+        if int(fb.get("uses") or 0) > 0 and fb.get("first_at"):
+            lines.append(f"{GATE_LABEL.get(kind, kind)} ran on {fb.get('model')} while {rec.get('model')} was busy "
+                         f"(from {_hm(fb['first_at'])})")
+    return lines
+
+
 def _probe_problems(ctx):
     """One line a gated step whose probe found its model could not be used (a refused key, a gone model)."""
     lines = []
@@ -1450,7 +1512,8 @@ def _report(ctx, conn, mode, watched=()):
     missing = [m for m in job(ctx, "missing", []) or [] if isinstance(m, dict)]
     found += [f"{m.get('kind')} {m.get('state')}" + (f": {m.get('error')}" if m.get("error") else "") for m in missing]
     found += _probe_problems(ctx) + _deadline_problem(ctx)
-    waits = _wait_lines(ctx)                     # not problems: the list came later, as it should on a busy day
+    # not problems: the list came later, as it should on a busy day, or the fallback model read the steps
+    waits = _wait_lines(ctx) + _fallback_lines(ctx)
     closed_path = os.path.join(ctx.tmp, "closed.json")
     summary = sync.run_summary(conn, closed_path if os.path.exists(closed_path) else os.path.join(ctx.tmp, "none"),
                                started_at=run_now(ctx))

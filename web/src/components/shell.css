@@ -57,6 +57,12 @@
   transform: none;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .skip-link {
+    transition: none;
+  }
+}
+
 /* ── Header ────────────────────────────────────────────────────────── */
 
 /* 52px, translucent, one hairline. The brand mark is the only color besides

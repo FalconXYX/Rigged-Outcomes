@@ -371,7 +371,7 @@ interface Siteverify {
  * is refused without asking Cloudflare. With TURNSTILE_STRICT on (anything but "off"), the token must also
  * come from one of TURNSTILE_HOSTNAMES and name this action. Cloudflare unreachable: 502 bot_check_down.
  */
-export async function turnstile(req: Request, env: Env, token: unknown, action: "marker" | "watch" | "request"): Promise<void> {
+export async function turnstile(req: Request, env: Env, token: unknown, action: "marker" | "watch" | "unwatch" | "request"): Promise<void> {
   if (typeof token !== "string" || !token || token.length > 2048) fail(403, "bot_check", "No bot-check token was sent.");
   const ip = req.headers.get("cf-connecting-ip");
   let out: Siteverify;

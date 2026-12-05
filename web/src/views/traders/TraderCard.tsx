@@ -174,6 +174,7 @@ export function PinCard({
       <div className="tr-pin-actions">
         <a className="btn btn-ghost btn-sm" href={polymarketProfile(trader.id)} target="_blank" rel="noopener noreferrer">
           Polymarket <span aria-hidden>↗</span>
+          <span className="visually-hidden"> (opens in a new tab)</span>
         </a>
       </div>
     </div>

@@ -119,7 +119,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
 from backend.contract import LISTS
-from watchlist import ai, filters, judge, kinds, net, problems, store
+from watchlist import ai, filters, judge, kinds, net, news, problems, store
 from watchlist.common import (DAY, day_shift, days_from, iso, local_bounds, local_day, local_iso, log, now_epoch,
                               to_epoch)
 # The word rules both lists share live in watchlist.kinds (one vocabulary for the closed and the open
@@ -889,7 +889,9 @@ def pick(market, label, folded, check, open_since=None, words=None, watched=Fals
         "who_knew_first": check["who_knew_first"],
         "public_signals": check["public_signals"],
         "reason": check["reason"],
-        "headlines": sorted(check.get("headlines") or [], key=lambda h: h.get("published") or ""),   # all the check read
+        # all the check read, each link only when it is an https:// one (news.https_url)
+        "headlines": sorted((dict(h, url=news.https_url(h.get("url"))) for h in check.get("headlines") or []),
+                            key=lambda h: h.get("published") or ""),
         "same_event": [x.get("question") for x in folded],
     }
     if open_since:

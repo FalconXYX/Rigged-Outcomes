@@ -117,6 +117,7 @@ export function PinnedWhale({
 
       <a className="tl-pin-link" href={polymarketProfile(w.id)} target="_blank" rel="noopener noreferrer">
         Polymarket <span aria-hidden>↗</span>
+        <span className="visually-hidden"> (opens in a new tab)</span>
       </a>
     </div>
   );

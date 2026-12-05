@@ -86,10 +86,16 @@ Gemini (verified 2026-11-10, see ../memory note on the key):
   a 429 that is not the daily quota, a 5xx). A client made with
   wait_after_last=False skips the wait after a model's last try (a gated
   step's client: it leaves the story and waits outside the step instead).
+  A client made with pass_over_s (the open list's step reading: Gemma, then
+  its fallback) asks a model whose every try of a request failed busy after
+  the chain's other models for that long (pass_over), then first again; a
+  passed-over model is still asked when no other is left.
   Client.probe() sends PROBE_PROMPT once, with no retry and no wait, and
   says whether the model is free now (an answer within PROBE_TIMEOUT_S),
   busy, or unavailable (quota, refused, gone, error): watchlist.steps.Gate
-  makes one before an Open now step's first request. It carries no data.
+  makes one before an Open now step's first request (probe(model) checks a
+  given model of the chain: the gate's look at the step reading's fallback
+  while Gemma is busy). It carries no data.
 
 Cache: the store's ai_labels table, keyed by (market id, sha1 of the
 normalised rules). A changed rules text gets a new label; an unchanged one
@@ -107,7 +113,8 @@ Public API:
   apply_exclusions(groups, labels)  -> (kept_groups, [(market, label)])
   is_excluded(label) / EXCLUDED_TYPES / TYPES / REVEAL_KINDS / LABEL_REVEAL_KINDS
   Client(models=MODELS).generate(prompt, schema=None) -> (text, model, payload)
-  Client(...).probe() -> {"model", "result", "status", "seconds", "retry_after", "why"}
+  Client(...).probe(model=None) -> {"model", "result", "status", "seconds", "retry_after", "why"}
+  Client(...).pass_over(model, seconds=None)
   validate(answer, rules, end_ts, today) / normalise / quote_in_rules /
   quote_long_enough / mentions_date / fallback_clause / date_only_in_fallback /
   rules_text / rules_sha1 / output_text / parse_json / build_prompt
@@ -148,6 +155,7 @@ RETRIES_PER_MODEL = 4       # attempts on one model for 429 / 5xx / network erro
 MAX_BACKOFF = 60.0
 MIN_INTERVAL = 4.2          # seconds between request starts, across threads: the free tier allows
                             # 15 requests a minute on gemini-3.5-flash-lite (its 429 says so)
+PASS_OVER_S = 600           # Client.pass_over's default when the client has no pass_over_s of its own
 BUSY_STREAK = 3             # busy answers in a row on one client before the waits turn into long pauses
 BUSY_PAUSE = (300, 600)     # a long pause, in seconds: a rush on the free models passes in minutes
 TEMPERATURE = 0.0
@@ -401,10 +409,12 @@ class Client:
     timeouts, network errors, 408, a 429 that is not the daily quota, 5xx)
     and probes (probe() requests, not counted in requests).
     wait_after_last=False: no wait after a model's last try (a gated step's
-    client, which waits outside the step instead)."""
+    client, which waits outside the step instead). pass_over_s: a model whose
+    every try of a request failed busy is asked after the chain's other
+    models for this many seconds (pass_over; None: never, as before)."""
 
     def __init__(self, models=MODELS, timeout=TIMEOUT, retries=RETRIES_PER_MODEL, min_interval=MIN_INTERVAL,
-                 temperature=TEMPERATURE, session=None, sleep=time.sleep, wait_after_last=True):
+                 temperature=TEMPERATURE, session=None, sleep=time.sleep, wait_after_last=True, pass_over_s=None):
         self.models = tuple(models)
         self.timeout = timeout
         self.retries = retries
@@ -413,12 +423,30 @@ class Client:
         self.session = session or requests.Session()
         self.sleep = sleep
         self.wait_after_last = wait_after_last
+        self.pass_over_s = pass_over_s
         self.skip = set()             # models given up on for this process
+        self.passed = {}              # {model: time.monotonic() until which it is asked after the others}
         self.busy = Busy()            # its busy answers in a row (the callers' waits between tries)
         self._lock = threading.Lock()
         self._next_start = 0.0
         self.stats = {"requests": 0, "answered": Counter(), "retries": 0, "timeouts": 0, "fallbacks": 0,
                       "refused": 0, "errors": [], "seconds": 0.0, "busy": 0, "probes": 0}
+
+    def pass_over(self, model, seconds=None):
+        """Ask `model` after the chain's other models for `seconds` (default pass_over_s, else PASS_OVER_S): it is
+        busy now. It is still asked when no other model is left; 0 asks it first again."""
+        if seconds is None:
+            seconds = self.pass_over_s if self.pass_over_s is not None else PASS_OVER_S
+        with self._lock:
+            self.passed[model] = time.monotonic() + float(seconds or 0)
+
+    def chain(self):
+        """The models a request asks, in order: the chain less the skipped ones, a passed-over one after the rest."""
+        now = time.monotonic()
+        with self._lock:
+            late = {m for m, until in self.passed.items() if until > now}
+        live = [m for m in self.models if m not in self.skip]
+        return [m for m in live if m not in late] + [m for m in live if m in late]
 
     def _space(self):
         with self._lock:
@@ -448,16 +476,19 @@ class Client:
         """(text, model, payload) from the first model in the chain that
         answers. Raises GeminiError when none does, and at once, with
         refused=True and no model skipped, when the request itself is
-        refused (a plain 400 or another 4xx; see the module docstring)."""
+        refused (a plain 400 or another 4xx; see the module docstring). With
+        pass_over_s, a model whose every try failed busy is asked after the
+        chain's other models for a while (pass_over)."""
         key = api_key()
         last = None
         tried = 0
-        for model in self.models:
-            if model in self.skip:
+        for model in self.chain():
+            if model in self.skip:                         # given up on meanwhile (gone, or its day spent)
                 continue
             if tried:
                 self._note("fallbacks")
             tried += 1
+            busy_only = True                               # every try of this model so far failed busy
             for attempt in range(self.retries):
                 timeout = clamp_timeout(self.timeout, f"a {model} request", floor=min(self.timeout, 30))
                 self._space()
@@ -490,6 +521,7 @@ class Client:
                         text = output_text(payload)
                     except (ValueError, GeminiError) as e:
                         last = GeminiError(f"{model}: unusable answer: {e}", status=status, model=model)
+                        busy_only = False
                         self._note("retries", str(last))
                         continue
                     with self._lock:
@@ -516,9 +548,11 @@ class Client:
                 # every later batch down the slower fallbacks; the caller splits the batch instead.
                 self._note("refused", str(last))
                 raise GeminiError(str(last), status=status, model=model, refused=True)
+            if busy_only and self.pass_over_s and model not in self.skip and len(self.chain()) > 1:
+                self.pass_over(model)                      # busy now: the chain's other models first for a while
         raise last or GeminiError("no model left to try (all skipped)")
 
-    def probe(self):
+    def probe(self, model=None):
         """Whether the client's model is free now (watchlist.steps.Gate): one request of PROBE_PROMPT, no retry and no
         sleep; never raises GeminiError (the step's deadline may still raise OutOfTime). Returns {"model", "result",
         "status", "seconds", "retry_after", "why"}, result one of:
@@ -529,8 +563,9 @@ class Client:
           gone     404, or a 400 matching _MODEL_GONE (reported once with _report_gone, as generate does)
           error    any other 4xx
         why: the error message, scrubbed (_scrub), at most 120 characters; the key is only ever in the header.
-        The model is the first one not in skip (models[0] when every one is). No key: no request is sent."""
-        model = next((m for m in self.models if m not in self.skip), self.models[0])
+        The model is `model` when given (the gate's look at the next model of the chain), else the first one not in
+        skip (models[0] when every one is). No key: no request is sent."""
+        model = model or next((m for m in self.models if m not in self.skip), self.models[0])
 
         def got(result, status=None, seconds=0.0, retry_after=None, why=None):
             return {"model": model, "result": result, "status": status, "seconds": round(seconds, 1),

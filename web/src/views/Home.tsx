@@ -3,6 +3,7 @@ import type { MarketIndex, MarketIndexEntry } from "../types";
 import type { Async } from "../lib/data";
 import { fmtDate, fmtDay, fmtDayYY, fmtInt, fmtPct, fmtT, fmtUSDCompact, smartQuotes, toDate } from "../lib/format";
 import { href, setQuery, useQuery } from "../lib/router";
+import { announce } from "../lib/announce";
 import { prefersReducedMotion } from "../lib/useSize";
 import { Button, ErrorNote, Legend, Segmented, Switch, Toolbar, ToolbarGroup, type LegendItem } from "../components/ui";
 import { MiniTimeline } from "./home/MiniTimeline";
@@ -175,7 +176,7 @@ function MarketCard({
             Timeline →
           </span>
           <a className="mc-act mc-act-alt" href={href.market(m.name, "traders")}>
-            Flagged traders<span className="visually-hidden">: {shortTitle(m)}</span> →
+            Flagged traders<span className="visually-hidden">: {shortTitle(m)}</span> <span aria-hidden>→</span>
           </a>
         </div>
       </article>
@@ -233,13 +234,18 @@ export function Home({ index }: { index: Async<MarketIndex> }) {
   const { register, snapshot } = useFlip(orderKey);
 
   // Every change shows the whole view: saved as the visitor's choice (the default view forgets it) and written to the address.
+  // The new list is under the controls, so a screen reader is told how many markets it holds and in what order.
   const show = useCallback(
     (next: HomeView) => {
       snapshot();
       setSaved(saveView(next));
       setQuery(viewQuery(next));
+      if (!markets) return;
+      const n = filterMarkets(markets, next).length;
+      const by = SORT_OPTIONS.find((o) => o.value === next.sort)?.label ?? "";
+      announce(`${fmtInt(n)} ${n === 1 ? "market" : "markets"} shown, sorted by ${by}`);
     },
-    [snapshot],
+    [snapshot, markets],
   );
   const changeSort = useCallback(
     (s: SortKey) => {
@@ -265,7 +271,7 @@ export function Home({ index }: { index: Async<MarketIndex> }) {
             Markets
           </h2>
           <p className="section-sub">Pick a market to see when the big winning bets landed and which accounts were flagged.</p>
-          <div className="preview-key" aria-label="How to read a preview">
+          <div className="preview-key" role="group" aria-label="How to read a preview">
             <Legend items={PREVIEW_KEY} />
           </div>
         </div>
@@ -291,6 +297,11 @@ export function Home({ index }: { index: Async<MarketIndex> }) {
           <ErrorNote error={index.error} />
         ) : (
           <ul className="market-grid">
+            {!ordered && (
+              <li className="visually-hidden" role="status">
+                Loading markets…
+              </li>
+            )}
             {ordered
               ? ordered.map((m, i) => <MarketCard key={m.name} m={m} i={i} animate={intro} itemRef={register(m.name)} />)
               : Array.from({ length: 7 }, (_, i) => <SkeletonCard key={i} i={i} />)}

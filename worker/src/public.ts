@@ -1,8 +1,10 @@
 // What any visitor can do, with no sign-in: read and add timeline markers (and undo their own for 24
 // hours), put an open market on the site's one watchlist or take it off, and add a closed one to the main
 // page (which queues its add run and wakes the step function at once, queue.ts and wake.ts). Every write
-// carries a Turnstile token (taking a market off the watchlist needs none), checked before a daily limit is
-// spent, and may only touch what the job listed in the catalog; the browser never supplies a market's text.
+// carries a Turnstile token (a marker's undo carries the token its add returned instead), checked before a
+// daily limit is spent, and may only touch what the job listed in the catalog; the browser never supplies a
+// market's text. The owner, with the job token, lists a market's markers and removes any of them
+// (backend.markers).
 
 import { CONTRACT } from "./contract";
 
@@ -155,6 +157,36 @@ export async function undoMarker({ req, env, params }: Ctx): Promise<Response> {
   return noContent();
 }
 
+/** The owner's list of a market's live markers, read fresh from D1 (job token: python3 -m backend.markers list). */
+export async function ownerMarkers({ env, url }: Ctx): Promise<Response> {
+  const market = url.searchParams.get("market") ?? "";
+  if (!MARKET_NAME.test(market)) fail(400, "bad_request", "market must be a markets.json name.");
+  const [listed, rows] = await env.DB.batch([
+    env.DB.prepare("SELECT 1 FROM catalog WHERE kind = 'market' AND id = ?").bind(market),
+    env.DB.prepare(
+      "SELECT id, t, label, source, created_at FROM markers WHERE market = ? AND deleted_at IS NULL ORDER BY t, created_at LIMIT ?",
+    ).bind(market, MARKERS_MAX),
+  ]);
+  return json({ market, listed: listed.results.length > 0, markers: rows.results });
+}
+
+/**
+ * The owner removes any marker (job token: python3 -m backend.markers delete), whoever added it and however
+ * long ago: the same as its author's undo, so it leaves the timeline for everyone; deleted_by records 'owner'.
+ */
+export async function removeMarker({ env, params }: Ctx): Promise<Response> {
+  const id = params[0].toLowerCase();
+  if (!UUID.test(id)) fail(400, "bad_request", "That is not a marker's id.");
+  const row = await env.DB.prepare(
+    "UPDATE markers SET deleted_at = ?, deleted_by = 'owner' WHERE id = ? AND deleted_at IS NULL RETURNING market, t, label",
+  )
+    .bind(now(), id)
+    .first<{ market: string; t: number; label: string }>();
+  if (!row) fail(404, "not_found", "No marker with that id is on a timeline.");
+  forgetMarkers(row.market);
+  return json({ marker: { id, market: row.market, t: row.t, label: row.label } });
+}
+
 // ---------- watch: one watchlist for the whole site ----------
 
 const onWatchlist = (env: Ctx["env"], s: string) => env.DB.prepare("SELECT 1 FROM watches WHERE story = ?").bind(s);
@@ -183,11 +215,18 @@ export async function watch({ req, env }: Ctx): Promise<Response> {
   return json({ watching: true });
 }
 
-/** Take a market off the site's watchlist, for everyone (no bot check). Spends a watch change only when it was on. */
+/**
+ * Take a market off the site's watchlist, for everyone: DELETE /api/watch?story=…, with the bot check's token
+ * in a JSON body ({"token"}), checked as watch checks its own (action "unwatch") before any limit is spent.
+ * Already off: nothing changes and no limit is spent.
+ */
 export async function unwatch({ req, env, url }: Ctx): Promise<Response> {
   const s = story(url.searchParams.get("story") ?? "");
+  const body = await readBody(req, BODY.visitor);
+  await turnstile(req, env, body.token, "unwatch");
+  const visitor = await visitorOf(req, env);
   if (!(await onWatchlist(env, s).first())) return json({ watching: false });
-  await quota(req, env, "watch", await visitorOf(req, env));
+  await quota(req, env, "watch", visitor);
   await env.DB.prepare("DELETE FROM watches WHERE story = ?").bind(s).run();
   return json({ watching: false });
 }

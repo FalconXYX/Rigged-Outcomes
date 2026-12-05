@@ -258,7 +258,8 @@
 
 /* Three columns, a whole list (COLS in watchlist/shared.tsx), so one card
    never stretches across the page; a short row's empty columns are fill
-   cells. Each card spans its rows of this grid and shares them (subgrid), so
+   cells in Open now, while in Recently closed its cards share the row
+   (data-cards, below). Each card spans its rows of this grid and shares them (subgrid), so
    each part lines up across the row whatever its length: a closed card's 6
    (verdict and close date, title, outcome, what happened, checks,
    "Details"), an open card's 4 (title, quote, who knows first, "Details").
@@ -270,6 +271,18 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   grid-auto-flow: row dense;
   gap: 12px;
+}
+
+/* Recently closed, a day of 1 or 2 cards: they share the row, no empty
+   columns (a phone stacks them as always) */
+.cl-cards[data-cards="1"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 600px) {
+  .cl-cards[data-cards="2"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 /* A closed card's colour: its verdict's. Potential case: the site's red;
@@ -495,6 +508,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-height: 24px; /* the smallest target size */
   padding: 2px 0;
   border: 0;
   background: none;
@@ -640,9 +654,9 @@ a.op-quote:hover .op-quote-text {
   color: var(--accent);
 }
 
-/* a row of 1 or 2 cards, in either section: the empty columns, dashed, say
-   why, at the cards' height (an open card's 4 rows, a closed card's 6); wide
-   screens only, narrower ones show the sentence under the cards instead */
+/* a row of 1 or 2 open cards: the empty columns, dashed, say why, at the
+   cards' height (an open card's 4 rows); wide screens only, narrower ones
+   show the sentence under the cards instead */
 .wl-fill {
   grid-row: span 4;
   display: grid;
@@ -651,10 +665,6 @@ a.op-quote:hover .op-quote-text {
   padding: 14px 16px;
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius);
-}
-
-.wl-closed .wl-fill {
-  grid-row: span 6;
 }
 
 .wl-fill p,
@@ -962,6 +972,16 @@ a.op-quote:hover .op-quote-text {
   text-underline-offset: 3px;
 }
 
+/* a headline whose address isn't https: the same words, as plain text */
+.wl-news-plain {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.wl-news li[data-mark] .wl-news-plain {
+  font-weight: 600;
+}
+
 .wl-news-src {
   font-size: var(--fs-sm);
   font-weight: 500;
@@ -972,6 +992,7 @@ a.op-quote:hover .op-quote-text {
 /* "Show all 12 headlines ⌄" / "Show fewer ⌃" */
 .wl-news-all {
   margin-top: 2px;
+  min-height: 24px; /* the smallest target size */
 }
 
 /* "Reuters · Nov 12" never splits across lines */
@@ -1071,6 +1092,15 @@ a.op-quote:hover .op-quote-text {
   text-decoration: underline;
   text-decoration-color: var(--text-3);
   text-underline-offset: 3px;
+}
+
+/* "Polymarket" when the market's address isn't https: plain text in the link's place */
+.cl-ext-plain {
+  padding-block: 4px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-2);
 }
 
 /* a quiet text button or link */

@@ -144,6 +144,12 @@
   border-radius: 0;
 }
 
+/* On the ink cell the focus hue is under 3:1, so its ring is the cell's text colour, set inside it. */
+.segmented button.on:focus-visible {
+  outline: 2px solid var(--text-inverse);
+  outline-offset: -4px;
+}
+
 /* ── Switch ────────────────────────────────────────────────────────── */
 
 .switch {
@@ -176,12 +182,12 @@
   width: 28px;
   height: 16px;
   border-radius: 8px;
-  background-color: var(--border-strong);
+  background-color: var(--text-3); /* 3:1 or more against every surface, and under the white thumb */
   transition: background-color var(--dur) var(--ease);
 }
 
 .switch:hover .switch-track {
-  background-color: var(--text-3);
+  background-color: var(--text-2);
 }
 
 .switch-thumb {
@@ -404,8 +410,8 @@
 }
 
 .toolbar-bar .segmented button.on:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
+  outline: 2px solid var(--text-inverse);
+  outline-offset: -4px;
 }
 
 /* Phones: a group with a Segmented stacks its label above the control and
@@ -476,6 +482,7 @@
 }
 
 button.legend-item {
+  min-height: 24px; /* the smallest target size */
   cursor: pointer;
   transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease);
 }

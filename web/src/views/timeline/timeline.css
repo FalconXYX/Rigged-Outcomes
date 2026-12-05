@@ -181,31 +181,6 @@
   background: var(--surface-2);
 }
 
-@media (max-width: 639px) {
-  .tl-legend-row {
-    margin-right: calc(-1 * var(--card-x));
-  }
-  /* one row that scrolls sideways, fading out at the card edge */
-  .tl-legend-row .legend {
-    flex-wrap: nowrap;
-    width: 100%;
-    overflow-x: auto;
-    scrollbar-width: none;
-    padding-right: 28px;
-    mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
-    -webkit-mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
-  }
-  .tl-legend-row .legend::-webkit-scrollbar {
-    display: none;
-  }
-  .tl-legend-row .legend li {
-    flex: none;
-  }
-  .tl-legend-row .legend-item {
-    white-space: nowrap;
-  }
-}
-
 /* ── Replay transport: play · speed · scrubber · clock · reset ─────── */
 
 .tl-transport {
@@ -370,6 +345,26 @@
   }
   .tl-transport-reset {
     grid-area: reset;
+  }
+}
+
+/* The narrowest screens (320px, or a phone at 200% zoom): the view names may
+   take two lines, and the replay clock gets a row of its own so the speeds and
+   Reset keep theirs. */
+@media (max-width: 359px) {
+  .tl-ctrl-view .segmented button {
+    flex: 1 1 auto;
+    padding: 6px 3px;
+    white-space: normal;
+  }
+  .tl-transport {
+    grid-template-areas:
+      "play speed reset"
+      "scrub scrub scrub"
+      "time time time";
+  }
+  .tl-transport-time {
+    justify-self: end;
   }
 }
 

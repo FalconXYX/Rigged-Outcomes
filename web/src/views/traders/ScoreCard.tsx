@@ -19,7 +19,7 @@ export function GroupKey({ group, size = 12 }: { group: Pick<Group, "color" | "c
 }
 
 const pctText = (p: number) => `${Math.round(Math.max(0, Math.min(1, p)) * 100)}%`;
-const scoreText = (s: number) => s.toFixed(Number.isInteger(s) ? 0 : 1);
+export const scoreText = (s: number) => s.toFixed(Number.isInteger(s) ? 0 : 1);
 
 /* ── Hover tooltip body for a wallet ───────────────────────────────── */
 
@@ -218,6 +218,7 @@ export function PinCard({
       <div className="tr-pin-actions">
         <a className="btn btn-ghost btn-sm" href={polymarketProfile(trader.id)} target="_blank" rel="noopener noreferrer">
           Polymarket <span aria-hidden>↗</span>
+          <span className="visually-hidden"> (opens in a new tab)</span>
         </a>
       </div>
     </div>

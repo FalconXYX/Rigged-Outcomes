@@ -17,6 +17,9 @@
 //   ladder  a real date ladder (or day ladder) event that closed with a result: the run adds the one market
 //           watched_choice picks
 //   unclear a real market that closed 50-50: it waits
+//   L1      the third closed pick's market watched from a pasted link (story link:<slug>, as the home page's box
+//           watches one; made through the API before the daily run): the daily run should add it and take it off
+//           the watchlist
 //
 // Each card's "Polymarket ↗" is checked on both days' lists (lib/scenario.mjs polymarketLinks). Then, on the same
 // stack: watch / stop watching (card face and details panel), reload, a second browser
@@ -630,6 +633,19 @@ async function main(browser) {
     }
     await addsIdle(stack);
 
+    // L1: the third pick's market watched from a pasted link, as the home page's "+ Add a market" box watches one
+    // (its story link:<market slug>, which no Open now card holds); it closed with a result, so the daily run must
+    // send it to the main page and take it off the watchlist
+    const l1 = picks[2] ? { story: `link:${bare(picks[2].slug)}`, pick: picks[2] } : null;
+    if (l1) {
+      const r = await fetch(`${stack.urls.api}/api/watch`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-test-visitor": "link-watch" },
+        body: JSON.stringify({ story: l1.story, token: "XXXX.DUMMY.TOKEN.XXXX" }),
+      }).then((x) => x.json(), () => null);
+      log(`L1: ${l1.story} watched from its link: ${JSON.stringify(r)}`);
+    }
+
     // 9. the daily run, with the person's page left open on the first pick's day
     await A.reload();
     const reloadAt = Date.now(); // the open page reads the index again within REFRESH_MS (5 min) of this (web/src/lib/data.ts)
@@ -683,6 +699,16 @@ async function main(browser) {
       reqW1?.status === "added" && onIndex(idx1, w1.expect?.slug).length === 1,
       A,
     );
+    if (l1) {
+      const reqL1 = await request(stack, l1.pick.condition_id);
+      await row(
+        "daily run: a market watched from a pasted link",
+        "the next daily run adds the market watched as link:<slug> (it closed with a result) and takes it off the watchlist",
+        `${l1.story}: request ${reqL1?.status ?? "none"} (page ${reqL1?.name ?? "-"}); on the Worker's index: ${onIndex(idx1, l1.pick.slug).length}; still on the watchlist: ${stillWatched.has(l1.story)}`,
+        reqL1?.status === "added" && onIndex(idx1, l1.pick.slug).length === 1 && !stillWatched.has(l1.story),
+        A,
+      );
+    } else report.skip("daily run: a market watched from a pasted link", `the seed found only ${picks.length} closed pick(s)`);
     await row(
       "W1 page left open through the daily run",
       'the open Watchlist page\'s W1 Recently closed card reads "On the main page →" by itself within minutes of the publish',
@@ -749,7 +775,7 @@ async function main(browser) {
       );
     }
     {
-      const expected = new Set([w1.expect?.cid, picks[1].condition_id, ladder?.expect.cid].filter(Boolean));
+      const expected = new Set([w1.expect?.cid, picks[1].condition_id, ladder?.expect.cid, l1?.pick.condition_id].filter(Boolean));
       const others = ov1.requests.filter((r) => !expected.has(r.condition_id));
       await row(
         "watched live (still open) markets wait",

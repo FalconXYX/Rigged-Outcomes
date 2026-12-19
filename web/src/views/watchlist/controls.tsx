@@ -39,7 +39,10 @@ import {
 // what this browser did, and a click kept that way is sent once the API
 // answers; only a refusal a visitor should
 // read (a daily limit, a failed bot check, an add that couldn't be made) is
-// shown.
+// shown. The home page's "+ Add a market" box (views/home/AddMarketBox.tsx)
+// offers the same two controls for a market pasted as a Polymarket link: Add
+// for one closed with a winner (sent with its slug, which the API looks up on
+// Polymarket), Watch for one still open (its story "link:<slug>").
 
 export const Plus = () => (
   <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden>
@@ -220,6 +223,35 @@ function lookFor(slug: string, every: number) {
 }
 
 /**
+ * The markets pasted as links on the home page this tab has shown (condition id -> market slug): an add of one is
+ * sent with its slug, which the API looks it up by (it is on no closed list), a click kept in this browser too.
+ */
+const pastedSlugs = new Map<string, string>();
+
+/** The body of an add: the condition id, and a pasted market's slug. */
+const addBody = (k: string) => (pastedSlugs.has(k) ? { condition_id: k, market: pastedSlugs.get(k) } : { condition_id: k });
+
+/**
+ * A market the home page's box looked up: its slug kept for its add, and its add and watch as the lookup read them
+ * (unless a write is on its way, or this browser keeps a click the API hasn't taken yet), so the box shows them at
+ * once and asks the API again only after FRESH_MS.
+ */
+export function notePasted(m: { condition_id: string; slug: string; story: string; request: PublicRequest | null; watching: boolean }) {
+  pastedSlugs.set(m.condition_id, m.slug);
+  const at = Date.now();
+  const r = requests.get(m.condition_id);
+  if (!r.busy && (m.request || !requestedHere(m.condition_id))) {
+    if (m.request) setRequestedHere(m.condition_id, onItsWay(m.request));
+    requests.set(m.condition_id, { got: { request: m.request }, at, misses: 0 });
+  }
+  const w = watches.get(m.story);
+  if (!w.busy && watchToSend(m.story) === null) {
+    setWatchedHere(m.story, m.watching);
+    watches.set(m.story, { got: { watching: m.watching }, at, misses: 0 });
+  }
+}
+
+/**
  * Reads the API's answer for closed market `k`, keeping what it says in this browser, and sends a click this
  * browser kept for it (it still reads "Adding") once the API answers.
  */
@@ -231,7 +263,8 @@ const readRequest = (k: string) => (r: unknown): RequestState | null => {
     setRequestedHere(k, onItsWay(v.request));
     return { request: v.request };
   }
-  if (v.listed !== true) return null;
+  // a pasted market is on no closed list: its slug lets the API look it up
+  if (v.listed !== true && !pastedSlugs.has(k)) return null;
   if (!requestedHere(k)) return { request: null };
   queueMicrotask(() => void sendRequest(k, "card", null));
   return { request: ADDED_HERE };
@@ -243,7 +276,7 @@ const readRequest = (k: string) => (r: unknown): RequestState | null => {
  * answer). Once the run has added it, the index is read instead (past every cache), and its newer copy then
  * gives the card `onMain`.
  */
-function useRequest(p: ClosedPick, onMain: string | null): Shared<RequestState> {
+function useRequest(p: Pick<ClosedPick, "condition_id" | "slug">, onMain: string | null): Shared<RequestState> {
   const k = p.condition_id;
   const s = useShared(requests, k);
   const known = s.got.local ? null : s.got.request;
@@ -280,7 +313,7 @@ async function sendRequest(k: string, by: Where, slot: HTMLElement | null) {
   };
   if (got.local) return keepHere();
   requests.set(k, { busy: true, error: null, by });
-  const r = await apiSend<{ request: PublicRequest }>("POST", "/api/request", { condition_id: k }, { bot: "request", slot });
+  const r = await apiSend<{ request: PublicRequest }>("POST", "/api/request", addBody(k), { bot: "request", slot });
   if (r.ok && r.data?.request) {
     setRequestedHere(k, onItsWay(r.data.request));
     if (onItsWay(r.data.request)) addedHere();
@@ -303,7 +336,7 @@ const addLabel = (
  * page, which the add run the click queues builds; "Adding to the main page"
  * until then, and once it is there the link to it.
  */
-export function AddToMain({ p, onMain }: { p: ClosedPick; onMain: string | null }) {
+export function AddToMain({ p, onMain }: { p: Pick<ClosedPick, "condition_id" | "slug">; onMain: string | null }) {
   const id = `cl-note-${p.condition_id.slice(0, 12)}`;
   const { got, busy, error, by } = useRequest(p, onMain);
   const slot = useRef<HTMLSpanElement>(null);
@@ -431,7 +464,7 @@ const readWatch = (k: string) => (r: unknown): WatchState | null => {
 };
 
 /** Asks the API whether an open market is on the site's watchlist while its card or panel shows, every minute while the page is in view. */
-function useWatch(card: OpenCard): Shared<WatchState> {
+function useWatch(card: Pick<OpenCard, "id">): Shared<WatchState> {
   const k = card.id;
   const s = useShared(watches, k);
   useEffect(() => {
@@ -470,7 +503,7 @@ async function saveWatch(k: string, on: boolean, by: Where, slot: HTMLElement | 
 const WATCH = "Watch this market";
 
 /** "Watch this market" in the details panel; "Watching" and "Stop watching" once watched. */
-export function WatchControl({ card }: { card: OpenCard }) {
+export function WatchControl({ card }: { card: Pick<OpenCard, "id"> }) {
   const { got, busy: saving, error: err, by } = useWatch(card);
   const error = by !== "card" ? err : null;
   const slot = useRef<HTMLSpanElement>(null);

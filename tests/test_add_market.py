@@ -184,6 +184,15 @@ def test_polymarket_must_match():
             assert got["status"] == "failed" and words in got["note"], (words, got)
             assert [r[0] for r in f.ran] == ["gamma"]
 
+    # a v2 market's own record of its resolution (no UMA record) passes Polymarket's check, as UMA's does
+    assert A.check_gamma(dict(MARKET, umaResolutionStatus=None, resolutionStatus="resolved", version="v2"), CID,
+                         "yes") == "Yes"
+    try:
+        A.check_gamma(dict(MARKET, umaResolutionStatus=None), CID, "Yes")
+        raise AssertionError("not raised")
+    except A.AddError as e:
+        assert "one winner" in str(e)
+
 
 def test_taken_names_and_files():
     with repo() as tmp:

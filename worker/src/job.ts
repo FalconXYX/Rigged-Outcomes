@@ -267,7 +267,8 @@ export async function done({ req, env }: Ctx): Promise<Response> {
       note: clip(r.note, 500),
     };
   });
-  const watched = list(body.watched ?? [], "watched", 1000).map((v, i) => text(v, `watched[${i}]`, 200));
+  // an Open now card's story, or a pasted market's ("link:<market slug>", polymarket.ts)
+  const watched = list(body.watched ?? [], "watched", 1000).map((v, i) => text(v, `watched[${i}]`, 5 + 250));
   const run =
     body.run === undefined || body.run === null
       ? null

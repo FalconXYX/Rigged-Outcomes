@@ -9,7 +9,8 @@ is on the main page with no site rebuild. markets.json is never changed.
     python3 -m pipeline.add_market --condition-id 0x... --slug SLUG [--name NAME] --outcome Yes [--dry-run]
 
 1. Polymarket. Gamma's market for the slug must have this condition id, be
-   closed, and have resolved to --outcome (watchlist.filters.winning_outcome).
+   closed, and have resolved to --outcome (watchlist.filters.paid_out: UMA's
+   record or a v2 market's own).
 2. Already there. When the slug is in markets.json (the 7 original
    markets, served from the database: backend.site originals), or among the
    markets added before (`added`, the database's market:* entries), there is
@@ -105,7 +106,7 @@ def check_gamma(market, condition_id, outcome):
         raise AddError("Polymarket's market for that slug has a different condition id")
     if not market.get("closed"):
         raise AddError("the market is not closed on Polymarket")
-    win = filters.winning_outcome(market)
+    win = filters.paid_out(market)
     if not win:
         raise AddError("the market has not resolved to one winner on Polymarket")
     if win[1].strip().lower() != str(outcome).strip().lower():

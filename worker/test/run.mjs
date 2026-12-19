@@ -2,7 +2,8 @@
 // migrations to a fresh --persist-to directory, starts `wrangler dev` on 127.0.0.1:8788 (WRANGLER_TEST_PORT picks
 // another, e.g. while `npm run dev` holds 8788; it refuses if anything already listens there) with every setting
 // passed by --var and wake-ups sent to a stand-in for the step function on the next port but one (it records
-// each one, signature and all), and runs test/smoke.mjs, then the job's own Python client against it
+// each one, signature and all), Polymarket's Gamma stood in for on the port after it (test/gamma.mjs), and runs
+// test/smoke.mjs, then the job's own Python client against it
 // (test/client.py; SKIP_CLIENT=1 leaves it out). Then it back-dates every saved part two days, every watched
 // story 40 days (one 400), stores a search 3 days old, adds an approved add with no run, and checks the cron's prune and
 // watchdog (smoke.mjs --prune); then it restarts the Worker twice: with Turnstile's always-failing test secret,
@@ -17,12 +18,16 @@ import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fakeGamma } from "./gamma.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = Number(process.env.WRANGLER_TEST_PORT || 8788);
 const BASE = `http://127.0.0.1:${PORT}`;
 const STEP_PORT = PORT + 2;
 const STEP = `http://127.0.0.1:${STEP_PORT}`;
+/** Polymarket's Gamma, stood in for (test/gamma.mjs): the smoke test's pasted links */
+const GAMMA_PORT = PORT + 3;
+const GAMMA = `http://127.0.0.1:${GAMMA_PORT}`;
 const WRANGLER = join(ROOT, "node_modules", "wrangler", "bin", "wrangler.js");
 const FAILING_SECRET = "2x0000000000000000000000000000000AA";
 const env = { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" };
@@ -37,6 +42,7 @@ const VARS = {
   ALLOWED_ORIGINS: "http://localhost:5190",
   STEP_URL: `${STEP}/api/step`,
   WAKE_SECRET: "test-wake-secret",
+  GAMMA_URL: GAMMA,
 };
 const vars = (extra = {}) => Object.entries({ ...VARS, ...extra }).flatMap(([k, v]) => ["--var", `${k}:${v}`]);
 
@@ -124,10 +130,11 @@ const sql = (command) => exec(process.execPath, [WRANGLER, "d1", "execute", "rig
 let code = 1;
 let worker;
 let step;
+let gamma;
 try {
   code = await exec(process.execPath, [join(ROOT, "test", "unit.mjs")], { stdio: ["ignore", "inherit", "inherit"] });
   if (code !== 0) throw new Error("the unit checks failed");
-  for (const port of [PORT, PORT + 1, STEP_PORT]) {
+  for (const port of [PORT, PORT + 1, STEP_PORT, GAMMA_PORT]) {
     if (await listening(port)) {
       throw new Error(`something already listens on port ${port}; stop it first, or pick another with WRANGLER_TEST_PORT (this test never stops what it didn't start)`);
     }
@@ -137,8 +144,9 @@ try {
     throw new Error(`the migrations didn't apply (log: ${logPath})`);
   }
   step = await fakeStep();
+  gamma = await fakeGamma(GAMMA_PORT);
   worker = await startWorker();
-  code = await exec(process.execPath, [join(ROOT, "test", "smoke.mjs"), BASE, `--step=${STEP}`], { stdio: ["ignore", "inherit", "inherit"] });
+  code = await exec(process.execPath, [join(ROOT, "test", "smoke.mjs"), BASE, `--step=${STEP}`, `--gamma=${GAMMA}`], { stdio: ["ignore", "inherit", "inherit"] });
   if (code === 0 && !process.env.SKIP_CLIENT) {
     code = await exec("python3", [join(ROOT, "test", "client.py"), BASE], { stdio: ["ignore", "inherit", "inherit"] });
   }
@@ -172,6 +180,7 @@ try {
 } finally {
   await stopWorker(worker);
   step?.close();
+  gamma?.close();
   log.end();
   if (code !== 0 && existsSync(logPath)) console.log(`Worker log: ${logPath}\n${readFileSync(logPath, "utf8").split("\n").slice(-25).join("\n")}`);
   if (!process.env.KEEP_STATE && code === 0) rmSync(state, { recursive: true, force: true });

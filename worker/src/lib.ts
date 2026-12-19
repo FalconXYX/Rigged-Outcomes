@@ -22,6 +22,8 @@ export interface Env {
   DEV: string;
   /** The step function: https://<vercel project>/api/step (with DEV=on, a local one may stand in). */
   STEP_URL?: string;
+  /** Polymarket's Gamma API for a pasted link's lookup (polymarket.ts): https only; unset, Polymarket's own. */
+  GAMMA_URL?: string;
 }
 
 /**
@@ -318,6 +320,8 @@ export const LIMITS = {
   marker: [10, 300],
   watch: [30, 1000],
   request: [5, 50],
+  /** a pasted link looked up on Polymarket (GET /api/lookup), counted only when Gamma is asked */
+  lookup: [100, 3000],
 } as const;
 
 /** New markers one market's timeline takes a Toronto day, from everyone together (so no one fills it in a day). */

@@ -83,6 +83,7 @@ older than the run (--started-at) is never reported.
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import traceback
@@ -273,16 +274,40 @@ def store_market(c, got, condition_id, now=None):
 
 # ── the site's watchlist: a watched market that closed goes to the main page ─
 
+LINK_PREFIX = "link:"
+"""A watched market pasted as a link on the home page: its story is "link:<market slug>" (worker/src/polymarket.ts
+linkStory), never an Open now card's (those are plain words, opennow.story_key)."""
+LINK_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,249}$")
+
+
+def link_slug(story):
+    """The market slug of a link story ("link:<market slug>"), or None for an Open now card's story."""
+    s = str(story or "")
+    if not s.startswith(LINK_PREFIX):
+        return None
+    slug = s[len(LINK_PREFIX):]
+    return slug if LINK_SLUG.match(slug) else None
+
+
 def story_markets(conn, story, fetch_event=None, fetch_market=None):
     """The Polymarket markets a watched open card is about, as Gamma has them now (open and closed): every market
     of each event its cards asked about whole (a date ladder's every date, every outcome of an event where one
     wins), and the one market of each outcome split into its own story (a card's slug that is none of those
     events' own; store.open_story_idents). [] when the store has no card for it; an event or a market Gamma no
-    longer has is left out. Raises PolymarketAPIError when Polymarket does not answer."""
+    longer has is left out. A link story (link_slug: a market pasted on the home page) is its one market, read by
+    its slug with no card. Raises PolymarketAPIError when Polymarket does not answer."""
     from pipeline import polymarket_api
     from watchlist import filters, net
     fetch_event = fetch_event or net.fetch_event
     fetch_market = fetch_market or polymarket_api.fetch_market
+    pasted = link_slug(story)
+    if pasted is not None:
+        try:
+            m = fetch_market(pasted)
+        except ValueError:                           # polymarket_api.fetch_market: not on Gamma any more
+            log(f"  watched {story!r}: Polymarket no longer has its market {pasted}")
+            return []
+        return [m] if m.get("conditionId") else []
     ids, slugs = store.open_story_idents(conn, story)
     out, known = {}, set()
     for eid in ids:
@@ -313,9 +338,9 @@ def story_markets(conn, story, fetch_event=None, fetch_market=None):
 def watched_choice(markets):
     """The market a watched card sends to the main page, chosen from its markets (story_markets) as the closed
     list chooses its pick (watchlist.upsets), or None while it waits:
-      - a market that resolved the way that means the story happened (Yes; No on "continues through" and "will
-        there be no"): of those that closed first (the earliest Toronto day; the closed list's $10,000 floor first,
-        when one is over it), each event's shortest date (on a date ladder the real event: the later dates
+      - a market that resolved (filters.paid_out) the way that means the story happened (Yes; No on "continues
+        through" and "will there be no"): of those that closed first (the earliest Toronto day; the closed list's
+        $10,000 floor first, when one is over it), each event's shortest date (on a date ladder the real event: the later dates
         resolved on the same news; of an event where one outcome wins, the winner), then the most money traded
         (markets settled by the same news count once);
       - none did: once every one of them has closed (a date that passed with nothing happening waits while a
@@ -324,7 +349,7 @@ def watched_choice(markets):
     from watchlist import filters, kinds, upsets
 
     def winner(m):
-        w = filters.winning_outcome(m) if m.get("closed") else None
+        w = filters.paid_out(m) if m.get("closed") else None
         return w[1] if w else None
 
     def day(m):
@@ -360,7 +385,7 @@ def watched_request(m):
     ts = to_epoch(m.get("closedTime"))
     ev = filters.event_of(m)
     return {"condition_id": str(m["conditionId"]).lower(), "slug": m.get("slug") or "", "question": m.get("question") or "",
-            "url": f"https://polymarket.com/event/{ev.get('slug') or m.get('slug')}", "winner": filters.winning_outcome(m)[1],
+            "url": f"https://polymarket.com/event/{ev.get('slug') or m.get('slug')}", "winner": filters.paid_out(m)[1],
             "closed": iso(ts), "day": local_day(ts)}
 
 

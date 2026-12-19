@@ -146,7 +146,8 @@ const dailyAt = (dir) => /"daily_at":\s*"(\d\d:\d\d)"/.exec(readFileSync(join(di
 /**
  * Start a stack. Options: portBase (required), state (folder), botFail (Turnstile's always-failing keys), daily
  * (today's daily run not recorded as done: dailyRun() before the first tick has it made at any hour), cron
- * (default true: fire the trigger every minute), maxS (the step server's per-call limit), seed ({picks, cards,
+ * (default true: fire the trigger every minute), maxS (the step server's per-call limit), workerVars (more Worker
+ * settings, each replacing the stack's own), seed ({picks, cards,
  * big, crowd, min, days, openDaysAgo, unlikely, named} or false), pyEnv (more environment for the step function's Python), scores
  * (a Decisions stand-in mode: the step function gets WALLET_SCORES=on and the mode file), keep, quiet, log.
  * Returns the stack: its urls, vercel, cron, site, seed, python(), api(), status(), run(), runOf(), waitRun(), clock(),
@@ -260,6 +261,8 @@ export async function startStack(opts) {
         DEV: "on",
         STEP_URL: `http://127.0.0.1:${ports.step}/api/step`,
         WAKE_SECRET,
+        // a scenario's own Worker settings (add.mjs's link group: GAMMA_URL, a proxy it can make fail)
+        ...(opts.workerVars ?? {}),
       },
     };
     worker = await startWorker(workerOpts);

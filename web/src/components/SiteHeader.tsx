@@ -1,6 +1,7 @@
 import { useId } from "react";
 import { href, useRoute } from "../lib/router";
 import { resolveTheme, useTheme, type ThemePref } from "../lib/theme";
+import { AddMarket } from "./AddMarket";
 import "./shell.css";
 
 export const REPO_URL = "https://github.com/FalconXYX/Rigged-Outcomes";
@@ -99,6 +100,7 @@ export function SiteHeader() {
           </a>
         </nav>
         <nav className="site-nav" aria-label="Site">
+          {page === "home" && <AddMarket />}
           <a className="icon-btn" href={REPO_URL} target="_blank" rel="noopener noreferrer" aria-label="Source code on GitHub" title="Source code on GitHub">
             <GitHubIcon />
           </a>

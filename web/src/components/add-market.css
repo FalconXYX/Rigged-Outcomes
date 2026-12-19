@@ -1,0 +1,218 @@
+/* ── "+ Add a market" (the home page's header) and its box ─────────── */
+
+/* the box hangs under the header's right edge, inside the page's gutter */
+.site-header-inner {
+  position: relative;
+}
+
+.am {
+  display: flex;
+  align-items: center;
+  margin-right: 6px;
+}
+
+.am-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+
+.am-trigger:hover {
+  background: var(--surface-2);
+  border-color: var(--text-3);
+}
+
+.am-trigger[aria-expanded="true"] {
+  background: var(--surface-3);
+}
+
+.am-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 16px;
+  z-index: 60;
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100vh - var(--header-h) - 24px);
+  overflow-y: auto;
+  padding: 14px 16px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-pop);
+}
+
+@media (min-width: 720px) {
+  .am-pop {
+    right: 28px;
+  }
+}
+
+/* phones: "+ Add" */
+@media (max-width: 719px) {
+  .am-wide {
+    display: none;
+  }
+  .am-trigger {
+    padding: 0 8px;
+  }
+  .am {
+    margin-right: 2px;
+  }
+}
+
+.am-loading {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+.am-box {
+  display: grid;
+  gap: 12px;
+}
+
+.am-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.am-title {
+  margin: 0;
+  font-size: var(--fs-h3);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.am-form {
+  display: grid;
+  gap: 4px;
+}
+
+.am-label {
+  padding: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.am-row {
+  display: flex;
+  gap: 8px;
+}
+
+.am-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  font: inherit;
+  font-size: var(--fs-ui);
+  color: var(--text);
+  color-scheme: inherit;
+}
+
+.am-row input[aria-invalid="true"] {
+  border-color: var(--c-critical);
+}
+
+.am-error {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--c-critical);
+}
+
+.am-pick {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.am-pick ul {
+  display: grid;
+  max-height: 232px;
+  margin: 0;
+  padding: 2px;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+}
+
+.am-opt {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.am-opt:hover {
+  background: var(--surface-2);
+}
+
+.am-opt[aria-pressed="true"] {
+  background: var(--surface-3);
+  font-weight: 600;
+}
+
+.am-opt .am-state,
+.am-opt .resolved {
+  flex: none;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+.am-market {
+  display: grid;
+  gap: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.am-q {
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  line-height: 1.35;
+  text-wrap: pretty;
+}
+
+.am-state {
+  color: var(--text-2);
+}
+
+.am-act {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}

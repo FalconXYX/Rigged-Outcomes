@@ -9,7 +9,7 @@ import { devClock, devTick, tick } from "./cron";
 import { data } from "./data";
 import { addRequests, done, putCatalog, status, work } from "./job";
 import { type Ctx, type Env, HttpError, authorize, dev, json, lazyClock, log } from "./lib";
-import { addMarker, addRequest, getMarkers, getRequest, getWatch, ownerMarkers, removeMarker, undoMarker, unwatch, watch } from "./public";
+import { addMarker, addRequest, getMarkers, getRequest, getWatch, lookup, ownerMarkers, removeMarker, undoMarker, unwatch, watch } from "./public";
 import { checkpoint, claim, complete, getRun, newsGet, results } from "./queue";
 
 type Handler = (ctx: Ctx) => Promise<Response>;
@@ -32,6 +32,7 @@ const ROUTES: [string, RegExp, "visitor" | "job" | "dev", Handler][] = [
   ["DELETE", /^\/api\/watch$/, "visitor", unwatch],
   ["GET", /^\/api\/request$/, "visitor", getRequest],
   ["POST", /^\/api\/request$/, "visitor", addRequest],
+  ["GET", /^\/api\/lookup$/, "visitor", lookup],
   ["GET", /^\/api\/job\/work$/, "job", work],
   ["GET", /^\/api\/job\/status$/, "job", status],
   ["GET", /^\/api\/job\/status$/, "job", status],

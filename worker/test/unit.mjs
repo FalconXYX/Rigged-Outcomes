@@ -1,6 +1,6 @@
 // npm run unit: the Worker's pure pieces, in a second and with no Worker running: the wake-up signature (the
 // contract's test vector), the wake-up back-off, the error retry waits, the budget levels, Toronto time across a
-// change of clocks, the daily limits' day and where wake-ups may go. src/ is bundled with the esbuild that
+// change of clocks, the daily limits' day, where wake-ups may go, and a pasted Polymarket link read. src/ is bundled with the esbuild that
 // comes with wrangler. Exits 1 on any failed check.
 
 import { build } from "esbuild";
@@ -14,6 +14,7 @@ export { levelOf, readBudget, blockedText, capsOf } from "./src/ledger";
 export { retryDelay } from "./src/queue";
 export { limitDay, daysBefore } from "./src/lib";
 export { CONTRACT, toronto, torontoAt, dayBefore, hhmm } from "./src/contract";
+export { parseLink, linkSlug, linkStory, winnerOf, stateOf, gammaTime, isoUtc, readMarket } from "./src/polymarket";
 `;
 const out = await build({ stdin: { contents: entry, resolveDir: ROOT, loader: "ts" }, bundle: true, format: "esm", platform: "neutral", write: false });
 const m = await import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString("base64")}`);
@@ -87,6 +88,50 @@ check("step: production https", m.stepUrl(env("https://rigged-outcomes.vercel.ap
 check("step: production never http", m.stepUrl(env("http://127.0.0.1:9601/api/step", "off")) === null);
 check("step: DEV=on only a local one", m.stepUrl(env("http://127.0.0.1:9601/api/step", "on")) !== null && m.stepUrl(env("https://rigged-outcomes.vercel.app/api/step", "on")) === null);
 check("step: no secret, no wake-ups", m.stepUrl(env("https://rigged-outcomes.vercel.app/api/step", "off", "")) === null);
+
+// a pasted Polymarket link: the three shapes of a market's address on polymarket.com, nothing else
+const L = (s) => JSON.stringify(m.parseLink(s));
+const ev = "trump-vetoes-epstein-files-transparency-act-ii-by";
+check("link: an event", L(`https://polymarket.com/event/${ev}`) === JSON.stringify({ event: ev, market: null }), L(`https://polymarket.com/event/${ev}`));
+check("link: an event and its market", L(`https://polymarket.com/event/${ev}/some-market-2026`) === JSON.stringify({ event: ev, market: "some-market-2026" }));
+check("link: a market", L("https://polymarket.com/market/some-market") === JSON.stringify({ event: null, market: "some-market" }));
+check("link: www, no scheme, a query, a fragment, a trailing slash and capitals", [
+  `https://www.polymarket.com/event/${ev}/`,
+  `polymarket.com/event/${ev}?tid=1797`,
+  `https://polymarket.com/event/${ev}#comments`,
+  `  HTTPS://Polymarket.com/EVENT/${ev.toUpperCase()}  `,
+].every((s) => m.parseLink(s)?.event === ev), [`polymarket.com/event/${ev}?tid=1797`].map(L));
+check("link: anything else is no link", [
+  "", "  ", null, 42, "https://polymarket.com/", "https://polymarket.com/event/", `https://evil.com/event/${ev}`,
+  `https://polymarket.com.evil.com/event/${ev}`, `https://user:pw@polymarket.com/event/${ev}`, `https://polymarket.com:8443/event/${ev}`,
+  `javascript:alert(1)//polymarket.com/event/${ev}`, `ftp://polymarket.com/event/${ev}`, `https://polymarket.com/profile/${ev}`,
+  `https://polymarket.com/event/${ev}/a/b`, "https://polymarket.com/event/bad%20slug", "https://polymarket.com/event/-x",
+  `https://polymarket.com/event/${"a".repeat(251)}`, `https://polymarket.com/event/a b`,
+].every((s) => m.parseLink(s) === null), ["", "https://polymarket.com/event/-x"].map(L));
+check("link: a story of its own", m.linkStory("some-market") === "link:some-market" && m.linkSlug("link:some-market") === "some-market");
+check("link: an Open now story is no link story", m.linkSlug("trump meet with gadi eisenkot") === null && m.linkSlug("link:Bad Slug") === null && m.linkSlug("link:") === null);
+
+// the winner, as the add run reads it (watchlist.filters.paid_out): UMA's record or a v2 market's own, one price of 1
+const gm = (o) => ({ outcomes: '["Yes", "No"]', outcomePrices: '["1", "0"]', closed: true, ...o });
+check("winner: UMA's record", m.winnerOf(gm({ umaResolutionStatus: "resolved" })) === "Yes");
+check("winner: a v2 market's own record", m.winnerOf(gm({ resolutionStatus: "resolved", umaResolutionStatuses: [], version: "v2" })) === "Yes");
+check("winner: No", m.winnerOf(gm({ umaResolutionStatus: "resolved", outcomePrices: ["0", "1"] })) === "No");
+check("winner: none for 50-50, proposed, unreadable prices", [
+  gm({ umaResolutionStatus: "resolved", outcomePrices: '["0.5", "0.5"]' }), gm({ umaResolutionStatus: "proposed" }), gm({}),
+  gm({ resolutionStatus: "resolved", outcomePrices: "not json" }), gm({ resolutionStatus: "resolved", outcomePrices: '["x", "1"]' }),
+].every((x) => m.winnerOf(x) === null));
+check("state: resolved, open, closed, void", m.stateOf(gm({ resolutionStatus: "resolved" })) === "resolved" && m.stateOf(gm({ closed: false })) === "open" &&
+  m.stateOf(gm({ umaResolutionStatus: "proposed" })) === "closed" && m.stateOf(gm({ umaResolutionStatus: "resolved", outcomePrices: '["0.5", "0.5"]' })) === "void");
+check("time: Gamma's closedTime", m.gammaTime("2026-12-17 06:46:49.347041+00") === 1797490009, m.gammaTime("2026-12-17 06:46:49.347041+00"));
+check("time: ISO, an offset, epoch, a bare date, nothing", m.gammaTime("2026-12-17T06:46:49Z") === 1797490009 && m.gammaTime("2026-12-17T01:46:49-05:00") === 1797490009 &&
+  m.gammaTime(1797490009) === 1797490009 && m.gammaTime("1797490009") === 1797490009 && m.gammaTime("2026-12-17") === 1797465600 && m.gammaTime("soon") === null && m.gammaTime(null) === null);
+check("time: written as the daily run writes it", m.isoUtc(1797490009) === "2026-12-17T06:46:49+00:00");
+const cidV2 = "0x01e160b39dfd114b9a700c0df25eb5aa5a000000000000000000000000000000";
+const read = m.readMarket({ slug: "Trump-Vetoes-X", conditionId: cidV2.toUpperCase().replace("0X", "0x"), question: " Trump vetoes it? ", closed: true, closedTime: "2026-12-17 06:46:49.347041+00",
+  outcomes: '["Yes", "No"]', outcomePrices: '["1", "0"]', resolutionStatus: "resolved", events: [{ slug: "trump-vetoes-x-by", title: "Trump vetoes X by...?" }] });
+check("market: read from Gamma, the new condition ids too", read?.slug === "trump-vetoes-x" && read.condition_id === cidV2 && read.question === "Trump vetoes it?" && read.state === "resolved" &&
+  read.winner === "Yes" && read.closed_at === 1797490009 && read.event_slug === "trump-vetoes-x-by", read);
+check("market: none without a condition id or a question", m.readMarket({ slug: "x", conditionId: "0x12", question: "Q?" }) === null && m.readMarket({ slug: "x", conditionId: cidV2, question: "" }) === null && m.readMarket(null) === null);
 
 console.log(`${passed}/${passed + failed.length} checks passed (unit)`);
 process.exit(failed.length ? 1 : 0);

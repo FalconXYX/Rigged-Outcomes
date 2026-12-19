@@ -6,7 +6,7 @@
 // what the site promises: an add is on the main page within minutes by itself, nothing on screen hedges, and an
 // error shows only when the person must act.
 //
-// The scenarios run in four groups, each on a stack of its own (a visitor may add 5 markets a day):
+// The scenarios run in five groups, each on a stack of its own (a visitor may add 5 markets a day):
 //
 //   main      (base+0)   the page left open, then the market's page and the home page tile; the details panel's
 //                        button and the card's agreeing; a reload mid-way; two adds a minute apart; the daily add
@@ -15,6 +15,11 @@
 //   faults    (base+8)   Vercel answering 503 DEPLOYMENT_PAUSED (then taking calls again); a lost wake-up; a step
 //                        killed part way (every Vercel instance killed mid-add); an add that fails (its winner is
 //                        not Polymarket's); the Worker not answering the browser at the click
+//   link      (base+16)  "+ Add a market" on the home page: Polymarket failing (the Worker's GAMMA_URL is a proxy on
+//                        base+20 this process makes answer 503), a link that isn't one, an event of several markets
+//                        (one already on the main page), a market pasted and added (a double click, the page left
+//                        open until "On the main page →" and its tile, a reload), an open market watched, reloaded
+//                        and stopped
 //   daily     (base+12)  an add while the daily run is going (its heavy Open now walk holds the one heavy lease),
 //                        and the daily run keeping the picks it could not check again: the seed's picks take
 //                        yesterday's window first (seed.py --unlikely, which also gives every day up to yesterday a
@@ -596,6 +601,246 @@ await group("daily", 12, { daily: true, unlikely: true, opts: { cron: false } },
     !!end && forgotten === unchecked.length && asWas && carried.length > 0 && notChecked > 0 && !over.length && !!made,
   );
 });
+
+// ---------- link: "+ Add a market" on the home page ----------
+
+/** The market the link group adds: a v2 market (its resolution recorded as resolutionStatus) that closed 2026-12-17, resolved Yes. */
+const LINK_EVENT = "trump-vetoes-epstein-files-transparency-act-ii-by";
+/** An event of many markets, one of them (Michael B. Jordan) among the 7 original markets on the main page. */
+const LINK_MANY = "oscars-2026-best-actor-winner";
+const GAMMA_REAL = "https://gamma-api.polymarket.com";
+
+/** Polymarket's Gamma behind a proxy this process controls: `fail` true answers 503 to everything. */
+async function gammaProxy(port) {
+  const { createServer } = await import("node:http");
+  const proxy = { fail: false, asked: 0 };
+  const server = createServer(async (req, res) => {
+    proxy.asked++;
+    if (proxy.fail) return res.writeHead(503, { "content-type": "application/json" }).end('{"error":"down"}');
+    try {
+      const r = await fetch(`${GAMMA_REAL}${req.url}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15_000) });
+      res.writeHead(r.status, { "content-type": r.headers.get("content-type") ?? "application/json" }).end(Buffer.from(await r.arrayBuffer()));
+    } catch (e) {
+      res.writeHead(502, { "content-type": "application/json" }).end(JSON.stringify({ error: String(e) }));
+    }
+  });
+  await new Promise((resolve, reject) => server.once("error", reject).listen(port, "127.0.0.1", resolve));
+  proxy.url = `http://127.0.0.1:${port}`;
+  proxy.close = () => new Promise((r) => server.close(r));
+  return proxy;
+}
+
+/** An open market with an event on live Polymarket, for a watch ({slug, event, question}), or null. */
+async function openMarket() {
+  const got = await fetch(`${GAMMA_REAL}/markets?closed=false&active=true&limit=40&order=volume24hr&ascending=false`).then((r) => r.json(), () => []);
+  const m = (Array.isArray(got) ? got : []).find((x) => /^[a-z0-9][a-z0-9-]*$/.test(x.slug ?? "") && x.events?.[0]?.slug && /^0x[0-9a-f]{64}$/i.test(x.conditionId ?? ""));
+  return m ? { slug: m.slug, event: m.events[0].slug, question: m.question } : null;
+}
+
+/** The home page in a fresh context, its "+ Add a market" button shown. */
+async function openHome(browser, stack) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  const page = await context.newPage();
+  page.errors = [];
+  page.on("pageerror", (e) => page.errors.push(String(e)));
+  await page.goto(`${stack.urls.site}#/`);
+  await page.locator("button.am-trigger").waitFor({ timeout: 60_000 });
+  return { context, page };
+}
+
+/** The box opened (when it isn't), its link field shown. */
+async function openBox(page) {
+  if (!(await page.locator(".am-pop").count())) await page.locator("button.am-trigger").click();
+  await page.locator("#am-link").waitFor({ timeout: 20_000 });
+}
+
+/** Paste `link` into the box's field, as a person pastes (a clipboard paste event, which looks it up at once). */
+async function pasteLink(page, link) {
+  await page.locator("#am-link").evaluate((el, text) => {
+    const dt = new DataTransfer();
+    dt.setData("text", text);
+    el.focus();
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, link);
+}
+
+const boxText = (page) => page.locator(".am-pop").innerText({ timeout: 1500 }).then(norm, () => "(no box)");
+const actText = (page) => page.locator(".am-pop .am-act").innerText({ timeout: 1500 }).then(norm, () => "");
+
+await (async () => {
+  if (ONLY && !ONLY.includes("link")) return;
+  const gamma = await gammaProxy(BASE + 20);
+  try {
+    await group("link", 16, { opts: { workerVars: { GAMMA_URL: gamma.url } } }, 1, async (stack, browser) => {
+      const H = await openHome(browser, stack);
+      const page = H.page;
+      const onWatchlist = await (async () => {
+        await page.goto(`${stack.urls.site}#/watchlist`);
+        await sleep(2500);
+        const n = await page.locator("button.am-trigger").count();
+        await page.goto(`${stack.urls.site}#/`);
+        await page.locator("button.am-trigger").waitFor({ timeout: 30_000 });
+        return n;
+      })();
+      await openBox(page);
+      const focused = await page.evaluate(() => document.activeElement?.id);
+      report.row(
+        "the home page's header offers it",
+        '"+ Add a market" in the home page\'s header only; a click opens the box with its link field focused',
+        `button on the home page; ${onWatchlist} on the Watchlist page; focus on #${focused}`,
+        onWatchlist === 0 && focused === "am-link",
+      );
+
+      // Polymarket down: the one thing to act on is trying again
+      gamma.fail = true;
+      await pasteLink(page, `https://polymarket.com/event/${LINK_EVENT}`);
+      const down = await shows(page.locator(".am-error"), 20_000) ? norm(await page.locator(".am-error").innerText()) : "(no error)";
+      gamma.fail = false;
+      await page.locator(".am-form button[type=submit]").click();
+      const back = await shows(page.locator(".am-q"), 30_000) ? norm(await page.locator(".am-q").innerText()) : "(nothing)";
+      report.row(
+        "Polymarket not answering",
+        'the box reads "Couldn\'t reach Polymarket. Try again."; Look up once it answers shows the market',
+        `while down: "${down}"; then: "${back}"`,
+        down === "Couldn't reach Polymarket. Try again." && /Epstein/i.test(back),
+      );
+
+      // a link that isn't a market's
+      await page.locator("#am-link").fill("https://example.com/event/x");
+      await page.locator(".am-form button[type=submit]").click();
+      const bad = await shows(page.locator(".am-error"), 10_000) ? norm(await page.locator(".am-error").innerText()) : "(no error)";
+      await page.locator("#am-link").fill(`https://polymarket.com/event/nothing-here-${Date.now()}`);
+      await page.locator(".am-form button[type=submit]").click();
+      await sleep(500);
+      const unknown = await shows(page.locator(".am-error"), 20_000) ? norm(await page.locator(".am-error").innerText()) : "(no error)";
+      report.row(
+        "a link that isn't a market",
+        '"That isn\'t a link to a Polymarket market." for another site; "Polymarket has no market at that link." for an unknown one',
+        `"${bad}"; "${unknown}"`,
+        bad === "That isn't a link to a Polymarket market." && unknown === "Polymarket has no market at that link.",
+      );
+
+      // an event of several markets: a list to pick from; the one on the main page links to its page
+      await pasteLink(page, `https://polymarket.com/event/${LINK_MANY}`);
+      const listed = await shows(page.locator(".am-pick .am-opt").nth(1), 30_000) ? await page.locator(".am-pick .am-opt").count() : 0;
+      await page.locator(".am-pick .am-opt", { hasText: "Michael B. Jordan" }).first().click().catch(() => {});
+      const mbj = await shows(page.locator(".am-act a", { hasText: "On the main page" }), 15_000);
+      const mbjHref = mbj ? await page.locator(".am-act a").first().getAttribute("href") : null;
+      await page.locator(".am-pick .am-opt").first().click();
+      const other = await actText(page);
+      report.row(
+        "an event of several markets",
+        'its markets listed to pick one; the one already on the main page reads "On the main page →", linking to its page',
+        `${listed} markets listed; Michael B. Jordan: ${mbj ? `"On the main page →" (${mbjHref})` : `"${await actText(page)}"`}; the first: "${other}"`,
+        listed > 1 && mbj && mbjHref === "#/m/oscars",
+      );
+
+      // the market pasted and added: a double click, the page left open
+      await pasteLink(page, `https://polymarket.com/event/${LINK_EVENT}`);
+      await shows(page.locator(".am-q", { hasText: "Epstein" }), 30_000);
+      await shows(page.locator(".am-act button", { hasText: "Add to main page" }), 10_000);
+      const shown = await boxText(page);
+      const lookup = await fetch(`${stack.urls.api}/api/lookup?link=${encodeURIComponent(`https://polymarket.com/event/${LINK_EVENT}`)}`).then((r) => r.json(), () => null);
+      const m = lookup?.markets?.[0];
+      const t0 = Date.now();
+      const w = watch(t0, { box: () => actText(page) }, "link", say);
+      let posts = 0;
+      page.on("request", (r) => r.method() === "POST" && r.url().endsWith("/api/request") && posts++);
+      await page.locator(".am-act button", { hasText: "Add to main page" }).dblclick();
+      const wrong = async () => {
+        const id = m ? await stack.runOf(m.condition_id) : null;
+        if (!id) return Date.now() - t0 > 150_000 ? "no add run in 150 s" : null;
+        const got = await stack.run(id);
+        return got && ["failed", "partial", "cancelled", "skipped"].includes(got.run.state) ? `its run ended ${got.run.state}` : null;
+      };
+      const got = await showsUnless(page.locator(".am-act a", { hasText: "On the main page" }), WAIT_MS, wrong);
+      const landedAt = got.shown ? Date.now() : null;
+      await sleep(1500);
+      await w.stop();
+      const api = m ? await fetch(`${stack.urls.api}/api/request?cid=${m.condition_id}`).then((r) => r.json(), () => ({})) : {};
+      const runs = m ? await addRuns(stack, m.condition_id) : [];
+      const tile = page.locator(`a.mc-link[href="#/m/${api.request?.name}"]`);
+      const tileShown = got.shown ? await shows(tile, 60_000) : false;
+      report.row(
+        "a pasted market added, the page left open",
+        `the market's question and "Resolved · Yes"; a double click on "+ Add to main page" sends one add; "Adding to the main page", then "On the main page →" by itself within ${WITHIN_MS / 60_000} min, and its tile on the home page behind the box; one add run, done`,
+        `box "${shown.slice(0, 160)}"; ${w.seen("box")}; ${posts} POST(s); ${got.shown ? `on the main page after ${secs(t0, landedAt)} s` : `never (stopped waiting: ${got.why})`}; API ${api.request?.status} as ${api.request?.name}; ${runs.length} add run(s) ${runs.map((r) => r.state).join(",")}; tile ${tileShown ? "shown" : "missing"}; hedging: ${hedges(w).join(", ") || "none"}`,
+        /Epstein/.test(shown) && !/Pick a market/.test(shown) && /Resolved · Yes/i.test(shown) && got.shown && landedAt - t0 <= WITHIN_MS && w.first("box", /^Adding to the main page$/) !== null && posts === 1 && runs.length === 1 && runs[0].state === "done" && api.request?.status === "added" && tileShown && !hedges(w).length,
+      );
+      if (!got.shown) await report.shot(page, "link-add");
+
+      // the same box on a phone: inside the screen, nothing wider than it
+      {
+        const ctx = await browser.newContext({ viewport: { width: 375, height: 760 }, isMobile: true, hasTouch: true });
+        const phone = await ctx.newPage();
+        await phone.goto(`${stack.urls.site}#/`);
+        await phone.locator("button.am-trigger").waitFor({ timeout: 60_000 });
+        const label = norm(await phone.locator("button.am-trigger").innerText());
+        await openBox(phone);
+        await pasteLink(phone, `https://polymarket.com/event/${LINK_MANY}`);
+        await shows(phone.locator(".am-pick .am-opt").nth(1), 30_000);
+        const box = await phone.locator(".am-pop").boundingBox();
+        const wide = await phone.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        await report.shot(phone, "link-box-phone");
+        report.row(
+          "the box on a phone (375 px)",
+          '"+ Add" in the header; the box and its list of markets inside the screen, the page no wider than it',
+          `button "${label}"; box ${box ? `${Math.round(box.x)}–${Math.round(box.x + box.width)} px` : "missing"}; page ${wide} px wider than the screen`,
+          label === "Add" && !!box && box.x >= 0 && box.x + box.width <= 375 && wide <= 0,
+        );
+        await ctx.close();
+      }
+      await report.shot(page, "link-box-desktop");
+
+      // a reload: the tile stays, and the link reads "On the main page →"
+      await page.reload();
+      await page.locator("button.am-trigger").waitFor({ timeout: 30_000 });
+      const tileAfter = await shows(page.locator(`a.mc-link[href="#/m/${api.request?.name}"]`), 30_000);
+      await openBox(page);
+      await pasteLink(page, `https://polymarket.com/event/${LINK_EVENT}`);
+      const again = await shows(page.locator(".am-act a", { hasText: "On the main page" }), 30_000);
+      report.row(
+        "after a reload",
+        'the added market\'s tile is on the home page; pasting its link again reads "On the main page →"',
+        `tile ${tileAfter ? "shown" : "missing"}; the link: "${await actText(page)}"`,
+        tileAfter && again,
+      );
+
+      // an open market watched from its link, reloaded, stopped
+      const open = await openMarket();
+      if (!open) report.skip("an open market watched", "live Polymarket listed no open market with an event");
+      else {
+        const link = `https://polymarket.com/event/${open.event}/${open.slug}`;
+        const story = `link:${open.slug}`;
+        const watchingNow = () => fetch(`${stack.urls.api}/api/watch?story=${encodeURIComponent(story)}`).then((r) => r.json(), () => ({}));
+        await pasteLink(page, link);
+        const offered = await shows(page.locator(".am-act button", { hasText: "Watch this market" }), 30_000);
+        await page.locator(".am-act button", { hasText: "Watch this market" }).click().catch(() => {});
+        const on = await shows(page.locator(".am-act button", { hasText: "Stop watching" }), 30_000);
+        const api1 = await watchingNow();
+        await page.reload();
+        await openBox(page);
+        await pasteLink(page, link);
+        const kept = await shows(page.locator(".am-act button", { hasText: "Stop watching" }), 30_000);
+        const keptText = await actText(page);
+        await page.locator(".am-act button", { hasText: "Stop watching" }).click().catch(() => {});
+        const offAgain = await shows(page.locator(".am-act button", { hasText: "Watch this market" }), 30_000);
+        const api2 = await watchingNow();
+        const work = (await stack.api("GET", "/api/job/work")).body?.watched?.map((x) => x.story) ?? [];
+        report.row(
+          "an open market watched from its link",
+          '"Watch this market"; a click: "Watching · Stop watching", on the site\'s watchlist as link:<slug>; a reload and the link pasted again: still watching; Stop watching takes it off',
+          `"${open.question.slice(0, 70)}": offered ${offered}; watching after the click ${on} (API ${api1.listed}/${api1.watching}); after a reload "${keptText}"; stopped ${offAgain} (API ${api2.watching}); on the job's watchlist now: ${work.includes(story)}`,
+          offered && on && api1.watching === true && kept && offAgain && api2.watching === false && !work.includes(story),
+        );
+      }
+      report.row("link: no page errors", "no uncaught errors on the home page", page.errors.slice(0, 3).join(" | ") || "none", !page.errors.length);
+      await H.context.close();
+    });
+  } finally {
+    await gamma.close();
+  }
+})();
 
 /**
  * The saved closed-list checks of `picks` taken out of the backend's state in the stack's database (pulled into a

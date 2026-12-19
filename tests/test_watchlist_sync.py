@@ -670,6 +670,38 @@ def test_a_watched_card_is_looked_up_by_its_events_and_split_outcomes():
         pass
 
 
+def test_a_market_pasted_as_a_link_is_watched_by_its_own_slug():
+    conn = store.connect(":memory:")
+    slug = "trump-vetoes-epstein-files-transparency-act-ii-by-december-31-2026"
+    assert sync.link_slug(f"link:{slug}") == slug
+    for not_link in ("lutnick", "link:", "link:Bad Slug", "link:-x", f"links:{slug}", None):
+        assert sync.link_slug(not_link) is None
+    asked = []
+
+    def event(eid):
+        raise AssertionError("a link story has no event to read")
+
+    def market(s):
+        asked.append(s)
+        if s == "gone":
+            raise ValueError("Market not found on Gamma: gone")
+        return gm("0x" + "01e160b39dfd114b9a700c0df25eb5aa5a" + "0" * 30, "Trump vetoes it?", "2027-01-01")
+
+    got = sync.story_markets(conn, f"link:{slug}", fetch_event=event, fetch_market=market)
+    assert asked == [slug] and [m["question"] for m in got] == ["Trump vetoes it?"]
+    # still open: it waits; Polymarket no longer has it: nothing to send, the story waits too
+    assert sync.watched_choice(got) is None
+    with captured() as text:
+        assert sync.story_markets(conn, "link:gone", fetch_event=event, fetch_market=market) == []
+    assert "no longer has its market gone" in text.getvalue()
+    # closed and resolved as a v2 market resolves (resolutionStatus, no UMA record): it is sent, Yes its winner
+    v2 = dict(gm("0x01e1", "Trump vetoes it?", "2027-01-01", "Yes", "2026-12-17 06:46:49.347041+00"),
+              umaResolutionStatus=None, resolutionStatus="resolved", version="v2")
+    assert sync.watched_choice([v2]) is v2
+    req = sync.watched_request(v2)
+    assert req["winner"] == "Yes" and req["day"] == "2026-12-17" and req["url"] == "https://polymarket.com/event/ev-e1"
+
+
 class RequestsApi(WorkApi):
     """The fake API, also holding the requests with the Worker's rules: POST /api/job/requests records each market
     sent as approved once (one there already is left as it is) and answers with their rows; GET /api/job/work

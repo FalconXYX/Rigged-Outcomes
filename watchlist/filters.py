@@ -214,6 +214,23 @@ def winning_outcome(m):
     same field). A 50-50 resolution (["0.5","0.5"]) has no winner."""
     if str(m.get("umaResolutionStatus") or "").strip().lower() != "resolved":
         return None
+    return _one_winner(m)
+
+
+def paid_out(m):
+    """winning_outcome for a market resolved under either of Polymarket's records: UMA's (umaResolutionStatus) or
+    a v2 market's own ("version": "v2" markets, resolved by Polymarket's oracle with no UMA record, carry
+    resolutionStatus "resolved" instead). What adding a market reads: add_market.check_gamma, and the watchlist
+    choosing a watched market to send (watchlist.sync.watched_choice). The Worker's lookup of a pasted link
+    (worker/src/polymarket.ts winnerOf) reads the same."""
+    statuses = (m.get("umaResolutionStatus"), m.get("resolutionStatus"))
+    if not any(str(s or "").strip().lower() == "resolved" for s in statuses):
+        return None
+    return _one_winner(m)
+
+
+def _one_winner(m):
+    """(index, name) of a market's one outcome priced at 1, else None (a 50-50 resolution, unreadable prices)."""
     names, raw = outcomes(m), _json_list(m.get("outcomePrices"))
     ones = []
     for i, p in enumerate(raw):

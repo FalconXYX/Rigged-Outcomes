@@ -30,6 +30,25 @@ export type RequestStatus = "approved" | "added" | "failed" | "removed";
 export type PublicRequest = { status: RequestStatus; name: string | null; decided_at: number | null; done_at: number | null };
 export type Marker = { id: string; t: number; label: string; source: "manual" | "ai"; created_at: number };
 
+/**
+ * A market pasted as a Polymarket link on the home page (GET /api/lookup, worker/src/public.ts lookup): resolved
+ * (closed with a winner: Add to main page), open or closed with no result yet (Watch), or void (resolved 50-50).
+ * `main`: its page name once on the main page; `story`: what its watch is kept under ("link:<slug>").
+ */
+export type LinkMarket = {
+  slug: string;
+  question: string;
+  condition_id: string;
+  state: "resolved" | "open" | "closed" | "void";
+  winner: string | null;
+  closed_at: number | null;
+  main: string | null;
+  request: PublicRequest | null;
+  story: string;
+  watching: boolean;
+};
+export type LinkLookup = { event: { slug: string; title: string | null } | null; pick: string | null; markets: LinkMarket[] };
+
 /* ── Words ────────────────────────────────────────────────────────────── */
 
 /**
@@ -51,6 +70,10 @@ export const WORDS: Record<string, string> = {
   not_listed: "This market is no longer on the list.",
   on_main: "It's already on the main page.",
   add_failed: "Couldn't add this market to the main page.",
+  bad_link: "That isn't a link to a Polymarket market.",
+  unknown_link: "Polymarket has no market at that link.",
+  polymarket_down: "Couldn't reach Polymarket. Try again.",
+  not_resolved: "This market hasn't closed with a winner yet.",
   other: "Couldn't send right now. Try again later.",
 };
 
@@ -106,6 +129,12 @@ function result<T>(raw: Raw): Sent<T> {
 export async function apiGet<T>(path: string): Promise<T | null> {
   const raw = await call("GET", path, undefined, {}, GET_MS);
   return raw && raw.status >= 200 && raw.status < 300 && raw.body != null ? (raw.body as T) : null;
+}
+
+/** GET a visitor endpoint whose refusals a visitor reads (a pasted link's lookup): its JSON, or the error's code and words. */
+export async function apiRead<T>(path: string): Promise<Sent<T>> {
+  if (!apiConfigured) return { ok: false, code: "off", words: WORDS.other };
+  return result<T>(await call("GET", path, undefined, {}, SEND_MS));
 }
 
 /**

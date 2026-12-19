@@ -4,9 +4,11 @@
 // directory each time). Each run counts its daily limits under its own X-Test-Day and visitors under
 // X-Test-Visitor, so it can run again on the same state.
 //
-//   node test/smoke.mjs http://localhost:8788 --step=URL       the whole suite; URL is test/run.mjs's stand-in for
-//                                                              the step function (the Worker's STEP_URL, WAKE_SECRET
-//                                                              test-wake-secret), which records every wake-up
+//   node test/smoke.mjs http://localhost:8788 --step=URL --gamma=URL   the whole suite; --step is test/run.mjs's
+//                                                              stand-in for the step function (the Worker's STEP_URL,
+//                                                              WAKE_SECRET test-wake-secret), which records every
+//                                                              wake-up; --gamma its stand-in for Polymarket's Gamma
+//                                                              (test/gamma.mjs, the Worker's GAMMA_URL)
 //   node test/smoke.mjs http://localhost:8788 --bot-fail       only: a failing bot check is 403 bot_check (a Worker
 //                                                              started with --var TURNSTILE_SECRET:2x0000000000000000000000000000000AA)
 //   node test/smoke.mjs http://localhost:8788 --production     only: production settings (--var DEV:off --var TURNSTILE_STRICT:on):
@@ -18,12 +20,14 @@
 
 import { createHmac } from "node:crypto";
 import { gzipSync } from "node:zlib";
+import { cidOf } from "./gamma.mjs";
 
 const BASE = (process.argv[2] ?? "http://localhost:8788").replace(/\/$/, "");
 const BOT_FAIL = process.argv.includes("--bot-fail");
 const PRODUCTION = process.argv.includes("--production");
 const PRUNE = process.argv.includes("--prune");
 const STEP = process.argv.find((a) => a.startsWith("--step="))?.slice("--step=".length);
+const GAMMA = process.argv.find((a) => a.startsWith("--gamma="))?.slice("--gamma=".length);
 const WAKE_SECRET = "test-wake-secret";
 const MODE = BOT_FAIL ? " (bot-check failure)" : PRODUCTION ? " (production settings)" : PRUNE ? " (prune)" : "";
 const RUN = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -603,6 +607,112 @@ async function suite() {
     expect("body: one sent as text/plain (a CORS simple request) is 415", await call("POST", "/api/markers", { raw: JSON.stringify({ market: mA, t: t0, label: "Plain", token: TOKEN }), headers: { "content-type": "text/plain" } }), 415, "bad_request");
     expect("body: one with no content type is 415", await call("POST", "/api/watch", { raw: JSON.stringify({ story: stories.a, token: TOKEN }) }), 415, "bad_request");
   }
+
+  if (GAMMA) await links();
+  else check("links: the suite needs --gamma=URL (npm test passes it)", false);
+}
+
+// ---------- a pasted Polymarket link: "+ Add a market" on the home page (test/gamma.mjs stands in for Gamma) ----------
+
+async function links() {
+  const P = `t${RUN}`;
+  // a day's counters of their own: the suite above spent the site's adds for its day
+  const day = { "x-test-day": `${DAY_KEY}-links` };
+  const at = (path, opts = {}) => call(opts.method ?? "GET", path, { ...opts, headers: { ...day, ...(opts.headers ?? {}) } });
+  const look = (link, opts) => at(`/api/lookup?link=${encodeURIComponent(link)}`, opts);
+  const ev = (e, m) => `https://polymarket.com/event/${e}${m ? `/${m}` : ""}`;
+  const gammaFail = (on) => fetch(`${GAMMA}/__fail?on=${on ? 1 : 0}`);
+  const pageName = `lk${RUN}`;
+  const cat = await call("PUT", "/api/job/catalog", { auth: JOB, body: { markets: [{ name: pageName, slug: `${P}-onmain/${P}-onmain-m` }] } });
+  expect("links: a main-page market for them", cat, 200);
+
+  // the link itself: a market's address on polymarket.com, nothing else
+  for (const bad of ["", "not a link", `https://evil.com/event/${P}-one`, "https://polymarket.com/", `https://polymarket.com/profile/${P}`, "javascript:alert(1)"]) {
+    expect(`links: "${bad}" is 400 bad_link`, await look(bad), 400, "bad_link");
+  }
+  expect("links: no link at all is 400 bad_link", await at("/api/lookup"), 400, "bad_link");
+  expect("links: an event Polymarket doesn't have is 404 unknown_link", await look(ev(`${P}-nothing`)), 404, "unknown_link");
+
+  // one market that closed with a winner (a v2 market's own record): Add
+  const one = await look(`polymarket.com/event/${P}-one?tid=17975`);
+  const m1 = one.body?.markets?.[0];
+  check("links: one market, picked", one.status === 200 && one.body?.pick === `${P}-one-m` && one.body.markets.length === 1 && one.body.event?.slug === `${P}-one` && one.body.event.title === `Event ${P}-one?`, one.body);
+  check("links: ...resolved Yes, its new-style condition id, nothing done with it yet", m1?.state === "resolved" && m1.winner === "Yes" && m1.condition_id === cidOf(`${P}-one-m`) &&
+    m1.closed_at === Date.parse("2026-12-17T06:46:49Z") / 1000 && m1.request === null && m1.main === null && m1.watching === false && m1.story === `link:${P}-one-m`, m1);
+  check("links: the public shape", Object.keys(one.body ?? {}).sort().join() === "event,markets,pick" &&
+    Object.keys(m1 ?? {}).sort().join() === "closed_at,condition_id,main,question,request,slug,state,story,watching,winner", m1 && Object.keys(m1));
+  check("links: no-store", one.headers.get("cache-control") === "no-store");
+  const byMarket = await look(`https://polymarket.com/market/${P}-one-m`);
+  check("links: a /market/ link reads the same market, its event from Gamma's", byMarket.body?.pick === `${P}-one-m` && byMarket.body.event?.slug === `${P}-one` && byMarket.body.markets?.[0]?.condition_id === m1?.condition_id, byMarket.body);
+
+  // an event of several: each market's state, none picked; the link's own market picked
+  const many = await look(ev(`${P}-many`));
+  check("links: an event of four, none picked", many.body?.pick === null && many.body.markets?.map((x) => `${x.slug.slice(-1)}:${x.state}:${x.winner}`).join() === "a:resolved:No,b:open:null,c:closed:null,v:void:null", many.body);
+  check("links: ...the event's link with one of its markets picks it", (await look(ev(`${P}-many`, `${P}-many-b`))).body?.pick === `${P}-many-b`);
+  const big = await look(ev(`${P}-big`, `${P}-big-m119`));
+  check("links: a hundred markets at most, the link's own among them", big.body?.markets?.length === 100 && big.body.pick === `${P}-big-m119` && big.body.markets.some((x) => x.slug === `${P}-big-m119`), big.body?.markets?.length);
+  const onMain = await look(ev(`${P}-onmain`));
+  check("links: one already on the main page has its page name", onMain.body?.markets?.[0]?.main === pageName, onMain.body?.markets?.[0]);
+
+  // Add: the add run, from Polymarket's fields (never the browser's), exactly as a closed card's
+  const c1 = m1.condition_id;
+  const add = (body, visitor = "la") => at("/api/request", { method: "POST", visitor, body: { token: TOKEN, ...body } });
+  expect("links: an add of a market slug that isn't one is 400", await add({ condition_id: c1, market: "Not A Slug" }), 400, "bad_request");
+  expect("links: an add whose slug is another market's is 404 unknown_link", await add({ condition_id: c1, market: `${P}-many-a` }), 404, "unknown_link");
+  expect("links: an add of an open market is 409 not_resolved", await add({ condition_id: cidOf(`${P}-many-b`), market: `${P}-many-b` }), 409, "not_resolved");
+  expect("links: ...of one closed with no result yet too", await add({ condition_id: cidOf(`${P}-many-c`), market: `${P}-many-c` }), 409, "not_resolved");
+  expect("links: an add with no slug isn't on the closed list: 404 not_listed", await add({ condition_id: c1 }), 404, "not_listed");
+  expect("links: an empty token is 403 bot_check", await add({ condition_id: c1, market: `${P}-one-m`, token: "" }), 403, "bot_check");
+  const [r1, r2] = await Promise.all([
+    add({ condition_id: c1, market: `${P}-one-m`, question: "Forged?", winner: "No" }),
+    add({ condition_id: c1, market: `${P}-one-m` }, "lb"),
+  ]);
+  check("links: two adds at once: approved, at once", [r1, r2].every((r) => [200, 201].includes(r.status) && r.body?.request?.status === "approved") && [r1, r2].some((r) => r.status === 201), [r1, r2].map((r) => [r.status, r.body]));
+  const st = await call("GET", "/api/job/status", { auth: JOB });
+  const row = st.body?.requests?.find((x) => x.condition_id === c1);
+  check("links: recorded from Polymarket's fields", row?.question === `Will ${P}-one-m happen?` && row.slug === `${P}-one-m` && row.url === `https://polymarket.com/event/${P}-one` &&
+    row.winner === "Yes" && row.closed === "2026-12-17T06:46:49+00:00" && row.day === "2026-12-17" && row.status === "approved", row);
+  check("links: ...with one add run", st.body?.runs?.filter((r) => r.kind === "add" && r.meta?.condition_id === c1).length === 1, st.body?.runs?.filter((r) => r.meta?.condition_id === c1));
+  check("links: the job has it to add", (await call("GET", "/api/job/work", { auth: JOB })).body?.requests?.some((x) => x.condition_id === c1));
+  check("links: its state reads as on its way", (await at(`/api/request?cid=${c1}`)).body?.request?.status === "approved");
+  check("links: ...and so does the link's", (await look(ev(`${P}-one`))).body?.markets?.[0]?.request?.status === "approved");
+  const again = await add({ condition_id: c1, market: `${P}-one-m` }, "lc");
+  check("links: adding again is 200 with the same row", again.status === 200 && again.body?.request?.status === "approved", again);
+  expect("links: one on the main page is 409 on_main", await add({ condition_id: cidOf(`${P}-onmain-m`), market: `${P}-onmain-m` }), 409, "on_main");
+
+  // Watch: the story "link:<slug>", the daily run's to send once it closes; taken off once the run is done with it
+  const story = `link:${P}-many-b`;
+  const w = await at("/api/watch", { method: "POST", body: { story, token: TOKEN } });
+  check("links: an open market watched", w.status === 200 && w.body?.watching === true, w);
+  const g = await at(`/api/watch?story=${encodeURIComponent(story)}`, { visitor: "other" });
+  check("links: everyone sees it watched", g.body?.listed === true && g.body.watching === true, g.body);
+  check("links: ...the link says so", (await look(ev(`${P}-many`))).body?.markets?.find((x) => x.slug === `${P}-many-b`)?.watching === true);
+  check("links: the job reads it with the watchlist", (await call("GET", "/api/job/work", { auth: JOB })).body?.watched?.some((x) => x.story === story));
+  expect("links: a market Polymarket doesn't have can't be watched", await at("/api/watch", { method: "POST", body: { story: `link:${P}-nothing-m`, token: TOKEN } }), 404, "unknown_link");
+  const long = `link:${P}-${"x".repeat(240 - P.length)}`;
+  check("links: a link story may run past 200 characters", long.length > 200 && (await at(`/api/watch?story=${encodeURIComponent(long)}`)).status === 200, long.length);
+  const off = await at(`/api/watch?story=${encodeURIComponent(story)}`, { method: "DELETE", body: { token: TOKEN } });
+  check("links: stop watching", off.body?.watching === false, off.body);
+  await at("/api/watch", { method: "POST", body: { story, token: TOKEN } });
+  expect("links: the run's report takes a link story", await call("POST", "/api/job/done", { auth: JOB, body: { watched: [story] } }), 204);
+  check("links: ...and it is off the watchlist (no Open now card holds it)", (await at(`/api/watch?story=${encodeURIComponent(story)}`)).body?.watching === false);
+
+  // Polymarket not answering: 502, nothing written
+  await gammaFail(true);
+  expect("links: a lookup while Polymarket is down is 502 polymarket_down", await look(ev(`${P}-open`)), 502, "polymarket_down");
+  expect("links: an add while it is down is 502 polymarket_down", await add({ condition_id: cidOf(`${P}-onmain-m`).replace(/.$/, "1"), market: `${P}-onmain-m` }), 502, "polymarket_down");
+  expect("links: a watch while it is down is 502 polymarket_down", await at("/api/watch", { method: "POST", body: { story: `link:${P}-open-m`, token: TOKEN } }), 502, "polymarket_down");
+  check("links: ...and nothing was watched", (await at(`/api/watch?story=${encodeURIComponent(`link:${P}-open-m`)}`)).body?.watching === false);
+  check("links: a link asked a minute ago still answers from the Worker's copy", (await look(ev(`${P}-one`))).status === 200);
+  await gammaFail(false);
+  check("links: Polymarket back: the lookup answers", (await look(ev(`${P}-open`))).body?.markets?.[0]?.state === "open");
+
+  // 100 lookups a day per visitor, counted only when Polymarket is asked
+  let n = 0;
+  for (let i = 0; i < 100; i++) if ((await look(ev(`${P}-q${i}-nothing`), { visitor: "lq" })).status === 404) n++;
+  check("links: 100 lookups fit", n === 100, n);
+  check("links: one asked within a minute spends none", (await look(ev(`${P}-q0-nothing`), { visitor: "lq" })).status === 404);
+  expect("links: the 101st is 429 limit", await look(ev(`${P}-q100-nothing`), { visitor: "lq" }), 429, "limit");
 }
 
 // ---------- the queue, the cron and the wake-ups (docs/BACKEND.md) ----------

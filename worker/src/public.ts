@@ -1,12 +1,13 @@
 // What any visitor can do, with no sign-in: read and add timeline markers (and undo their own for 24
 // hours), put an open market on the site's one watchlist or take it off, and add a closed one to the main
-// page (which queues its add run and wakes the step function at once, queue.ts and wake.ts). Every write
-// carries a Turnstile token (a marker's undo carries the token its add returned instead), checked before a
-// daily limit is spent, and may only touch what the job listed in the catalog; the browser never supplies a
-// market's text. The owner, with the job token, lists a market's markers and removes any of them
-// (backend.markers).
+// page (which queues its add run and wakes the step function at once, queue.ts and wake.ts). A market pasted as
+// a Polymarket link on the home page is looked up on Polymarket (polymarket.ts), then added or watched the same
+// way. Every write carries a Turnstile token (a marker's undo carries the token its add returned instead), checked
+// before a daily limit is spent, and may only touch what the job listed in the catalog or what Polymarket itself
+// lists at a pasted link; the browser never supplies a market's text. The owner, with the job token, lists a
+// market's markers and removes any of them (backend.markers).
 
-import { CONTRACT } from "./contract";
+import { CONTRACT, toronto } from "./contract";
 
 import {
   BODY,
@@ -30,6 +31,7 @@ import {
   turnstile,
   visitorOf,
 } from "./lib";
+import { type GammaMarket, SLUG, fetchMarket, isoUtc, linkSlug, linkStory, lookupLink, parseLink } from "./polymarket";
 import { graphJobs, runId } from "./queue";
 import { wakeReady } from "./wake";
 
@@ -38,7 +40,18 @@ const MARKERS_MAX = 60;
 const UNDO_TOKEN = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-const story = (v: unknown) => text(v, "story", 200);
+/** An Open now card's story (up to 200 characters), or a pasted market's ("link:<market slug>", polymarket.ts). */
+function story(v: unknown): string {
+  const s = text(v, "story", 5 + 250);
+  if (s.length > 200 && linkSlug(s) === null) fail(400, "bad_request", "story must be a string of 1 to 200 characters.");
+  return s;
+}
+
+/** A pasted market's slug, as the browser sends it back with its add (polymarket.ts SLUG), or 400. */
+function marketSlug(v: unknown): string {
+  if (typeof v !== "string" || !SLUG.test(v)) fail(400, "bad_request", "market must be a Polymarket market slug.");
+  return v;
+}
 
 function conditionId(v: unknown): string {
   const cid = typeof v === "string" ? v.toLowerCase() : "";
@@ -198,18 +211,27 @@ export async function getWatch({ env, url }: Ctx): Promise<Response> {
     env.DB.prepare("SELECT 1 FROM catalog WHERE kind = 'open' AND id = ?").bind(s),
     onWatchlist(env, s),
   ]);
-  return json({ listed: listed.results.length > 0, watching: on.results.length > 0 });
+  // a pasted market can always be watched (its watch checked it on Polymarket)
+  return json({ listed: listed.results.length > 0 || linkSlug(s) !== null, watching: on.results.length > 0 });
 }
 
-/** Put an open card's market on the site's watchlist, for everyone. Already on it: nothing changes and no limit is spent. */
+/**
+ * Put an open card's market on the site's watchlist, for everyone, or a market pasted as a link (its story
+ * "link:<market slug>", which Polymarket must have: the daily run sends it to the main page once it closes with a
+ * result, watchlist.sync.story_markets). Already on it: nothing changes and no limit is spent.
+ */
 export async function watch({ req, env }: Ctx): Promise<Response> {
   const body = await readBody(req, BODY.visitor);
   const s = story(body.story);
+  const pasted = linkSlug(s);
   await turnstile(req, env, body.token, "watch");
   const visitor = await visitorOf(req, env);
-  const listed = await env.DB.prepare("SELECT 1 FROM catalog WHERE kind = 'open' AND id = ?").bind(s).first();
-  if (!listed) fail(404, "unknown_story", "That market has left the open list.");
+  if (pasted === null) {
+    const listed = await env.DB.prepare("SELECT 1 FROM catalog WHERE kind = 'open' AND id = ?").bind(s).first();
+    if (!listed) fail(404, "unknown_story", "That market has left the open list.");
+  }
   if (await onWatchlist(env, s).first()) return json({ watching: true });
+  if (pasted !== null && !(await fetchMarket(env, pasted))) fail(404, "unknown_link", "Polymarket has no market at that link.");
   await quota(req, env, "watch", visitor);
   await env.DB.prepare("INSERT OR IGNORE INTO watches (story, created_at) VALUES (?, ?)").bind(s, now()).run();
   return json({ watching: true });
@@ -262,17 +284,37 @@ export async function getRequest({ env, url }: Ctx): Promise<Response> {
 }
 
 /**
+ * A pasted market's request fields, from Polymarket (the fields the catalog's closed picks hold, as the daily run
+ * sends a watched market's: watchlist.sync.watched_request): it must be the market of `cid`, closed with a winner.
+ */
+function pastedPick(m: GammaMarket | null, cid: string): Record<string, string> {
+  if (!m || m.condition_id !== cid) fail(404, "unknown_link", "Polymarket has no market at that link.");
+  if (m.state !== "resolved" || !m.winner || !m.closed_at) fail(409, "not_resolved", "That market has not closed with a winner.");
+  return {
+    condition_id: cid,
+    slug: m.slug,
+    question: m.question,
+    url: `https://polymarket.com/event/${m.event_slug ?? m.slug}`,
+    winner: m.winner,
+    closed: isoUtc(m.closed_at),
+    day: toronto(m.closed_at).day,
+  };
+}
+
+/**
  * Add a closed pick to the main page: it is recorded as approved at once and its add run is made in the same
  * batch (add.fetch, the whale batches, add.export: docs/BACKEND.md), then the add lane is woken after
  * the answer, so the market is on the main page within minutes with no site rebuild (the page name comes from
  * the slug there, add_market.page_name). One row per market: an existing one comes back as it is (200, spending
  * nothing and making nothing), except one the job could not add (failed, not one taken off the main
  * page), which is approved again with a run of its own, like a new add. The question, links and dates are
- * copied from the catalog's pick.
+ * copied from the catalog's pick, or for a market pasted as a link (`market`: its slug, with its condition id) read
+ * from Polymarket (pastedPick).
  */
 export async function addRequest({ req, env, waitUntil, clock }: Ctx): Promise<Response> {
   const body = await readBody(req, BODY.visitor);
   const cid = conditionId(body.condition_id);
+  const pasted = body.market === undefined ? null : marketSlug(body.market);
   await turnstile(req, env, body.token, "request");
   const visitor = await visitorOf(req, env);
 
@@ -283,13 +325,15 @@ export async function addRequest({ req, env, waitUntil, clock }: Ctx): Promise<R
   const old = existing.results[0] as RequestRow | undefined;
   if (old && (old.status !== "failed" || takenOff(old))) return json({ request: publicRequest(old) });
   const p = pick.results[0] as { slug: string; data: string } | undefined;
-  if (!p) fail(404, "not_listed", "That market is no longer on the closed list.");
-  const onMain = await env.DB.prepare("SELECT 1 FROM catalog WHERE kind = 'market' AND slug = ?").bind(normSlug(p.slug)).first();
+  let d: Record<string, string>;
+  if (p) d = JSON.parse(p.data) as Record<string, string>;
+  else if (pasted !== null) d = pastedPick(await fetchMarket(env, pasted), cid);
+  else fail(404, "not_listed", "That market is no longer on the closed list.");
+  const onMain = await env.DB.prepare("SELECT 1 FROM catalog WHERE kind = 'market' AND slug = ?").bind(normSlug(d.slug)).first();
   if (onMain) fail(409, "on_main", "That market is already on the main page.");
   const at = await clock();
   await quota(req, env, "request", visitor, [], at);
 
-  const d = JSON.parse(p.data) as Record<string, string>;
   const slot = `${cid}:${at}`;
   const run = runId("add", slot);
   const [added] = await env.DB.batch([
@@ -314,4 +358,63 @@ export async function addRequest({ req, env, waitUntil, clock }: Ctx): Promise<R
   if (added.meta.changes) waitUntil(wakeReady(env, at, { only: ["add"], handler: true }));
   const row = await env.DB.prepare(REQUEST_ROW).bind(cid).first<RequestRow>();
   return json({ request: publicRequest(row!) }, 201);
+}
+
+// ---------- a pasted link: "+ Add a market" on the home page ----------
+
+/** Each link's Polymarket answer, kept 60 s in this isolate (a visitor's states are always read fresh from D1). */
+const LOOKUP_CACHE = new Map<string, { at: number; got: Awaited<ReturnType<typeof lookupLink>> }>();
+const LOOKUP_MS = 60_000;
+
+/**
+ * GET /api/lookup?link=<a Polymarket link>: its event and markets as Polymarket has them (polymarket.ts lookupLink),
+ * each with what the site holds of it: `main`, its page name once on the main page; `request`, its add (the
+ * public shape GET /api/request gives); `story` and `watching`, its watch. `pick` is the market the link names
+ * (or an event's only market). 400 bad_link for anything but a market link on polymarket.com, 404 unknown_link
+ * when Polymarket has nothing there, 502 polymarket_down when it does not answer. Asking Polymarket spends one of
+ * the day's lookups (a link asked within a minute does not).
+ */
+export async function lookup({ req, env, url }: Ctx): Promise<Response> {
+  const link = parseLink(url.searchParams.get("link"));
+  if (!link) fail(400, "bad_link", "That is not a link to a market on polymarket.com.");
+  const key = `${link.event ?? ""}|${link.market ?? ""}`;
+  let hit = LOOKUP_CACHE.get(key);
+  if (!hit || Date.now() - hit.at > LOOKUP_MS) {
+    await quota(req, env, "lookup", await visitorOf(req, env));
+    hit = { at: Date.now(), got: await lookupLink(env, link) };
+    if (LOOKUP_CACHE.size > 200) LOOKUP_CACHE.clear();
+    LOOKUP_CACHE.set(key, hit);
+  }
+  const got = hit.got;
+  if (!got) fail(404, "unknown_link", "Polymarket has no market at that link.");
+  const each = (f: (m: GammaMarket) => string) => JSON.stringify(got.markets.map(f));
+  const [reqs, watched, main] = await env.DB.batch([
+    env.DB.prepare("SELECT condition_id, status, name, decided_at, done_at, note FROM requests WHERE condition_id IN (SELECT value FROM json_each(?))").bind(
+      each((m) => m.condition_id),
+    ),
+    env.DB.prepare("SELECT story FROM watches WHERE story IN (SELECT value FROM json_each(?))").bind(each((m) => linkStory(m.slug))),
+    env.DB.prepare("SELECT id, slug FROM catalog WHERE kind = 'market' AND slug IN (SELECT value FROM json_each(?))").bind(each((m) => m.slug)),
+  ]);
+  const rows = new Map((reqs.results as (RequestRow & { condition_id: string })[]).map((r) => [r.condition_id, r]));
+  const on = new Set((watched.results as { story: string }[]).map((r) => r.story));
+  const pages = new Map((main.results as { id: string; slug: string }[]).map((r) => [r.slug, r.id]));
+  return json({
+    event: got.event,
+    pick: got.pick,
+    markets: got.markets.map((m) => {
+      const r = rows.get(m.condition_id);
+      return {
+        slug: m.slug,
+        question: m.question,
+        condition_id: m.condition_id,
+        state: m.state,
+        winner: m.winner,
+        closed_at: m.closed_at,
+        main: pages.get(m.slug) ?? null,
+        request: r ? publicRequest(r) : null,
+        story: linkStory(m.slug),
+        watching: on.has(linkStory(m.slug)),
+      };
+    }),
+  });
 }

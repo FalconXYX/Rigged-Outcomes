@@ -42,6 +42,15 @@ const states = (market) => [
       await p.waitForTimeout(500);
     },
   },
+  {
+    name: "home, Add a market open",
+    go: async (p) => {
+      await open(p, "/", "article.market-card");
+      await p.getByRole("button", { name: "Add a market" }).click();
+      await p.locator("#am-link").waitFor({ timeout: 20_000 });
+      await p.waitForTimeout(500);
+    },
+  },
   { name: "market, Timeline", go: (p) => open(p, market, ".view-tab") },
   { name: "market, Flagged traders", go: (p) => open(p, `${market}/traders`, ".view-tab") },
   { name: "market, Insider score", go: (p) => open(p, `${market}/score`, ".view-tab") },

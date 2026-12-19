@@ -165,6 +165,19 @@ def test_winning_outcome_needs_resolution_and_one_price_of_one():
     assert w(market(outcomePrices="not json", umaResolutionStatus="resolved")) is None
 
 
+
+def test_paid_out_reads_a_v2_markets_own_resolution_too():
+    # a v2 market (2026-12: "version": "v2", resolved by Polymarket's oracle) has no UMA record, only
+    # resolutionStatus; the lists' winning_outcome keeps to UMA's, adding a market reads either
+    v2 = market(outcomePrices='["1", "0"]', resolutionStatus="resolved", umaResolutionStatuses=[], version="v2")
+    assert filters.winning_outcome(v2) is None and filters.paid_out(v2) == (0, "Yes")
+    p = filters.paid_out
+    assert p(market(outcomePrices='["0", "1"]', umaResolutionStatus="resolved")) == (1, "No")
+    assert p(market(outcomePrices='["0.5", "0.5"]', resolutionStatus="resolved")) is None
+    assert p(market(outcomePrices='["1", "0"]', resolutionStatus="proposed")) is None
+    assert p(market(outcomePrices='["1", "0"]')) is None
+
+
 def test_pool_keeps_long_shots_and_drops_only_decided_markets():
     end = "2026-11-20T00:00:00Z"
     r = lambda **kw: filters.pool_reason(market(**{"endDate": end, **kw}), now=NOW)  # noqa: E731

@@ -35,7 +35,6 @@ const ROUTES: [string, RegExp, "visitor" | "job" | "dev", Handler][] = [
   ["GET", /^\/api\/lookup$/, "visitor", lookup],
   ["GET", /^\/api\/job\/work$/, "job", work],
   ["GET", /^\/api\/job\/status$/, "job", status],
-  ["GET", /^\/api\/job\/status$/, "job", status],
   ["PUT", /^\/api\/job\/catalog$/, "job", putCatalog],
   ["GET", /^\/api\/job\/markers$/, "job", ownerMarkers],
   ["DELETE", /^\/api\/job\/markers\/([^/]+)$/, "job", removeMarker],

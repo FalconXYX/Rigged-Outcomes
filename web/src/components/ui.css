@@ -296,17 +296,15 @@
   border-color: var(--text-3);
 }
 
-/* Primary action: ink fill, one per view. .btn-brand is an alias. */
-.btn-solid,
-.btn-brand {
+/* Primary action: ink fill, one per view. */
+.btn-solid {
   border: 1px solid var(--text);
   background: var(--text);
   color: var(--text-inverse);
   font-weight: 600;
 }
 
-.btn-solid:hover:not(:disabled),
-.btn-brand:hover:not(:disabled) {
+.btn-solid:hover:not(:disabled) {
   background: var(--text-2);
   border-color: var(--text-2);
 }
@@ -319,14 +317,12 @@
 /* ── Toolbar (sort / filter behind one button) ─────────────────────── */
 
 /* The button is a ghost button; the bar is a --surface-2 band on one hairline,
-   square corners. `.mtools*` are the names home.css used before the move. */
-.toolbar,
-.mtools {
+   square corners. */
+.toolbar {
   margin: 0 0 12px;
 }
 
-.toolbar-btn,
-.mtools-btn {
+.toolbar-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -343,24 +339,20 @@
 }
 
 .toolbar-btn:hover,
-.toolbar-btn.is-open,
-.mtools-btn:hover,
-.mtools-btn.is-open {
+.toolbar-btn.is-open {
   color: var(--text);
   background: var(--surface-2);
   border-color: var(--text-3);
 }
 
-.toolbar-dot,
-.mtools-dot {
+.toolbar-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
 }
 
-.toolbar-bar,
-.mtools-bar {
+.toolbar-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -372,8 +364,7 @@
   background: var(--surface-2);
 }
 
-.toolbar-group,
-.mtools-group {
+.toolbar-group {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -425,8 +416,7 @@
   }
 }
 
-.toolbar-label,
-.mtools-label {
+.toolbar-label {
   font-size: var(--fs-xs);
   font-weight: 600;
   letter-spacing: 0.06em;
@@ -435,8 +425,7 @@
   color: var(--text-3);
 }
 
-.toolbar-clear,
-.mtools-clear {
+.toolbar-clear {
   margin-left: auto;
   padding: 0;
   border: 0;
@@ -450,8 +439,7 @@
   cursor: pointer;
 }
 
-.toolbar-clear:hover,
-.mtools-clear:hover {
+.toolbar-clear:hover {
   color: var(--text);
   text-decoration-color: var(--text-3);
 }

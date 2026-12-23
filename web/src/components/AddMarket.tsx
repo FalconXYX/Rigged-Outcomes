@@ -8,7 +8,8 @@ import "./add-market.css";
 
 const Box = lazy(() => import("../views/home/AddMarketBox"));
 
-const PlusGlyph = () => (
+/** The "+" of "+ Add a market" (and of "+ Add to main page", views/watchlist/controls.tsx). */
+export const PlusGlyph = () => (
   <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden>
     <path d="M6 2v8M2 6h8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
   </svg>

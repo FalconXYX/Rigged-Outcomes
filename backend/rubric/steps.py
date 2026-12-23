@@ -6,8 +6,9 @@ stops, and in the scorers' waits, once a job of another kind waits for the add l
   input   {"name": page name}; none: the add run's market (its add:fetch result). add.export spawns it right
           after it puts a market on the main page; any step may spawn one for a market already there (a
           backfill after a rubric change).
-  fills   Gamma's market, then every fill page by page into add_market.Fills (past the step's time the fills and
-          the feed's place go to a scratch blob, the step out as partial), saved as scratch "rubric-fills".
+  fills   the fills add.fetch saved for its own run (add:fetch's rubric_fills); else Gamma's market, then every fill
+          page by page into add_market.Fills (past the step's time the fills and the feed's place go to a scratch
+          blob, the step out as partial), saved as scratch "rubric-fills".
   history each whale's history as of its first trade (wallet_facts.wallet_history, Polymarket's free Data API),
           WHALE_THREADS at a time, each checkpointed as it finishes: result rubric-hist:<wallet>:<cutoff>.
   facts   once every history is in: the facts document (wallet_facts.market_facts), saved as scratch
@@ -15,16 +16,15 @@ stops, and in the scorers' waits, once a job of another kind waits for the add l
           starts here with those (input "refresh_facts": true walks again).
   score   the rubric's questions for every whale whose answers are not cached (the rubric:<name> blob's answers),
           each request's answers checkpointed as result rubric-ans:<n>. The scorer busy after its retries: later
-          (model_busy, 5-10 minutes). Both scorers out for the day (today's quota or daily_cap spent): later
+          (model_busy, 5-10 minutes). The scorer out for the day (today's quota or daily_cap spent): later
           (model_quota) until the quota resets, when that comes before the run's deadline, the add lane left
-          running; then it asks the whales still unscored. Both unavailable otherwise (the key refused, the
+          running; then it asks the whales still unscored. Unavailable otherwise (the key refused, the
           model gone): the step goes on with what is cached.
   publish the page and index entry built again from the market's record with the scores (store.publish_page),
           then rubric:<name> saved (answers, facts, page part). Nothing scored: no page.
 
 Nothing here writes outside ctx.tmp, and nothing is kept at module level.
 """
-import gzip
 import hashlib
 import json
 import random
@@ -32,6 +32,7 @@ import re
 import time
 
 from backend import outcomes
+from backend.add_steps import _unzip, _zip
 
 # a scorer out for the day (scorers.py's messages: today's quota, the rubric's daily_cap, every model skipped)
 _OUT_TODAY = re.compile(r"quota|daily|per ?day|no model left", re.I)
@@ -42,14 +43,6 @@ WHALE_THREADS = 4
 POLYMARKET_RATE = 5.0       # Polymarket requests a second (the facts CLI uses the same)
 FACTS_NEED_S = 60           # building the facts (pandas over the fills) needs this much
 PUBLISH_NEED_S = 60         # the blob, the page and the index
-
-
-def _zip(doc):
-    return gzip.compress(json.dumps(doc, separators=(",", ":"), allow_nan=False).encode("utf-8"), 6, mtime=0)
-
-
-def _unzip(data):
-    return json.loads(gzip.decompress(data).decode("utf-8"))
 
 
 def market_name(ctx):
@@ -78,6 +71,8 @@ def score(ctx):
     problems = spec.check(rubric, tokens=set())
     if problems:
         raise ValueError(f"the rubric has problems ({len(problems)}): {problems[0]}")
+    # no interactions fallback here: a step keeps no daily_cap ledger, and the daily lists need that model's quota
+    rubric = dict(rubric, scorer=dict(rubric["scorer"], fallback=None))
     name = market_name(ctx)
     got = store.record_of(ctx.api, name) if name else None
     if got is None:
@@ -100,12 +95,17 @@ def score(ctx):
     if facts_doc is None:
         # ── fills ──
         fills, walk, before = None, {}, 0
-        if cur.get("fills"):
-            data = ctx.get_scratch(cur["fills"])
-            if data is not None:
-                doc = _unzip(data)
-                fills, walk = A.Fills.load(doc["fills"]), doc["walk"]
-                before = int(walk.get("pages") or 0)
+        ref = cur.get("fills")
+        if not ref:                                         # an add's own: the fills its add.fetch walked
+            fetched = dict(ctx.results("add:fetch")).get("add:fetch") or {}
+            if str(fetched.get("condition_id") or "").lower() == str(cid).lower():
+                ref = fetched.get("rubric_fills")
+        data = ctx.get_scratch(ref) if ref else None
+        if data is not None:
+            doc = _unzip(data)
+            fills, walk = A.Fills.load(doc["fills"]), doc["walk"]
+            before = int(walk.get("pages") or 0)
+            cur = dict(cur, fills=ref)
         if fills is None:
             fills, walk = A.Fills(polymarket_api.fetch_market(A.bare_slug(entry["slug"]))), {}
 
@@ -191,21 +191,32 @@ def score(ctx):
 def _histories(ctx, market, todo, hists, cur):
     """Each missing whale's history, WHALE_THREADS at a time, checkpointed as it finishes (into hists too).
     Raises OutOfTime when the step's time runs out, and GiveWay once a job of another kind waits (whales in flight
-    finish first; the rest are not started): the runtime sends partial from the last cursor."""
+    finish first; the rest are not started): the runtime sends partial from the last cursor. Polymarket down for a
+    whale (after its own retries): the rest are not started and that error is raised over any OutOfTime, so the
+    runtime sends later (polymarket_down)."""
     import threading
     from concurrent.futures import ThreadPoolExecutor
 
     from pipeline import polymarket_api
     from backend.rubric import wallet_facts as wf
+    from backend.runtime import _polymarket_down
 
     source = wf.Polymarket(None, rate=POLYMARKET_RATE, getter=polymarket_api.get_json)
     lock = threading.Lock()
+    down = threading.Event()
 
     def one(wh):
+        if down.is_set():
+            return
         if ctx.give_way(every_s=ASK_S):
             raise outcomes.GiveWay("another job waits for the add lane or the heavy slot")
         outcomes.check(WHALE_NEED_S)
-        h = wf.wallet_history(source, wh["wallet"], wh["first_buy_ts"], market.condition_id)
+        try:
+            h = wf.wallet_history(source, wh["wallet"], wh["first_buy_ts"], market.condition_id)
+        except Exception as e:
+            if _polymarket_down(e):
+                down.set()
+            raise
         k = hist_key(wh["wallet"], wh["first_buy_ts"])
         with lock:
             hists[k] = h
@@ -219,9 +230,11 @@ def _histories(ctx, market, todo, hists, cur):
             except Exception as e:
                 errors.append(e)
     ctx.units(source.requests)
-    for kind in (outcomes.Lost, outcomes.Later, outcomes.OutOfTime):
+    # Polymarket down ranks above OutOfTime: later (polymarket_down), not a partial claimed again at once
+    for wins in (lambda e: isinstance(e, outcomes.Lost), lambda e: isinstance(e, outcomes.Later), _polymarket_down,
+                 lambda e: isinstance(e, outcomes.OutOfTime)):
         for e in errors:
-            if isinstance(e, kind):
+            if wins(e):
                 raise e
     if errors:
         raise errors[0]

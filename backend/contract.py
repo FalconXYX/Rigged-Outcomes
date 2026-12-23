@@ -181,7 +181,7 @@ CONTRACT = {
     "open_step_readings": 1,
     "open_out_readings": 1,
     "open_read_workers": 3,
-    "add_whale_batch": 15,
+    "add_whale_batch": 40,
     "add_max_whales": 700,
     "add_whales_reserve": 100,
     "add_threads": 10

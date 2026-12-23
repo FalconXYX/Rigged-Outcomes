@@ -177,7 +177,7 @@ def main(argv=None):
                                 min_volume=args.min)
     seen_events, fit = set(), []
     for m in closed:
-        win = filters.winning_outcome(m)
+        win = filters.paid_out(m)
         vol = filters.volume(m)
         ev = filters.event_of(m)
         if not win or vol > max(args.max, 800_000 if args.big else 0) or not m.get("slug") or m.get("slug") in on_main:
@@ -259,7 +259,7 @@ def main(argv=None):
         return 2
     by_day = defaultdict(list)
     for m in chosen:
-        win = filters.winning_outcome(m)[1]
+        win = filters.paid_out(m)[1]
         closed_at = to_epoch(m.get("closedTime"))
         heads = headlines(m.get("question"), closed_at)
         check = {
@@ -292,7 +292,7 @@ def main(argv=None):
         m = odd
         store.save_closed_check(store.default_conn(), m["conditionId"], judge.PROMPT_VERSION, {
             "verdict": "not a case", "what_happened": f"{m.get('question')} It resolved "
-                                                      f"{filters.winning_outcome(m)[1]}.",
+                                                      f"{filters.paid_out(m)[1]}.",
             "public_at": None, "tries": 1 + judge.RECHECKS, "surprise": "no", "who_knew_first": "nobody",
             "public_signals": "clear", "reason": "The answer built up in public.", "headlines": []})
         unlikely = {"condition_id": m["conditionId"], "slug": m.get("slug"), "question": m.get("question"),

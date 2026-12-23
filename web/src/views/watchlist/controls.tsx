@@ -17,6 +17,8 @@ import {
   watchedHere,
   type PublicRequest,
 } from "../../lib/api";
+import { FRESH_MS, QUICK_MS, TICK_MS, askWait, pace, sitePace } from "../../lib/retry";
+import { PlusGlyph } from "../../components/AddMarket";
 
 // The Watchlist's two actions: "Add to main page" (closed card: the click
 // queues an add run on the backend, which puts the market on the main page
@@ -30,8 +32,9 @@ import {
 // market" for a watched one, and a click then is kept, not lost). A market's
 // state is asked of the API when its card shows, and again while the page is
 // in view: a watch every minute (someone else's watch shows by itself), a
-// market on its way to the main page every 15 seconds at first (less often
-// after ten minutes, and after an hour), and either one after asks the API
+// market on its way to the main page every 3 seconds for two minutes after
+// the click, then every 15 seconds (less often after ten minutes, and after
+// an hour), and either one after asks the API
 // didn't answer (less often for each); once the add run has added a market,
 // the index is read past every cache instead, until it lists the market and
 // its page is served. With no API in
@@ -43,12 +46,6 @@ import {
 // offers the same two controls for a market pasted as a Polymarket link: Add
 // for one closed with a winner (sent with its slug, which the API looks up on
 // Polymarket), Watch for one still open (its story "link:<slug>").
-
-export const Plus = () => (
-  <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden>
-    <path d="M6 2v8M2 6h8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-  </svg>
-);
 
 /** Where the bot check shows if Cloudflare wants a click: a footer row of its own, empty (and hidden) otherwise. */
 const TsSlot = ({ slot }: { slot: RefObject<HTMLSpanElement | null> }) => <span className="ts-slot" ref={slot} />;
@@ -87,11 +84,6 @@ type Where = "card" | "panel";
  */
 type Shared<S> = { got: S; busy: boolean; error: string | null; by: Where | null; at: number; misses: number };
 
-/** a state asked for less than this long ago is not asked for again */
-const FRESH_MS = 60_000;
-/** each ask in a row the API doesn't answer doubles that wait, up to this */
-const BACKOFF_MS = 16 * 60_000;
-
 /** A state that may be the one kept in this browser (`local`). */
 type Kept = { local?: boolean };
 
@@ -125,13 +117,13 @@ function makeStore<S extends Kept>(local: (k: string) => S, changed?: (before: S
   };
   /**
    * Ask the API for `k`'s state, unless it is being asked or was asked within `every` (longer after asks
-   * it didn't answer: twice FRESH_MS for each, up to BACKOFF_MS). `accept` reads the answer (null: the
-   * browser's state). With no answer the state shown stays.
+   * it didn't answer: askWait). `accept` reads the answer (null: the browser's state). With no answer the
+   * state shown stays.
    */
   const ask = (k: string, path: string, accept: (r: unknown) => S | null, every = FRESH_MS) => {
     const s = get(k);
-    const wait = s.misses ? Math.max(every, Math.min(BACKOFF_MS, FRESH_MS * 2 ** s.misses)) : every;
-    if (!apiConfigured || asking.has(k) || Date.now() - s.at < wait) return;
+    // 1 s of slack: `at` is stamped when the answer comes back, so the tick after a 3 s wait must not skip
+    if (!apiConfigured || asking.has(k) || Date.now() - s.at < askWait(s.misses, every) - 1000) return;
     asking.add(k);
     apiGet<unknown>(path).then((r) => {
       asking.delete(k);
@@ -155,15 +147,12 @@ function useShared<S extends Kept>(store: Store<S>, k: string): Shared<S> {
 /** A click on the card's action never opens the card's details. */
 const stay = (e: { stopPropagation(): void }) => e.stopPropagation();
 
-/** while a market waits (for its add run, or for the API to answer), how often its card checks whether it is time to ask again */
-const TICK_MS = 15_000;
-
-/** Runs `f` every TICK_MS while the page is in view, and when it comes back into view or online; returns the stop. */
-function whileShown(f: () => void): () => void {
+/** Runs `f` every `every` ms while the page is in view, and when it comes back into view or online; returns the stop. */
+function whileShown(f: () => void, every = TICK_MS): () => void {
   const tick = () => {
     if (!document.hidden) f();
   };
-  const timer = window.setInterval(tick, TICK_MS);
+  const timer = window.setInterval(tick, every);
   document.addEventListener("visibilitychange", tick);
   window.addEventListener("online", tick);
   return () => {
@@ -195,22 +184,6 @@ const requests = makeStore<RequestState>(
 
 /** What a market on its way to the main page reads until the site serves it (then "On the main page →"). */
 const ADDING = "Adding to the main page";
-
-/** a market on its way is asked about every FAST_MS for its first FAST_FOR seconds, then every minute */
-const FAST_MS = 15_000;
-const FAST_FOR = 600;
-/** once a market has been on its way this long (seconds), it is asked about every SLOW_MS */
-const SLOW_AFTER = 3600;
-const SLOW_MS = 10 * 60_000;
-
-/** How often to ask about a market on its way since `since` (epoch seconds). */
-function pace(since: number | null | undefined): number {
-  const age = since ? Date.now() / 1000 - since : 0;
-  return age > SLOW_AFTER ? SLOW_MS : age < FAST_FOR ? FAST_MS : FRESH_MS;
-}
-
-/** How often to look for an added market in the index since its add run added it (`since`): each tick at first. */
-const sitePace = (since: number | null | undefined) => (since && Date.now() / 1000 - since < FAST_FOR ? TICK_MS : pace(since));
 
 /** when each added market was last looked for on the site, so its card and its panel look once between them */
 const looked = new Map<string, number>();
@@ -288,7 +261,7 @@ function useRequest(p: Pick<ClosedPick, "condition_id" | "slug">, onMain: string
     if (onMain || status === "added") return;
     const ask = () => requests.ask(k, `/api/request?cid=${encodeURIComponent(k)}`, readRequest(k), pace(since));
     ask();
-    return again ? whileShown(ask) : undefined;
+    return again ? whileShown(ask, QUICK_MS) : undefined;
   }, [k, onMain, status, since, again]);
   useEffect(() => {
     if (onMain || status !== "added") return;
@@ -301,12 +274,17 @@ function useRequest(p: Pick<ClosedPick, "condition_id" | "slug">, onMain: string
 
 /**
  * Add closed market `k` to the main page (a bot check first, shown in `slot` if Cloudflare asks for a click,
- * else in a corner box). With no answer the click is kept here and sent again once the API answers.
+ * else in a corner box). With no answer the click is kept here and sent again once the API answers; a pasted
+ * market's reads `other` and offers the button again (its slug, which the API needs, is gone once its box closes).
  */
 async function sendRequest(k: string, by: Where, slot: HTMLElement | null) {
   const { got, busy } = requests.get(k);
   if (busy) return;
   const keepHere = () => {
+    if (pastedSlugs.has(k)) {
+      setRequestedHere(k, false);
+      return requests.set(k, { busy: false, error: WORDS.other, by, got: { request: null } });
+    }
     setRequestedHere(k);
     // asked again until the API answers, from a 2-minute wait
     requests.set(k, { busy: false, error: null, got: { request: ADDED_HERE, local: true }, misses: apiConfigured ? 1 : 0 });
@@ -327,7 +305,7 @@ async function sendRequest(k: string, by: Where, slot: HTMLElement | null) {
 
 const addLabel = (
   <>
-    <Plus /> Add to main page
+    <PlusGlyph /> Add to main page
   </>
 );
 
@@ -475,11 +453,19 @@ function useWatch(card: Pick<OpenCard, "id">): Shared<WatchState> {
   return s;
 }
 
-/** Put it on the site's watchlist or take it off, for everyone (a bot check first, either way); kept here and sent later when the API can't take it now. */
+/**
+ * Put it on the site's watchlist or take it off, for everyone (a bot check first, either way); kept here and sent
+ * later when the API can't take it now, except a pasted market's ("link:"), which reads `other` (only its box sends
+ * a kept change, and the box may be closed for good).
+ */
 async function saveWatch(k: string, on: boolean, by: Where, slot: HTMLElement | null) {
   const { got, busy } = watches.get(k);
   if (busy) return;
   const keepHere = () => {
+    if (k.startsWith("link:")) {
+      setWatchToSend(k, null);
+      return watches.set(k, { busy: false, error: WORDS.other, by });
+    }
     setWatchedHere(k, on);
     if (apiConfigured) setWatchToSend(k, on);
     watches.set(k, { busy: false, error: null, got: { watching: on, local: true } });
@@ -497,13 +483,17 @@ async function saveWatch(k: string, on: boolean, by: Where, slot: HTMLElement | 
   else {
     setWatchToSend(k, null);
     watches.set(k, { busy: false, error: r.words });
+    return r.code;
   }
 }
 
 const WATCH = "Watch this market";
 
-/** "Watch this market" in the details panel; "Watching" and "Stop watching" once watched. */
-export function WatchControl({ card }: { card: Pick<OpenCard, "id"> }) {
+/**
+ * "Watch this market" in the details panel; "Watching" and "Stop watching" once watched. `onResolved`: Watch was
+ * refused because the market has closed with a winner since it was shown (a pasted market's box looks it up again).
+ */
+export function WatchControl({ card, onResolved }: { card: Pick<OpenCard, "id">; onResolved?: () => void }) {
   const { got, busy: saving, error: err, by } = useWatch(card);
   const error = by !== "card" ? err : null;
   const slot = useRef<HTMLSpanElement>(null);
@@ -514,7 +504,10 @@ export function WatchControl({ card }: { card: Pick<OpenCard, "id"> }) {
   const save = (on: boolean) => {
     if (saving) return;
     hadFocus.current = document.activeElement instanceof HTMLButtonElement;
-    void saveWatch(card.id, on, "panel", slot.current).then(() => sayWatch(card.id));
+    void saveWatch(card.id, on, "panel", slot.current).then((code) => {
+      sayWatch(card.id);
+      if (code === "resolved") onResolved?.();
+    });
   };
   const failed = error && (
     <span className="cl-note cl-note-wrap" role="alert">

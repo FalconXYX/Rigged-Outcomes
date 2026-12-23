@@ -298,7 +298,7 @@ def test_push_then_pull_into_a_fresh_store():
             {"ok": True, "version": got["version"], "changed": True, "at": NOW}
         for name in S.SITE_FILES:
             assert blobs.get(api, S._list_name(name))[1] == read(os.path.join(a["site_dir"], name))
-            assert blobs.head(api, S._list_name(name))["meta"] == {"by": "mac", "made_at": iso(NOW), "run_url": None}
+            assert blobs.head(api, S._list_name(name))["meta"] == {"by": "mac", "made_at": iso(NOW)}
         # b: a fresh runner pulls the state and the published lists
         conn = store.connect(":memory:")
         with quiet():
@@ -402,10 +402,9 @@ def test_lists_are_sent_only_when_they_changed():
         puts = api.calls["PUT"]
         _site(a, generated="2026-11-15T04:20:00+00:00")                 # closed.json changed, open.json did not
         with quiet():
-            got = S.push(conn, api, by="github", run_url="https://run/1", now=NOW + 2, **a)
+            got = S.push(conn, api, by="vercel", now=NOW + 2, **a)
         assert not got["changed"] and got["lists"] == ["closed.json"] and api.calls["PUT"] == puts + 1
-        assert blobs.head(api, "site:closed.json")["meta"] == {"by": "github", "made_at": iso(NOW + 2),
-                                                         "run_url": "https://run/1"}
+        assert blobs.head(api, "site:closed.json")["meta"] == {"by": "vercel", "made_at": iso(NOW + 2)}
         assert json.loads(blobs.get(api, "site:closed.json")[1])["generated_at"].startswith("2026-11-15")
         # a list the database refuses fails the push after the state was saved
         change(conn, "acme")

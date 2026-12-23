@@ -25,8 +25,7 @@ In the database, as blobs (watchlist.blobs):
                byte (the Worker serves them at /api/data/)
 
     python3 -m watchlist.state pull [--force] [--site-dir DIR]
-    python3 -m watchlist.state push [--seed | --onto-head] [--by vercel|mac|local] [--run-url URL]
-                                    [--site-dir DIR]
+    python3 -m watchlist.state push [--seed | --onto-head] [--by vercel|local] [--site-dir DIR]
     python3 -m watchlist.state prune [--dry-run]
 
 Every command takes --db PATH (default WATCHLIST_DB, else
@@ -50,7 +49,7 @@ One that holds what is saved only after a state (a list, a replaced state
 version) but no state is refused as the
 setup's problem: the state was lost, or API_URL points at another database.
 push refuses (exit 3) when the saved state changed since this
-run's pull, so two writers (the Mac and the daily run) never overwrite each other,
+run's pull, so two writers (a hand-run push and the daily run) never overwrite each other,
 and saves nothing when no table changed; a push that went through (or found
 nothing to change) counts as this place's new pull, so pushing again later
 from here works. --seed saves the first state (there must be none yet);
@@ -182,7 +181,7 @@ def open_left(conn):
     return {"day": day["day"], "unread": opennow.left_unread(day)} if day else None
 
 
-def dump_files(conn, by="local", run_url=None, made_at=None, site_dir=SITE_DATA_DIR):
+def dump_files(conn, by="local", made_at=None, site_dir=SITE_DATA_DIR):
     """{"manifest.json": bytes, "<table>.jsonl": bytes, ...}: the state as its files."""
     files, tables = {}, {}
     for t in TABLES:
@@ -190,7 +189,7 @@ def dump_files(conn, by="local", run_url=None, made_at=None, site_dir=SITE_DATA_
         files[f"{t}.jsonl"] = data
         tables[t] = {"rows": n, "sha256": _sha256(data)}
     manifest = dict({"format": FORMAT, "made_at": iso(made_at if made_at is not None else now_epoch()),
-                     "by": by, "run_url": run_url}, **_site_meta(site_dir))
+                     "by": by}, **_site_meta(site_dir))
     manifest["latest"] = latest_stamps(conn)
     manifest["open_left"] = open_left(conn)
     manifest["tables"] = tables
@@ -419,7 +418,7 @@ def _never_saved(c):
         what = ", ".join(held + ([f"{len(kept)} replaced state version(s)"] if kept else []))
         raise StateError(2, f"the database holds {what} but no saved state: it was lost, or API_URL points at "
                             f"another database. Nothing was loaded. Make a kept state live again (python3 -m "
-                            f"watchlist.blobs versions state, then restore state VERSION), or save the Mac's (python3 "
+                            f"watchlist.blobs versions state, then restore state VERSION), or save this computer's (python3 "
                             f"-m watchlist.state push --seed)")
 
 
@@ -436,7 +435,7 @@ def _start_fresh(conn, c, lists, site_dir, job_dir, now):
     return {"fresh": True}
 
 
-def _push_lists(c, by, run_url, site_dir, now):
+def _push_lists(c, by, site_dir, now):
     """Send each published list in site_dir that differs from the saved one; returns the file names sent."""
     present = {}
     for name in SITE_FILES:
@@ -452,7 +451,7 @@ def _push_lists(c, by, run_url, site_dir, now):
         for name, data in present.items():
             if (have.get(_list_name(name)) or {}).get("sha256") == blobs.sha256(data):
                 continue
-            blobs.put(c, _list_name(name), data, {"by": by, "made_at": iso(now), "run_url": run_url})
+            blobs.put(c, _list_name(name), data, {"by": by, "made_at": iso(now)})
             sent.append(name)
     except sync.ApiError as e:
         raise StateError(3, f"the state was saved but the lists were not: {e}", _api_kind(e))
@@ -462,7 +461,7 @@ def _push_lists(c, by, run_url, site_dir, now):
     return sent
 
 
-def push(conn, c, seed=False, onto_head=False, by="local", run_url=None, site_dir=SITE_DATA_DIR, job_dir=JOB_DIR,
+def push(conn, c, seed=False, onto_head=False, by="local", site_dir=SITE_DATA_DIR, job_dir=JOB_DIR,
          now=None):
     """Prune, then save the state (only when a table changed since this run's pull) and the published lists that
     changed. seed: the first state (there must be none); onto_head: over whatever is saved, not this run's pull.
@@ -473,7 +472,7 @@ def push(conn, c, seed=False, onto_head=False, by="local", run_url=None, site_di
     removed = prune(conn, now)
     if any(removed.values()):
         log(f"  pruned: {', '.join(f'{v} {k}' for k, v in removed.items() if v)}")
-    files = dump_files(conn, by=by, run_url=run_url, made_at=now, site_dir=site_dir)
+    files = dump_files(conn, by=by, made_at=now, site_dir=site_dir)
     manifest = json.loads(files["manifest.json"])
     shas = {t: manifest["tables"][t]["sha256"] for t in TABLES}
     try:
@@ -518,7 +517,7 @@ def push(conn, c, seed=False, onto_head=False, by="local", run_url=None, site_di
     _write(os.path.join(job_dir, "state_pushed.json"),
            json.dumps({"ok": True, "version": version, "changed": changed, "at": now}).encode())
     _pulled(job_dir, version, made_at, shas, now)
-    sent = _push_lists(c, by, run_url, site_dir, now)
+    sent = _push_lists(c, by, site_dir, now)
     return {"version": version, "changed": changed, "lists": sent}
 
 
@@ -538,8 +537,7 @@ def main(argv=None):
     g.add_argument("--seed", action="store_true", help="save the first state (the database must hold none)")
     g.add_argument("--onto-head", action="store_true",
                    help="save this store over whatever is saved now, not over this run's pull")
-    sub.choices["push"].add_argument("--by", choices=("vercel", "mac", "local"), default="local")
-    sub.choices["push"].add_argument("--run-url", default=None)
+    sub.choices["push"].add_argument("--by", choices=("vercel", "local"), default="local")
     sub.choices["prune"].add_argument("--dry-run", action="store_true", help="say what would go, remove nothing")
     args = ap.parse_args(argv)
     try:
@@ -551,17 +549,12 @@ def main(argv=None):
             pull(conn, sync.client(PATIENT_WAITS), db_path=args.db, force=args.force, site_dir=args.site_dir)
         else:
             push(conn, sync.client(PATIENT_WAITS), seed=args.seed, onto_head=args.onto_head, by=args.by,
-                 run_url=args.run_url, site_dir=args.site_dir)
+                 site_dir=args.site_dir)
     except StateError as e:
         print(f"state {args.cmd}: {e}", file=sys.stderr, flush=True)
-        problems.note(f"state {args.cmd}: {e}", e.kind, echo=False)       # an annotation, and the run's record
         return e.code
     return 0
 
 
-# the job's step ids (watchlist.problems): pull restores the state, push saves it
-STEP_NAMES = {"pull": "pull", "push": "save"}
-
 if __name__ == "__main__":
-    _cmd = next((a for a in sys.argv[1:] if not a.startswith("-")), "")
-    sys.exit(problems.guard(STEP_NAMES.get(_cmd, _cmd), main))
+    sys.exit(main())

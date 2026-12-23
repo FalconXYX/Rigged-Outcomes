@@ -5,7 +5,7 @@
 // tick the watchdog (expired leases, run deadlines, finished runs, stuck adds) and the wake-ups. A tick stays a
 // few D1 batches and at most wakes_per_tick fetches, inside the free plan's 10 ms of CPU.
 
-import { CONTRACT, dayBefore, hhmm, toronto, torontoAt } from "./contract";
+import { CONTRACT, hhmm, toronto, torontoAt } from "./contract";
 import { pruneParts } from "./blobs";
 import { type Budget, capsOf, computeBudget, readBudget } from "./ledger";
 import { type Ctx, DAY, type Env, clockOf, daysBefore, int, json, now, readBody } from "./lib";
@@ -56,7 +56,7 @@ interface Stuck {
 export async function tick(env: Env, waitUntil: (p: Promise<unknown>) => void): Promise<TickReport> {
   const at = await clockOf(env);
   const { day, minutes } = toronto(at);
-  const yesterday = dayBefore(day);
+  const yesterday = daysBefore(day, 1);
   const [settingsRows, todays, stuckRows] = await env.DB.batch([
     env.DB.prepare("SELECT key, value FROM settings WHERE key IN ('budget', 'pruned_day')"),
     env.DB.prepare("SELECT id, kind, state, meta FROM runs WHERE id IN (?1, ?2)").bind(runId("daily", day), runId("catchup", day)),
@@ -217,7 +217,7 @@ export async function prune(env: Env, at: number, day: string): Promise<void> {
     env.DB.prepare("DELETE FROM job_runs WHERE id NOT IN (SELECT id FROM job_runs ORDER BY id DESC LIMIT 200)"),
     env.DB.prepare("DELETE FROM markers WHERE deleted_at IS NOT NULL AND deleted_at < ?").bind(at - 30 * DAY),
     env.DB.prepare("UPDATE markers SET visitor = NULL WHERE visitor IS NOT NULL AND created_at < ?").bind(at - 30 * DAY),
-    env.DB.prepare("DELETE FROM watches WHERE created_at < ? AND story NOT IN (SELECT id FROM catalog WHERE kind = 'open')").bind(
+    env.DB.prepare("DELETE FROM watches WHERE created_at < ? AND story NOT LIKE 'link:%' AND story NOT IN (SELECT id FROM catalog WHERE kind = 'open')").bind(
       at - 365 * DAY,
     ),
     env.DB.prepare(

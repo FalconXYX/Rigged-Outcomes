@@ -154,8 +154,8 @@ def test_hit_or_reach_without_a_price_stays():
 
 # ── filters: resolution, pool ────────────────────────────────────────────────
 
-def test_winning_outcome_needs_resolution_and_one_price_of_one():
-    w = filters.winning_outcome
+def test_paid_out_needs_resolution_and_one_price_of_one():
+    w = filters.paid_out
     assert w(market(outcomePrices='["1", "0"]', umaResolutionStatus="resolved")) == (0, "Yes")
     assert w(market(outcomePrices='["0", "1"]', umaResolutionStatus="resolved")) == (1, "No")
     assert w(market(outcomePrices=["0", "1"], outcomes=["Up", "Down"], umaResolutionStatus="resolved")) == (1, "Down")
@@ -165,17 +165,13 @@ def test_winning_outcome_needs_resolution_and_one_price_of_one():
     assert w(market(outcomePrices="not json", umaResolutionStatus="resolved")) is None
 
 
-
 def test_paid_out_reads_a_v2_markets_own_resolution_too():
     # a v2 market (2026-12: "version": "v2", resolved by Polymarket's oracle) has no UMA record, only
-    # resolutionStatus; the lists' winning_outcome keeps to UMA's, adding a market reads either
+    # resolutionStatus; the closed list slims each market first, so the slim copy must keep it
     v2 = market(outcomePrices='["1", "0"]', resolutionStatus="resolved", umaResolutionStatuses=[], version="v2")
-    assert filters.winning_outcome(v2) is None and filters.paid_out(v2) == (0, "Yes")
-    p = filters.paid_out
-    assert p(market(outcomePrices='["0", "1"]', umaResolutionStatus="resolved")) == (1, "No")
-    assert p(market(outcomePrices='["0.5", "0.5"]', resolutionStatus="resolved")) is None
-    assert p(market(outcomePrices='["1", "0"]', resolutionStatus="proposed")) is None
-    assert p(market(outcomePrices='["1", "0"]')) is None
+    assert filters.paid_out(v2) == (0, "Yes") and filters.paid_out(filters.slim_market(v2)) == (0, "Yes")
+    assert filters.paid_out(market(outcomePrices='["0.5", "0.5"]', resolutionStatus="resolved")) is None
+    assert filters.paid_out(market(outcomePrices='["1", "0"]', resolutionStatus="proposed")) is None
 
 
 def test_pool_keeps_long_shots_and_drops_only_decided_markets():
@@ -200,18 +196,6 @@ def test_pool_keeps_long_shots_and_drops_only_decided_markets():
     assert filters.pool_reason(market(endDate=NOW + 60 * DAY + 1), now=NOW) == "ends_later"
 
 
-def test_open_pool_groups_by_event_and_counts_reasons():
-    e1 = {"id": 1, "title": "Iran", "tags": [{"slug": "politics"}],
-          "markets": [market(id="a", volumeNum=200_000), market(id="b", volumeNum=500_000),
-                      market(id="c", closed=True)]}
-    e2 = {"id": 2, "title": "NBA", "tags": [{"slug": "sports"}], "markets": [market(id="d")]}
-    e3 = {"id": 3, "title": "Small", "tags": [], "markets": [market(id="e", volumeNum=10)]}
-    groups, counts = filters.open_pool([e1, e2, e3], now=NOW)
-    assert [g["event_id"] for g in groups] == ["1"]
-    assert [m["id"] for m in groups[0]["markets"]] == ["b", "a"]   # highest volume first
-    assert counts == {"kept": 2, "closed": 1, "game": 1, "volume": 1}
-
-
 # ── filters: events ──────────────────────────────────────────────────────────
 
 def resolved(mid, vol, yes_won, event_id="E", neg_risk=False):
@@ -227,38 +211,6 @@ def test_group_by_event_keeps_first_seen_order():
     assert [g["event_id"] for g in groups] == ["E1", "E2", "m:z"]
     assert [m["id"] for m in groups[0]["markets"]] == ["a", "c"]
     assert groups[0]["event"]["title"] == "T"
-
-
-def test_main_market_is_the_yes_market_of_a_multi_market_event():
-    yes_small, no_big = resolved("a", 150_000, True, neg_risk=True), resolved("b", 900_000, False, neg_risk=True)
-    main, others, rule = filters.choose_main_market([no_big, yes_small])
-    assert main is yes_small and others == [no_big] and rule == "resolved_yes"
-    # a date ladder that resolved several Yes: the highest-volume Yes
-    l1, l2, l3 = resolved("a", 200_000, True), resolved("b", 300_000, True), resolved("c", 900_000, False)
-    main, others, rule = filters.choose_main_market([l1, l2, l3])
-    assert main is l2 and others == [l3, l1] and rule == "resolved_yes"
-    # no Yes among them: highest volume
-    n1, n2 = resolved("a", 200_000, False), resolved("b", 300_000, False)
-    assert filters.choose_main_market([n1, n2])[:1] == (n2,)
-    # a single (non-negRisk) market: itself, even when it resolved No
-    single = resolved("a", 200_000, False)
-    assert filters.choose_main_market([single]) == (single, [], "highest_volume")
-    # a single negRisk market that resolved No: itself
-    single_nr = resolved("a", 200_000, False, neg_risk=True)
-    assert filters.choose_main_market([single_nr])[0] is single_nr
-    raises(lambda: filters.choose_main_market([]), ValueError)
-
-
-def test_series_key_prefers_gamma_series_then_stripped_title():
-    assert filters.series_key({"seriesSlug": "nba-2026", "title": "x"}) == "nba-2026"
-    assert filters.series_key({"series": [{"slug": "fed-decisions"}], "title": "x"}) == "fed-decisions"
-    a = filters.series_key({"title": "US x Iran ceasefire continues through November 6, 2026?"})
-    b = filters.series_key({"title": "US x Iran ceasefire continues through December 31?"})
-    assert a == b == "title:us x iran ceasefire continues"
-    assert filters.title_key("Kristi Noem out by...?") == "kristi noem out"
-    assert filters.title_key("Elon Musk # tweets November 3 - November 10, 2026?") == "elon musk tweets"
-    assert filters.title_key("Oscars 2026: Best Actor Winner") == "oscars best actor winner"
-    assert filters.series_key({}) is None
 
 
 # ── store ────────────────────────────────────────────────────────────────────

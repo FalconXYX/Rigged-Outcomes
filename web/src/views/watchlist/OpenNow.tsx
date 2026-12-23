@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import type { OpenCard, OpenData } from "../../types";
-import { fmtDate, fmtDay, fmtDayAt, fmtInt, fmtStamp, httpsOnly, polymarketMarket, torontoDay } from "../../lib/format";
+import { calDate, fmtDate, fmtDay, fmtDayAt, fmtInt, fmtStamp, httpsOnly, polymarketMarket, torontoDay } from "../../lib/format";
 import { closeSheet, useQuery } from "../../lib/router";
 import {
   COLS,
@@ -15,6 +15,7 @@ import {
   openPanel,
   panelId,
   plural,
+  useMinute,
 } from "./shared";
 import { CardWatch, WatchControl } from "./controls";
 
@@ -54,14 +55,13 @@ const marketUrl = (c: OpenCard) => (c.polymarket.slug ? polymarketMarket(c.polym
 /** a list made longer ago than this missed a day's run (the daily run starts at 04:00 Toronto time) */
 const STALE_MS = 40 * 36e5;
 
-const dayDate = (day: string) => new Date(`${day}T00:00:00Z`);
 /** "Dec 31", or "Mar 31, 2027" outside the list's own year */
-const onDay = (day: string, ref: string) => (day.slice(0, 4) === ref.slice(0, 4) ? fmtDay : fmtDate)(dayDate(day));
+const onDay = (day: string, ref: string) => (day.slice(0, 4) === ref.slice(0, 4) ? fmtDay : fmtDate)(calDate(day));
 
 /** "Jan 31, Feb 28, Jun 30 and Dec 31, 2027": a year once, after the last date in it, when it isn't the list's own; a date never breaks across lines. */
 function dateList(days: string[], ref: string): string {
   const words = days.map((d, i) =>
-    (days[i + 1]?.slice(0, 4) !== d.slice(0, 4) && d.slice(0, 4) !== ref.slice(0, 4) ? fmtDate(dayDate(d)) : fmtDay(dayDate(d))).replace(
+    (days[i + 1]?.slice(0, 4) !== d.slice(0, 4) && d.slice(0, 4) !== ref.slice(0, 4) ? fmtDate(calDate(d)) : fmtDay(calDate(d))).replace(
       / /g,
       "\u00a0",
     ),
@@ -105,7 +105,7 @@ function DateBlock({ c, day }: { c: OpenCard; day: string }) {
     : t.reveal
       ? `${lead} ${nb(t.reveal, day)}`
       : `${bare} on a set day`;
-  const [mon, dd] = t.reveal ? fmtDay(dayDate(t.reveal)).split(" ") : [];
+  const [mon, dd] = t.reveal ? fmtDay(calDate(t.reveal)).split(" ") : [];
   const year = t.reveal && t.reveal.slice(0, 4) !== day.slice(0, 4) ? ` ${t.reveal.slice(0, 4)}` : "";
   return (
     <div className="op-date">
@@ -348,6 +348,7 @@ function Ghosts({ msg }: { msg: string }) {
  */
 export function OpenNow({ data }: { data: OpenData | null | undefined }) {
   const query = useQuery();
+  useMinute();
   const day = data?.days[0];
   // 3 at most on screen, whatever a list holds (one published before the cap, or the copy this browser kept)
   const cards = day?.cards.slice(0, COLS) ?? [];

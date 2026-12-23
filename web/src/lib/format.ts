@@ -13,8 +13,9 @@ export const fmtUSD = (v: number | null | undefined) => (v == null || !isFinite(
 export function fmtUSDCompact(v: number | null | undefined): string {
   if (v == null || !isFinite(v)) return "—";
   const a = Math.abs(v);
-  if (a >= 1e9) return `$${trim(v / 1e9)}B`;
-  if (a >= 1e6) return `$${trim(v / 1e6)}M`;
+  // the unit is picked as the number will round: 999,600 is "$1M", not "$1000K"
+  if (a >= 999.5e6) return `$${trim(v / 1e9)}B`;
+  if (a >= 999.5e3) return `$${trim(v / 1e6)}M`;
   if (a >= 1e4) return `$${trim(v / 1e3)}K`;
   return usd0(v);
 }

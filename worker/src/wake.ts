@@ -38,9 +38,6 @@ export function stepUrl(env: Env): string | null {
   }
 }
 
-/** Seconds a lane waits after its last wake-up before the next, with n of them unanswered: 60 × 2^(n−1), at most an hour. */
-export const backoff = (unanswered: number) => (unanswered <= 0 ? 0 : Math.min(W.backoff_base_s * 2 ** Math.min(unanswered - 1, 20), W.backoff_max_s));
-
 /** A contract constant as an SQL string literal, quoted in place. */
 const sqlText = (s: string) => `'${s.replace(/'/g, "''")}'`;
 

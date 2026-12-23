@@ -2,7 +2,7 @@
 
 Detects potential insider trading on Polymarket prediction markets by analyzing who traded profitably before major outcomes occurred.
 
-Live at **https://parthjain.ca/Rigged-Outcomes/**. Why things are built the way they are: [`docs/DECISIONS.md`](docs/DECISIONS.md).
+Live at **https://parthjain.ca/Rigged-Outcomes/**. Why things are built the way they are: [`docs/DECISIONS.md`](docs/DECISIONS.md). What runs where and how it connects: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ---
 
@@ -42,18 +42,12 @@ VITE_API_URL=http://localhost:8788 VITE_TURNSTILE_SITEKEY=1x00000000000000000000
 python3 -m pipeline.add_market --condition-id 0x... --slug SLUG --outcome Yes [--dry-run]
 ```
 
-**Make the Watchlist's lists** (they ask Gamma, Gemini and Google News):
-
-```bash
-python3 -m watchlist.upsets         # Recently closed: yesterday's list → web/public/data/closed.json
-python3 -m watchlist.opennow        # Open now → web/public/data/open.json
-```
-
 **Test it** (no test calls Gemini or touches the live site):
 
 ```bash
 for t in tests/test_*.py; do python3 "$t" || break; done   # the Python tests
 npm --prefix worker test                                 # the API on a throwaway database
+npm --prefix web test                                    # when the site asks the API again, and its kept markers
 node tests/end-to-end/scenarios/smoke.mjs                # one add through the whole stack in a browser (more in docs/BACKEND.md)
 ```
 
@@ -70,7 +64,7 @@ Every push to `main` publishes the site to GitHub Pages (`.github/workflows/depl
 3. **Identifies** suspicious whales: big winning bets from brand-new accounts, or from accounts that staked almost everything on this one market.
 4. **Visualizes** each market: a bet timeline with replay and visitors' markers, and the flagged traders.
 5. **Watches** for new cases: a daily list of open markets ending soon whose answer a few people will know first, and one of closed markets someone may have known early.
-6. **Adds** a closed market to the main page in minutes, from the Watchlist or by itself once a watched market closes.
+6. **Adds** a closed market to the main page in minutes: from the Watchlist, from a Polymarket link pasted on the home page, or by itself once a watched market closes. A pasted market with no result yet can be watched, and the daily run adds it once it has one.
 
 ---
 
@@ -78,7 +72,7 @@ Every push to `main` publishes the site to GitHub Pages (`.github/workflows/depl
 
 - **Polymarket client** (`pipeline/polymarket_api.py`): every fetch goes through Gamma and Data API v2, and a failed fetch raises instead of reading as "no trades", so a busy wallet is never scored as brand new.
 - **Whale histories** (`pipeline/scrape_insiders.py`): each whale's earlier trades are summed page by page as they arrive, so ten wallets at once take a few MB.
-- **Adds in steps** (`backend/add_steps.py`, `pipeline/add_market.py`): an add runs the pipeline in memory across Vercel calls under 300 s, checkpointing each batch of whales, and saves the page in D1, so the market shows with no site build.
+- **Adds in steps** (`backend/add_steps.py`, `pipeline/add_market.py`): an add runs the pipeline in memory across Vercel calls under 300 s, checkpointing each whale, and saves the page in D1, so the market shows with no site build.
 - **Job queue** (`worker/src/queue.ts`, `worker/src/cron.ts`): a Cloudflare Worker keeps every run and job in D1, an every-minute cron in Toronto time picks up any missed tick, and only the main lane saves the state, so saves never race.
 - **Step function** (`api/step.py`, `backend/runtime.py`): checks the Worker's signed wake-up, then runs each job to the call's deadline and reports it done, partial or later.
 - **Lists from the news** (`watchlist/opennow.py`, `watchlist/upsets.py`, `watchlist/steps.py`): word rules cut the markets before any model call, the models read only market text and headlines, and fixed rules check every answer and choose the cards. A busy model is waited out without blocking other work.
@@ -96,9 +90,9 @@ Optional. Gemini's Decisions API gives every whale a 0–100 score and a band fr
 
 ## Watchlist
 
-Two daily lists made by free Gemini and Gemma models from market text and Google News headlines, with no prices, trades or wallets. **Open now** (`watchlist/opennow.py`) shows up to 3 open markets ending soonest whose answer a few people will know first; "Watch this market" adds one to the main page once it closes. **Recently closed** (`watchlist/upsets.py`) shows up to 3 of yesterday's closed markets someone may have known early; "Add to main page" analyzes one.
+Two lists the backend's daily run makes with free Gemini and Gemma models from market text and Google News headlines, with no prices, trades or wallets. **Open now** (`watchlist/opennow.py`) shows up to 3 open markets ending soonest whose answer a few people will know first; "Watch this market" adds one to the main page once it closes. **Recently closed** (`watchlist/upsets.py`) shows up to 3 of yesterday's closed markets someone may have known early; "Add to main page" analyzes one.
 
-**Setup:** `GEMINI_API_KEY`, in the environment or in `.env` in the folder above the repo.
+**Setup:** `GEMINI_API_KEY` in the Vercel project's settings, or locally in the environment or in `.env` in the folder above the repo.
 
 ---
 
@@ -112,10 +106,10 @@ A Cloudflare Worker and its D1 database (the API, job queue, schedule and everyt
 
 ## Data Flow
 
-"Add to main page" → the Worker queues an `add` run → the step function (`backend/add_steps.py`, through `pipeline/add_market.py`):
+"Add to main page" (a Watchlist card or a pasted link) → the Worker queues an `add` run → the step function (`backend/add_steps.py`, through `pipeline/add_market.py`):
 
-- `pipeline/polymarket_trades.py` (each trade) → `pipeline/cleandata.py` (aggregate) → the clean CSV
-- `pipeline/scrape_insiders.py` (detect patterns) → the insiders CSV
+- `pipeline/polymarket_api.py` (every fill, page by page) → `pipeline/cleandata.py` (positions) → the clean CSV
+- `pipeline/scrape_insiders.py` (each whale's history and flags) → the insiders CSV
 - `pipeline/export.py` → the market's page and index entry
 
 all in memory, saved in D1 (`backend/site.py`: the page, the two CSVs, the index) and served by the Worker at `/api/data/`. The 7 original markets (`markets.json`) are saved the same way, by `python3 -m backend.site originals`.

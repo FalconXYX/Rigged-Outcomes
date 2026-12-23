@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Score the whales of one market (data/<Output>_clean.csv -> _insiders.csv).
+Score the whales of one market (its clean frame -> its insiders frame).
 
 Whales (whale_selection) = BUY positions on the winning outcome of at least
 clamp(0.1% of volume, $1 000, $5 000), minus near-certain buys (average
@@ -13,24 +13,21 @@ were scored as winning whales until November 2026 (about a third of every
 market's whale set).
 
 Prior history comes from Data API v2 (/v2/activity?user=…&type=TRADE&end=<first
-trade>) through polymarket_api.fetch_user_history_up_to; the v1 endpoint this
+trade>) through polymarket_api.history_totals; the v1 endpoint this
 script used until November 2026 was retired (HTTP 410). The v1 fetcher also
 returned whatever it had on a rate limit or an error, which scored busy
 wallets as "0 prior trades / 100 % concentrated / suspicious"; the v2 fetcher
-raises instead, so a failed fetch aborts the run rather than inventing a
+raises instead, so a failed fetch aborts the market rather than inventing a
 new account.
 
 Each history is added up page by page as it arrives (polymarket_api.
 history_totals), so ten wallets at once take a few MB, not the hundreds that
 holding every row took. score_frame scores a clean frame in memory, whales in
 the clean file's order (the order once depended on which history came back
-first); score_market is the same over files. add_market's steps call
+first). add_market's steps call
 select_whales, whale_cutoff and score_whale on their own, a batch of whales
 per step.
 """
-import json
-import os
-import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import pandas as pd
@@ -38,7 +35,6 @@ import pandas as pd
 from pipeline import polymarket_api
 from backend import outcomes
 
-MARKETS_FILE = "markets.json"
 WORKERS = 10
 
 # Configuration Constants
@@ -110,16 +106,8 @@ INSIDER_COLS = [
     "target_trade_time", "market_title",
 ]
 
-def fetch_user_history_up_to(user_address, cutoff_ts):
-    """The wallet's TRADE rows at or before cutoff_ts (inclusive), v1-shaped
-    (usdcSize, transactionHash, …). Capped at polymarket_api.HISTORY_MAX_PAGES
-    x 1 000 trades closest before the cutoff (announced when it bites).
-    Raises on an API error; never returns a partial history silently."""
-    return polymarket_api.fetch_user_history_up_to(user_address, cutoff_ts)
-
-
 def history_totals(user_address, cutoff_ts):
-    """What analyze_whale needs of that history, added up page by page:
+    """What a whale's score needs of its history, added up page by page:
     {"stake", "txs", "trades", "capped"} (polymarket_api.history_totals)."""
     return polymarket_api.history_totals(user_address, cutoff_ts)
 
@@ -170,45 +158,6 @@ def score_whale(row, totals):
         "is_suspicious": is_first_x or is_percent,
         "target_trade_time": trade_time
     }
-
-
-def analyze_whale(row):
-    return score_whale(row, history_totals(wallet_for(row), whale_cutoff(row)))
-
-def select_market(markets, keyword=None, name=None):
-    """The markets.json entry to score. name= is an exact match on the entry's
-    "name" (the --name option, so "fired" can never pick "fired-2");
-    keyword= keeps the original first-substring match on name or
-    slug; neither picks the first entry."""
-    if name is not None:
-        matches = [m for m in markets if str(m.get("name", "")) == str(name)]
-        if not matches:
-            raise ValueError(f"No market named '{name}' in {MARKETS_FILE}.")
-        return matches[0]
-    if keyword:
-        keyword = keyword.lower()
-        matches = [m for m in markets
-                   if keyword in m["name"].lower() or keyword in m["slug"].lower()]
-        if not matches:
-            raise ValueError(f"No market matched '{keyword}'.")
-        return matches[0]
-    return markets[0]
-
-
-def main(keyword=None, name=None):
-    with open(MARKETS_FILE) as f:
-        ALL_MARKETS = json.load(f)
-
-    m = select_market(ALL_MARKETS, keyword=keyword, name=name)
-
-    clean_csv = f"data/{m['output']}_clean.csv"
-    out_csv = f"data/{m['output']}_insiders.csv"
-
-    if not os.path.exists(clean_csv):
-        print(f"Clean data missing: {clean_csv}")
-        sys.exit(1)
-
-    score_market(m, clean_csv, out_csv)
 
 
 def select_whales(m, df, quiet=False):
@@ -283,27 +232,6 @@ def score_frame(m, df, totals_for=None, workers=WORKERS):
     return insiders_frame(found, market_title)
 
 
-def score_market(m, clean_csv, out_csv):
-    """Score the whales of market entry `m` (a markets.json dict) from
-    clean_csv into out_csv. Paths are explicit, so a caller working on
-    another checkout never depends on the cwd.
-    The file is written whole (temp file + rename), so an interrupted run
-    never leaves a truncated _insiders.csv that looks finished."""
-    if not os.path.exists(clean_csv):
-        raise FileNotFoundError(f"Clean data missing: {clean_csv}")
-
-    print(f"\nAnalyzing whales for: {m['name']}")
-
-    out_df = score_frame(m, pd.read_csv(clean_csv))
-
-    print("\nSaving results...")
-    tmp_csv = f"{out_csv}.tmp"
-    out_df.to_csv(tmp_csv, index=False)
-    os.replace(tmp_csv, out_csv)
-    print(f"Saved {len(out_df)} whale row(s) to {out_csv}")
-    return out_df
-
-
 def check_correct_outcome(df, correct_outcome, name):
     """markets.json's correct_outcome must agree with the clean file's own
     win_status (set from Gamma's resolution when the raw CSV was built).
@@ -320,12 +248,3 @@ def check_correct_outcome(df, correct_outcome, name):
         raise ValueError(f"markets.json says correct_outcome={correct_outcome!r} for {name!r}, but the clean file's "
                          f"win_status marks {sorted(winners)} as WIN and {losers} as LOSS; fix markets.json "
                          f"before scoring (the whales would be picked from the losing side)")
-
-if __name__ == "__main__":
-    # python3 -m pipeline.scrape_insiders iran          first market whose name/slug contains "iran"
-    # python3 -m pipeline.scrape_insiders --name fired   exactly the entry named "fired"
-    if len(sys.argv) > 2 and sys.argv[1] == "--name":
-        main(name=sys.argv[2])
-    else:
-        kw = sys.argv[1] if len(sys.argv) > 1 else None
-        main(keyword=kw)

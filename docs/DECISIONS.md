@@ -72,7 +72,6 @@ Why Rigged Outcomes is built the way it is: one row per decision that still hold
 | `wallets.score` runs in the background: it waits for any job of another kind ready for its lane or the heavy slot and gives way at its next checkpoint | An add lands in its usual 15–50 s whatever is being scored (600 whales take about 53 minutes) |
 | Wake-ups are signed, and a firewall rule denies the rest | Junk traffic never invokes the function |
 | A 30-day ledger slows, then stops, work at 50%, 65% and 80% of the allowance | Going over pauses the Vercel project for 30 days |
-| `scripts/watchlist-mac.sh` runs the daily lists on a Mac | For days Google News or Polymarket refuse Vercel |
 | The daily run's deadline is 23:00 | Open now may wait all day for a busy model |
 
 ## Tried and rejected

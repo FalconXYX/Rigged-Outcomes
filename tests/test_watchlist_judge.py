@@ -11,22 +11,18 @@ the after: / before: operators, what the model sees of a market (no trading
 numbers; its end date and when it closed; a date-only stamp as a date), the
 two searches merged (odds and betting headlines out, on-topic ones, at most
 12, oldest first: the first search's earliest and the nearest the close, so
-old news and the first report of the answer both show), normalising its answer, the sort order, the cache and
-the one more check of a check that found no report, a market whose news
-search fails being left for the next run, a busy model's long pause after
-three busy answers (one a run, within the budget; still busy after it, the
-model is down), "settled late" decided in code, and the closed-check-6
+old news and the first report of the answer both show), normalising its answer, the sort order, the one
+more check of a check that found no report, "settled late" decided in code, and the closed-check-6
 prompt and settle(): a named group and one moment make a case, surprise and
 public signs only rank, and the main page's 7 cases pass.
 """
 import json
 import os
-import sqlite3
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from watchlist import judge, kinds, news, store  # noqa: E402
+from watchlist import judge, kinds, news  # noqa: E402
 from watchlist.common import DAY, to_epoch  # noqa: E402
 
 RSS = """<?xml version="1.0"?><rss><channel>
@@ -197,6 +193,19 @@ def test_settle_needs_a_named_group_and_one_moment_only():
         assert judge.settle(_featured_check(q))["verdict"] == "potential case", q
 
 
+def _found(m, q):
+    """The headlines a check reads, as closed.news makes them: both searches (judge.searches), merged."""
+    return judge.merge_headlines(m, q, [news.search(sq, after=a, before=b) for sq, a, b in judge.searches(m, q)])
+
+
+def _check(m, client):
+    """A check as the daily run's steps make it (closed.query, closed.news, closed.judge), settled."""
+    q = judge.write_queries([m], client)[judge.short_id(m)]
+    h = _found(m, q)
+    got, model = judge._ask(client, judge.JUDGE_PROMPT, [judge.card(m, h)], judge.CHECK_SCHEMA, "checks")
+    return judge.settle(dict(judge.normalise(got[judge.short_id(m)]), query=q, headlines=h, model=model, tries=1))
+
+
 def test_news_windows_and_the_two_searches():
     late = dict(MARKET, endDate="2026-10-05T00:00:00Z", closedTime="2026-11-12T00:00:00Z")   # settled weeks later
     end, closed = to_epoch("2026-10-05T00:00:00Z"), to_epoch("2026-11-12T00:00:00Z")
@@ -234,7 +243,7 @@ def test_both_searches_merged_the_earliest_and_the_nearest_the_close():
     orig = news.search
     news.search = search
     try:
-        got = judge._check_news(huang, "Jensen Huang Nvidia CEO", lambda s: None)
+        got = _found(huang, "Jensen Huang Nvidia CEO")
     finally:
         news.search = orig
     assert calls == ["Jensen Huang Nvidia CEO", "Jensen Huang rejoin NVIDIA"]
@@ -288,7 +297,7 @@ def test_the_model_reads_the_first_report_old_news_and_near_the_close():
         orig, got = news.search, iter(searches)
         news.search = lambda q, after=None, before=None, limit=15: list(next(got))
         try:
-            return judge.check_markets([market], _conn(), FirstReportReader(re.compile(answer)))[market["conditionId"]]
+            return _check(market, FirstReportReader(re.compile(answer)))
         finally:
             news.search = orig
     # old news: Acme named its chief on Nov 10, and the market closed Nov 25 under two days of coverage. The 12
@@ -411,7 +420,7 @@ def test_prompt_closed_check_6():
         "id", "what_happened", "public_at", "surprise", "who_knew_first", "public_signals", "verdict", "reason"]
     assert judge.JUDGE_MODELS == ("gemini-3-flash-preview", "gemini-3.5-flash-lite")
     assert "{" not in p and "}" not in p                                        # the f-string left nothing unfilled
-    assert "search query" not in p                                              # FakeClient tells the prompts apart by it
+    assert "search query" not in p                                              # the fakes tell the prompts apart by it
 
 
 def test_the_summary_is_the_known_facts_with_no_date():
@@ -488,150 +497,17 @@ def test_the_models_words_are_capped_at_a_sentences_end():
     assert judge.whole_sentences("", 10) == "" and judge.whole_sentences("  a   b  ", 10) == "a b"
 
 
-class FakeClient:
-    def __init__(self, public_at="2026-11-05T20:12:04Z"):
-        self.prompts, self.public_at = [], public_at
-
-    def generate(self, prompt, schema=None):
-        self.prompts.append(prompt)
-        if "search query" in prompt:
-            return json.dumps({"queries": [{"id": "0xabc1234567", "query": "Banxico rate cut"}]}), "fake", {}
-        said = "Banxico cut by surprise." if self.public_at else "It resolved Yes; no report was found."
-        return json.dumps({"checks": [{"id": "0xabc1234567", "what_happened": said,
-                                       "public_at": self.public_at, "surprise": "yes",
-                                       "who_knew_first": "Banxico's board", "public_signals": "none",
-                                       "verdict": "potential case", "reason": "Few expected it."}]}), "fake", {}
-
-
-def _conn():
-    conn = sqlite3.connect(":memory:", check_same_thread=False)
-    conn.executescript(store.SCHEMA)
-    return conn
-
-
-def test_check_markets_and_cache():
-    conn = _conn()
-    seen = []
-    orig = news.search
-    news.search = lambda q, after=None, before=None, limit=15: (seen.append((q, after, before)) or news.parse(RSS))
-    try:
-        client = FakeClient()
-        out = judge.check_markets([MARKET], conn, client)
-        c = out[MARKET["conditionId"]]
-        assert c["verdict"] == "potential case" and c["query"] == "Banxico rate cut" and len(c["headlines"]) == 2
-        assert c["tries"] == 1
-        # two searches: the model's query over the news window, the question's words around the close
-        assert [(q, (a, b)) for q, a, b in seen] == [("Banxico rate cut", judge.news_window(MARKET)),
-                                                     (judge.question_query(MARKET), judge.close_window(MARKET))]
-        assert "Mexico Unexpectedly Cuts Key Rate" in client.prompts[1] and "203129" not in client.prompts[1]
-        n = len(client.prompts)
-        assert judge.check_markets([MARKET], conn, client)[MARKET["conditionId"]]["reason"] == "Few expected it."
-        assert len(client.prompts) == n and len(seen) == 2                    # cached: no new calls, no search
-
-        def fail(*a, **k):
-            raise news.NewsError("news search: HTTP 503")
-        news.search = fail
-        other = dict(MARKET, conditionId="0xdef000000000aaaa")
-        assert judge.check_markets([other], conn, client) == {}             # tried again next run
-        assert store.get_closed_check(conn, other["conditionId"], judge.PROMPT_VERSION) is None
-    finally:
-        news.search = orig
-
-
 def test_a_check_that_found_no_report_is_made_once_more_on_the_next_run():
-    conn = _conn()
-    seen = []
-    orig = news.search
-    news.search = lambda q, after=None, before=None, limit=15: (seen.append(q) or news.parse(RSS))
-    try:
-        quiet = FakeClient(public_at="")                                     # this run: no report found
-        first = judge.check_markets([MARKET], conn, quiet)[MARKET["conditionId"]]
-        assert first["verdict"] == "weak" and first["tries"] == 1 and judge.no_report(first)
-        assert judge.needs_check(store.get_closed_check(conn, MARKET["conditionId"], judge.PROMPT_VERSION))
-        # the next run searches and judges it once more; the news has caught up
-        found = FakeClient()
-        again = judge.check_markets([MARKET], conn, found)[MARKET["conditionId"]]
-        assert again["verdict"] == "potential case" and again["tries"] == 2 and len(seen) == 4
-        # and never again: a second "no report" is final too
-        conn2 = _conn()
-        judge.check_markets([MARKET], conn2, FakeClient(public_at=""))
-        judge.check_markets([MARKET], conn2, FakeClient(public_at=""))
-        stored = store.get_closed_check(conn2, MARKET["conditionId"], judge.PROMPT_VERSION)
-        assert stored["tries"] == 2 and not judge.needs_check(stored)
-        n = len(seen)
-        assert judge.check_markets([MARKET], conn2, FakeClient())[MARKET["conditionId"]]["verdict"] == "weak"
-        assert len(seen) == n                                                # no third search
-        # a check with a report is never made again; a cached check stands when its one more check fails
-        assert not judge.needs_check(again) and judge.needs_check(None)
-        assert not judge.needs_check({"public_at": "2026-11-05T20:12:04Z", "what_happened": "It happened.",
-                                      "tries": 1})
-        conn3 = _conn()
-        judge.check_markets([MARKET], conn3, FakeClient(public_at=""))
-
-        def fail(*a, **k):
-            raise news.NewsError("news search: HTTP 404")
-        news.search = fail
-        assert judge.check_markets([MARKET], conn3, FakeClient())[MARKET["conditionId"]]["tries"] == 1
-    finally:
-        news.search = orig
+    said = {"what_happened": "It resolved Yes; no report was found.", "public_at": "", "surprise": "yes",
+            "who_knew_first": "Banxico's board", "public_signals": "none", "verdict": "potential case",
+            "reason": "Few expected it."}
+    first = judge.settle(dict(judge.normalise(said), tries=1))               # this run: no report found
+    assert first["verdict"] == "weak" and judge.no_report(first) and judge.needs_check(first)
+    assert not judge.needs_check(dict(first, tries=2))                     # a second "no report" is final
+    # a check with a report is never made again
+    assert judge.needs_check(None)
+    assert not judge.needs_check({"public_at": "2026-11-05T20:12:04Z", "what_happened": "It happened.", "tries": 1})
     assert judge.tries(None) == 0 and judge.tries({"verdict": "weak"}) == 1 and judge.tries({"tries": 2}) == 2
-
-
-class BusyJudge(FakeClient):
-    """FakeClient whose first `busy` judging requests answer 503 (writing the queries always works). clock: a
-    fake clock the run's sleeps move on (when given)."""
-
-    def __init__(self, busy, clock=None):
-        super().__init__()
-        self.busy_left, self.clock, self.slept = busy, clock, []
-
-    def generate(self, prompt, schema=None):
-        if "search query" not in prompt and self.busy_left:
-            self.busy_left -= 1
-            self.prompts.append(prompt)
-            raise judge.ai.GeminiError("fake: HTTP 503: high demand", status=503, model="fake")
-        return super().generate(prompt, schema)
-
-    def sleep(self, s):
-        self.slept.append(s)
-        if self.clock is not None:
-            self.clock[0] += s
-
-
-def _judges(c):
-    return len([p for p in c.prompts if "search query" not in p])
-
-
-def test_a_busy_judge_pauses_long_after_three_busy_answers():
-    # 11 markets, 3 batches: the first batch's 3 tries are busy (30 s, then 90 s between them); the second
-    # batch's first wait stays short (30 s) and its second, after the 5th busy answer in a row, is a long pause;
-    # its answer resets the count
-    from watchlist.common import Budget
-    markets = [dict(MARKET, conditionId=f"0x{i:02d}c123456789ffff") for i in range(11)]
-    orig = news.search
-    news.search = lambda q, after=None, before=None, limit=15: news.parse(RSS)
-    try:
-        c = BusyJudge(5)
-        judge.check_markets(markets, _conn(), c, sleep=c.sleep)
-        assert c.slept[:3] == [30, 90, 30] and 300 <= c.slept[3] <= 600 and len(c.slept) == 4, c.slept
-        assert c.busy.streak == 0
-        # still busy after the long pause: the model is down for the run, and nothing more is asked
-        c = BusyJudge(100)
-        assert judge.check_markets(markets, _conn(), c, sleep=c.sleep) == {}
-        assert c.slept[:3] == [30, 90, 30] and 300 <= c.slept[3] <= 600 and len(c.slept) == 4, c.slept
-        assert _judges(c) == 6
-        # one long pause a run: the next day's judging, busy again, is down at the wait that would be the second
-        assert judge.check_markets(markets, _conn(), c, sleep=c.sleep) == {}
-        assert len(c.slept) == 5 and c.slept[4] == 30 and _judges(c) == 8, c.slept
-        # on a 200-second budget the long pause ends at the budget, and nothing is asked after it
-        clock = [0.0]
-        b = Budget(200, clock=lambda: clock[0])
-        c = BusyJudge(100, clock)
-        assert judge.check_markets(markets, _conn(), c, budget=b, sleep=c.sleep) == {}
-        assert c.slept == [30, 90, 30, 50] and clock[0] == 200, (c.slept, clock)
-        assert _judges(c) == 5
-    finally:
-        news.search = orig
 
 
 def test_headlines_leave_out_odds():
@@ -643,7 +519,7 @@ def test_headlines_leave_out_odds():
               "published": "2026-11-05T12:00:00Z"}]
     news.search = lambda q, after=None, before=None, limit=15: list(found)
     try:
-        got = [h["title"] for h in judge._check_news(MARKET, "Banxico rate cut", lambda s: None)]
+        got = [h["title"] for h in _found(MARKET, "Banxico rate cut")]
     finally:
         news.search = orig
     # oldest first; a bare percentage is part of what happened, odds and betting sites are not, nor a percentage chance

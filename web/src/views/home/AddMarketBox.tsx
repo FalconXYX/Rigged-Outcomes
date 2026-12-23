@@ -4,6 +4,7 @@ import { announce } from "../../lib/announce";
 import { bareSlug, useIndex } from "../../lib/data";
 import { smartQuotes } from "../../lib/format";
 import { AddToMain, WatchControl, notePasted } from "../watchlist/controls";
+import { ResolvedChip } from "../Home";
 import "../watchlist.css";
 
 // The box under "+ Add a market" (components/AddMarket.tsx): a Polymarket link pasted (or typed, then Look up) is
@@ -21,22 +22,16 @@ const STATE_WORDS: Record<Exclude<LinkMarket["state"], "resolved">, string> = {
   void: "Resolved 50-50",
 };
 
-/** "● Resolved · Yes" as the market cards show it (Home's ResolvedChip), or the market's state in words. */
+/** "● Resolved · Yes" as the market cards show it, or the market's state in words. */
 function MarketState({ m }: { m: LinkMarket }) {
-  if (m.state === "resolved" && m.winner)
-    return (
-      <span className="resolved" data-outcome={m.winner.toLowerCase()}>
-        <span className="key-dot" aria-hidden />
-        Resolved · <b>{m.winner}</b>
-      </span>
-    );
+  if (m.state === "resolved" && m.winner) return <ResolvedChip outcome={m.winner} />;
   return <span className="am-state">{m.state === "resolved" ? "Resolved" : STATE_WORDS[m.state]}</span>;
 }
 
 /** What the API's refusal of a lookup reads; no answer at all reads as a lookup to try again. */
 const lookupWords = (code: string, words: string) => (OFFLINE.has(code) ? "Couldn't look that link up. Try again." : words);
 
-function Action({ m }: { m: LinkMarket }) {
+function Action({ m, onResolved }: { m: LinkMarket; onResolved: () => void }) {
   const index = useIndex();
   const onMain = m.main ?? index.data?.markets.find((e) => bareSlug(e.slug) === m.slug)?.name ?? null;
   if (onMain || m.state === "resolved")
@@ -48,13 +43,13 @@ function Action({ m }: { m: LinkMarket }) {
   if (m.state === "open" || m.state === "closed")
     return (
       <div className="am-act">
-        <WatchControl card={{ id: m.story }} />
+        <WatchControl card={{ id: m.story }} onResolved={onResolved} />
       </div>
     );
   return null;
 }
 
-type Found = { got: LinkLookup; chosen: string | null };
+type Found = { got: LinkLookup; chosen: string | null; link: string };
 
 export default function AddMarketBox({ onClose }: { onClose: () => void }) {
   const [text, setText] = useState("");
@@ -91,9 +86,21 @@ export default function AddMarketBox({ onClose }: { onClose: () => void }) {
     r.data.markets.forEach(notePasted);
     const only = r.data.markets.length === 1 ? r.data.markets[0].slug : null;
     const chosen = r.data.pick ?? only;
-    setFound({ got: r.data, chosen });
+    setFound({ got: r.data, chosen, link });
     const pick = r.data.markets.find((m) => m.slug === chosen);
     announce(pick ? `Found: ${pick.question}` : `${r.data.markets.length} markets at this link. Pick one.`);
+  };
+
+  // Watch refused the chosen market as closed with a winner since it was looked up: look the link up again, past
+  // the API's minute-old copy (fresh), so Add replaces Watch on the same market. No answer: Watch's words stay.
+  const lookAgain = async () => {
+    const f = found;
+    if (!f) return;
+    const n = ++asked.current;
+    const r = await apiRead<LinkLookup>(`/api/lookup?link=${encodeURIComponent(f.link)}&fresh=1`);
+    if (n !== asked.current || !r.ok || !r.data || !Array.isArray(r.data.markets)) return;
+    r.data.markets.forEach(notePasted);
+    setFound((cur) => (cur ? { ...cur, got: r.data } : cur)); // keeps a pick made meanwhile
   };
 
   const many = found && found.got.markets.length > 1 ? found.got.markets : null;
@@ -181,7 +188,7 @@ export default function AddMarketBox({ onClose }: { onClose: () => void }) {
           <div className="am-meta label">
             <MarketState m={chosen} />
           </div>
-          <Action key={chosen.slug} m={chosen} />
+          <Action key={chosen.slug} m={chosen} onResolved={() => void lookAgain()} />
         </div>
       )}
     </div>

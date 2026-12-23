@@ -81,6 +81,8 @@ const PRUNE_MARKET = "market:prune-check";
 /** Watched stories the suite leaves off Open now, which --prune finds 40 and 400 days old (test/run.mjs back-dates them). */
 const PRUNE_WATCH = "prune watch";
 const PRUNE_WATCH_YEAR = "prune watch year";
+/** A pasted market's watch (test/gamma.mjs's open market prune-open-m), which --prune finds 400 days old and still on. */
+const PRUNE_LINK_WATCH = "link:prune-open-m";
 const PRUNE_LIVE_VERSION = "0".repeat(31) + "1";
 const PRUNE_ORPHAN = "0".repeat(31) + "2";
 const CID_PREFIX = crypto.randomUUID().replace(/-/g, "");
@@ -436,7 +438,7 @@ async function suite() {
     check("add: job/work lists it at once, with no page name (the job makes one from the slug)", work.body?.requests?.some((x) => x.condition_id === c1 && x.status === "approved" && x.name === null), work.body?.requests);
     expect("add: there is no approve or decline step", await call("POST", `/api/admin/requests/${c1}`, { auth: JOB, body: { action: "approve", name: "page-name" } }), 404, "not_found");
 
-    const fail = await call("POST", "/api/job/done", { auth: JOB, body: { requests: [{ condition_id: c1, status: "failed", name: null, note: "too many trades to add automatically" }] } });
+    const fail = await call("POST", "/api/job/done", { auth: JOB, body: { requests: [{ condition_id: c1, status: "failed", name: "old-page-name", note: "too many trades to add automatically" }] } });
     expect("add: the job reports a failure (204)", fail, 204);
     const pub = await call("GET", `/api/request?cid=${c1}`);
     check("add: failed is recorded", pub.body?.request?.status === "failed" && pub.body.request.done_at > 0, pub.body);
@@ -445,7 +447,7 @@ async function suite() {
     check("add: a failed one is not handed to the job again", !before.body?.requests?.some((x) => x.condition_id === c1));
     const retry = await call("POST", "/api/request", { visitor: "retry", body: { condition_id: c1, token: TOKEN } });
     // decided again now, on the Worker's clock (the suite's own, SUITE_AT; a job's report stamps done_at in real time)
-    check("add: a visitor can add a failed one again: approved once more (201)", retry.status === 201 && retry.body?.request?.status === "approved" && retry.body.request.done_at === null && retry.body.request.decided_at >= before.body?.now, retry.body);
+    check("add: a visitor can add a failed one again: approved once more (201), its old page name dropped", retry.status === 201 && retry.body?.request?.status === "approved" && retry.body.request.name === null && retry.body.request.done_at === null && retry.body.request.decided_at >= before.body?.now, retry.body);
     check("add: ...its old reason gone, and the job has it again", (await call("GET", "/api/job/status", { auth: JOB })).body?.requests?.find((x) => x.condition_id === c1)?.note === null && (await call("GET", "/api/job/work", { auth: JOB })).body?.requests?.some((x) => x.condition_id === c1));
     const usedRetry = await call("GET", "/api/request?cid=" + c1);
     check("add: ...and it reads as on its way", usedRetry.body?.request?.status === "approved", usedRetry.body);
@@ -689,6 +691,14 @@ async function links() {
   check("links: ...the link says so", (await look(ev(`${P}-many`))).body?.markets?.find((x) => x.slug === `${P}-many-b`)?.watching === true);
   check("links: the job reads it with the watchlist", (await call("GET", "/api/job/work", { auth: JOB })).body?.watched?.some((x) => x.story === story));
   expect("links: a market Polymarket doesn't have can't be watched", await at("/api/watch", { method: "POST", body: { story: `link:${P}-nothing-m`, token: TOKEN } }), 404, "unknown_link");
+  expect("links: a market already resolved can't be watched (Add takes it)", await at("/api/watch", { method: "POST", body: { story: `link:${P}-one-m`, token: TOKEN } }), 409, "resolved");
+  expect("links: ...nor one resolved 50-50", await at("/api/watch", { method: "POST", body: { story: `link:${P}-many-v`, token: TOKEN } }), 409, "void");
+  // a pasted market's watch has Add's limit of 5 a visitor a day (Open now's cards keep the watch limit of 30)
+  const lw = (story) => at("/api/watch", { method: "POST", visitor: "lw", body: { story, token: TOKEN } });
+  const five = [];
+  for (const s of [PRUNE_LINK_WATCH, ...[0, 1, 2, 3].map((i) => `link:${P}-big-m${i}`)]) five.push((await lw(s)).status);
+  const sixth = await lw(`link:${P}-big-m4`);
+  check("links: 5 pasted watches a visitor fit, the 6th is 429 limit", five.every((x) => x === 200) && sixth.status === 429 && sixth.body?.error === "limit", [five, sixth.status, sixth.body]);
   const long = `link:${P}-${"x".repeat(240 - P.length)}`;
   check("links: a link story may run past 200 characters", long.length > 200 && (await at(`/api/watch?story=${encodeURIComponent(long)}`)).status === 200, long.length);
   const off = await at(`/api/watch?story=${encodeURIComponent(story)}`, { method: "DELETE", body: { token: TOKEN } });
@@ -773,7 +783,9 @@ async function queue() {
 
   // claiming
   expect("claim: a lane that isn't one is 400", await claim("gpu"), 400, "bad_request");
+  const mainWakes = (await wakesFor("main")).length;
   expect("claim: a call with less time than any job needs gets nothing (204)", await claim("main", 40), 204);
+  check("claim: ...and wakes its lane once, for a fresh call with the time", (await wokeAtLeast("main", mainWakes + 2)).length === mainWakes + 1);
   expect("claim: a call's last report (left_s 0) gets nothing (204)", await claim("main", 0), 204);
   expect("claim: left_s below 0 is 400", await claim("main", -1), 400, "bad_request");
   let c = await claim("main");
@@ -913,7 +925,8 @@ async function queue() {
   check("add: the run's graph", ar?.run?.state === "queued" && ar.jobs.map((j) => j.kind).sort().join() === "add.export,add.fetch" && ar.run.deadline === ar.run.created_at + 129600, ar);
   check("add: the add lane is woken at once", (await wokeAtLeast("add", nAdd + 1)).length === nAdd + 1);
   const fetchJob = (await claim("add")).body?.job;
-  check("claim: add.fetch", fetchJob?.kind === "add.fetch" && fetchJob.run_kind === "add" && fetchJob.run_id === row?.run_id, fetchJob);
+  check("claim: add.fetch, with the request's slug and winner", fetchJob?.kind === "add.fetch" && fetchJob.run_kind === "add" && fetchJob.run_id === row?.run_id &&
+    fetchJob.input?.slug === pick.slug && fetchJob.input.winner === pick.winner, fetchJob);
   expect("complete: a child of a kind not in the contract is 400", await complete(fetchJob, "done", { children: [{ kind: "add.nothing", part: "0" }] }), 400, "bad_request");
   const spawned = await complete(fetchJob, "done", { children: [0, 1].map((i) => ({ kind: "add.whales", part: String(i), input: { wallets: [`0x${i}`] } })) });
   check("complete: done, with two whale batches", spawned.body?.state === "done", spawned);
@@ -1489,6 +1502,7 @@ async function pruneOnly() {
   const watching = async (story) => (await call("GET", `/api/watch?story=${encodeURIComponent(story)}`)).body?.watching;
   check("prune: a watched story off Open now for 40 days stays", (await watching(PRUNE_WATCH)) === true);
   check("prune: ...and goes after a year", (await watching(PRUNE_WATCH_YEAR)) === false);
+  check("prune: ...but a pasted market's watch stays after a year (it waits for its result)", (await watching(PRUNE_LINK_WATCH)) === true);
   await call("POST", "/api/dev/clock", { auth: JOB, body: { now: null } });
 }
 

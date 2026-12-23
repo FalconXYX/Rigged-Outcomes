@@ -1,5 +1,5 @@
 // npm run unit: the Worker's pure pieces, in a second and with no Worker running: the wake-up signature (the
-// contract's test vector), the wake-up back-off, the error retry waits, the budget levels, Toronto time across a
+// contract's test vector), the error retry waits, the budget levels, Toronto time across a
 // change of clocks, the daily limits' day, where wake-ups may go, and a pasted Polymarket link read. src/ is bundled with the esbuild that
 // comes with wrangler. Exits 1 on any failed check.
 
@@ -9,11 +9,11 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const entry = `
-export { sign, wakeHeader, backoff, stepUrl } from "./src/wake";
+export { sign, wakeHeader, stepUrl } from "./src/wake";
 export { levelOf, readBudget, blockedText, capsOf } from "./src/ledger";
 export { retryDelay } from "./src/queue";
 export { limitDay, daysBefore } from "./src/lib";
-export { CONTRACT, toronto, torontoAt, dayBefore, hhmm } from "./src/contract";
+export { CONTRACT, toronto, torontoAt, hhmm } from "./src/contract";
 export { parseLink, linkSlug, linkStory, winnerOf, stateOf, gammaTime, isoUtc, readMarket } from "./src/polymarket";
 `;
 const out = await build({ stdin: { contents: entry, resolveDir: ROOT, loader: "ts" }, bundle: true, format: "esm", platform: "neutral", write: false });
@@ -35,11 +35,6 @@ check("wake: the contract's test vector", sig === "20ef9719fc110b70bbb7dd2f327e5
 const header = await m.wakeHeader("test-wake-secret", "news", 1795078800, "0123456789abcdef");
 check("wake: the header is v1,<ts>,<lane>,<nonce>,<sig>", /^v1,1795078800,news,0123456789abcdef,[0-9a-f]{64}$/.test(header), header);
 check("wake: another lane signs differently", header.split(",")[4] !== sig);
-
-// back-off: 0, then 60 × 2^(n−1) up to an hour
-check("backoff: nothing unanswered waits 0", m.backoff(0) === 0);
-check("backoff: 1, 2, 3 unanswered wait 60, 120, 240 s", m.backoff(1) === 60 && m.backoff(2) === 120 && m.backoff(3) === 240);
-check("backoff: at most an hour", m.backoff(7) === 3600 && m.backoff(40) === 3600, [m.backoff(7), m.backoff(40)]);
 
 // an error's retry: min(30 × 2^(attempt−1), 1800) plus 0..15 s
 const waits = (a) => Array.from({ length: 200 }, () => m.retryDelay(a));
@@ -73,7 +68,7 @@ const at = m.toronto(utc("2026-11-20T04:59:00Z"));
 check("toronto: 04:59 UTC is still the day before, 23:59", at.day === "2026-11-19" && at.minutes === 23 * 60 + 59, at);
 check("toronto: midnight Toronto starts the day", m.toronto(utc("2026-11-20T05:00:00Z")).day === "2026-11-20");
 check("toronto: a Toronto day that is a UTC day later", m.toronto(utc("2027-07-01T03:30:00Z")).day === "2027-06-30");
-check("days: the day before, across a month", m.dayBefore("2026-12-01") === "2026-11-30" && m.daysBefore("2027-03-01", 29) === "2027-01-31");
+check("days: the day before, across a month", m.daysBefore("2026-12-01", 1) === "2026-11-30" && m.daysBefore("2027-03-01", 29) === "2027-01-31");
 check("days: hh:mm", m.hhmm("04:00") === 240 && m.hhmm("12:00") === 720);
 
 // the daily limits count per Toronto day (X-Test-Day stands in only with DEV=on)

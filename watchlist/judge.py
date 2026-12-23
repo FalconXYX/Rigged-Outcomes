@@ -36,7 +36,10 @@ settles a market a few hours after the news, which is normal. Whether a
 market settled late, long after its answer was public, is decided here in
 code (settled_late), never by the model.
 
-    check_markets(markets, conn, client=None) -> {condition_id: check}
+The daily run makes the checks in steps (watchlist.steps: closed.query,
+closed.news, closed.judge) from this module's parts: write_queries,
+searches and merge_headlines, card, JUDGE_PROMPT with CHECK_SCHEMA, and
+normalise.
 
 A check is {"query", "headlines", "what_happened", "public_at", "surprise",
 "who_knew_first", "public_signals", "verdict", "reason", "model", "tries"}
@@ -46,24 +49,14 @@ publishes: what_happened a short sentence of facts with no date, never what
 the headlines did not show, and each field within its cap, cut only at a
 sentence's end (normalise, 2026-12-04). A check that found no
 report of the resolution is searched and judged once more on the next run
-(needs_check: RECHECKS); any other check is final. A market whose news or
-judgement failed is left out of the answer (and tried again next run). A
-news search that failed for a moment (a network error, a 429, a 5xx) is
-asked once more; a busy model up to JUDGE_TRIES times (not a refused
-request, nor a client with every model gone or its day spent), with one
-5-10 minute pause a run once it was busy ai.BUSY_STREAK times in a row:
-still busy after it, or busy again later, it is down. Once NEWS_DOWN_AFTER
-markets in a row found no news, or JUDGE_DOWN_AFTER batches in a row got no
-judgement, the rest are not asked this run, and once the run's time budget
-is spent no news search or model request starts.
+(needs_check: RECHECKS); any other check is final.
 """
 import json
 import re
-import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from watchlist import ai, filters, kinds, news, problems, store
+from watchlist import ai, filters, kinds
 from watchlist.common import DAY, iso, log, to_epoch
 
 PACIFIC = ZoneInfo("America/Los_Angeles")   # Google News stamps a report dated but not timed at midnight here
@@ -78,11 +71,7 @@ PROMPT_VERSION = "closed-check-6"
 # is busy. Not gemini-3.8-flash: its free tier allows 20 requests a day and it is often "high demand" (503).
 JUDGE_MODELS = ("gemini-3-flash-preview", "gemini-3.5-flash-lite")
 JUDGE_RETRIES = 1       # a busy model hands over at once instead of backing off for minutes
-BUSY_WAIT = 30          # seconds before asking again when every model was busy (then 3 times that)
-JUDGE_TRIES = 3         # tries of one batch while every model is busy
-JUDGE_DOWN_AFTER = 3    # batches in a row that got no judgement: the model is down for this run
 NEWS_RETRY_WAIT = 5     # seconds before a news search that failed for a moment is asked again
-NEWS_DOWN_AFTER = 10    # markets in a row whose news search failed: the news is down for this run
 QUERY_BATCH = 25
 JUDGE_BATCH = 5
 NEWS_BEFORE_DAYS = 21     # the first search: the model's query, from three weeks before the end date or close ...
@@ -229,7 +218,7 @@ def card(market, headlines=None):
     settled it (closed_utc), plus its headlines oldest first, a date-only stamp shown as a date. Nothing from
     trading."""
     ev = filters.event_of(market)
-    win = filters.winning_outcome(market)
+    win = filters.paid_out(market)
     out = {
         "id": short_id(market),
         "question": market.get("question"),
@@ -575,11 +564,9 @@ def merge_headlines(market, query, found):
 def _ask(client, prompt, items, schema, key):
     text, model, _ = client.generate(prompt + json.dumps(items, ensure_ascii=False, indent=1), schema=schema)
     answer = ai.parse_json(text)
+    if not isinstance(answer, dict):                    # a list or a bare value: a bad answer, as not JSON is
+        raise ValueError("not a JSON object")
     return {str(x.get("id")): x for x in (answer.get(key) or []) if isinstance(x, dict)}, model
-
-
-def _spent(budget):
-    return budget is not None and budget.expired()
 
 
 def _all_spent(client):
@@ -588,16 +575,13 @@ def _all_spent(client):
     return bool(models) and models <= set(getattr(client, "skip", None) or ())
 
 
-def write_queries(markets, client, budget=None):
+def write_queries(markets, client):
     """{short id: query}, one model call per QUERY_BATCH markets; the
-    question itself stands in when the model gives none (or the run's time
-    budget is spent)."""
+    question itself stands in when the model gives none."""
     out = {}
     for i in range(0, len(markets), QUERY_BATCH):
         batch = markets[i:i + QUERY_BATCH]
         try:
-            if _spent(budget):
-                raise ValueError("the run's time budget is spent")
             got, _ = _ask(client, QUERY_PROMPT, [card(m) for m in batch], QUERY_SCHEMA, "queries")
         except (ai.GeminiError, ValueError) as e:
             log(f"  ! news queries: {e}")
@@ -607,117 +591,3 @@ def write_queries(markets, client, budget=None):
             out[short_id(m)] = q or fallback_query(m)
     return out
 
-
-def _search(m, q, after, before, sleep):
-    """One search's headlines as found, asked once more after NEWS_RETRY_WAIT when it failed for a moment."""
-    try:
-        return news.search(q, after=after, before=before)
-    except news.NewsError as e:
-        if not getattr(e, "transient", False):
-            raise
-        log(f"  ! {m.get('question')}: {e}; asking again in {NEWS_RETRY_WAIT} s")
-        sleep(NEWS_RETRY_WAIT)
-        return news.search(q, after=after, before=before)
-
-
-def _check_news(m, q, sleep):
-    """Both searches of a check (searches), each asked once more when it failed for a moment, merged; a search
-    that still fails raises news.NewsError (the market is left for the next run)."""
-    return merge_headlines(m, q, [_search(m, sq, a, b, sleep) for sq, a, b in searches(m, q)])
-
-
-def check_markets(markets, conn, client=None, budget=None, sleep=time.sleep):
-    """{condition_id: check} for the markets (the module docstring): a cached check as it is, unless it found no
-    report and is due its one more search and judgement (needs_check), when a new check replaces it (the cached
-    one stands when the new one fails). budget: the run's time (a common.Budget, or None): once it is spent no
-    news search or model request starts, and the markets not reached are left out of the answer, as when their
-    news or judgement fails."""
-    conn = conn or store.default_conn()
-    out, todo, made = {}, [], {}
-    for m in markets:
-        cached = store.get_closed_check(conn, m["conditionId"], PROMPT_VERSION)
-        if cached:
-            out[m["conditionId"]] = settle(cached)
-        if needs_check(cached):
-            todo.append(m)
-            made[m["conditionId"]] = tries(cached)
-    if not todo:
-        return out
-    queries = write_queries(todo, client or ai.Client(), budget)
-    judge_client = client or ai.Client(models=JUDGE_MODELS, retries=JUDGE_RETRIES)
-    busy = ai.busy_of(judge_client)
-    found, failed = [], 0
-    for n, m in enumerate(todo):
-        if _spent(budget) or failed >= NEWS_DOWN_AFTER:
-            log(f"  ! news: {len(todo) - n} market(s) not searched this run ("
-                + ("the run's time budget is spent)" if _spent(budget) else
-                   f"{failed} searches in a row failed: the news is down)"))
-            break
-        q = queries[short_id(m)]
-        try:
-            found.append((m, q, _check_news(m, q, sleep)))
-            failed = 0
-        except news.NewsError as e:
-            failed += 1
-            log(f"  ! {m.get('question')}: {e}")
-    down, refused, rejected, still_busy = 0, False, False, False
-    for i in range(0, len(found), JUDGE_BATCH):
-        if _spent(budget) or down >= JUDGE_DOWN_AFTER or still_busy:
-            log(f"  ! judging: {len(found) - i} market(s) not judged this run ("
-                + ("the run's time budget is spent)" if _spent(budget) else
-                   "still busy after a long pause: the model is down)" if still_busy else
-                   f"{down} batches in a row got no judgement: the model is down)"))
-            break
-        batch = found[i:i + JUDGE_BATCH]
-        got, paused = None, False
-        for attempt in range(JUDGE_TRIES):       # the free models are often busy for a moment
-            if attempt and _spent(budget):
-                break
-            try:
-                got, model = _ask(judge_client, JUDGE_PROMPT, [card(m, h) for m, _, h in batch], CHECK_SCHEMA,
-                                  "checks")
-                busy.note(False)
-                break
-            except (ai.GeminiError, ValueError) as e:
-                log(f"  ! judging {len(batch)} markets{' (again)' if attempt else ''}: {e}")
-                if getattr(e, "status", None) in (401, 403) or getattr(e, "config", False):
-                    if not refused:
-                        problems.note(f"the closed list's judge: the Gemini key was refused ({e})", problems.CONFIG)
-                    refused = True
-                    break                        # the key itself: asking again will not help
-                if getattr(e, "refused", False):
-                    if not rejected:
-                        problems.note(f"the closed list's judge: the model refused the request ({e}); the code "
-                                      f"must change it", problems.CRASH)
-                    rejected = True
-                    break                        # the same request is refused the same way
-                if _all_spent(judge_client):
-                    break                        # every model gone or its day's quota spent: no wait brings one
-                busy.note(ai.is_busy(e))
-                if paused and ai.is_busy(e):
-                    still_busy = True            # still busy after the long pause: down for this run
-                    break
-                if attempt + 1 < JUDGE_TRIES:    # one long pause a run once busy BUSY_STREAK times in a row
-                    pause, long_ = busy.wait(BUSY_WAIT * (1 if attempt == 0 else 3),
-                                             budget.left() if budget is not None else None, attempt + 1)
-                    if long_ and busy.pauses > 1:
-                        still_busy = True        # busy again after the run's long pause: down for this run
-                        break
-                    if long_:
-                        log(f"  judging: the model was busy {busy.streak} times in a row; a pause of "
-                            f"{pause / 60:.0f} min")
-                    paused = long_
-                    sleep(pause)
-        if got is None:
-            down += 1
-            continue
-        down = 0
-        for m, q, h in batch:
-            c = normalise(got.get(short_id(m)) or {})
-            if c is None:
-                log(f"  ! no usable judgement for {m.get('question')}")
-                continue
-            c.update(query=q, headlines=h, model=model, tries=made[m["conditionId"]] + 1)
-            store.save_closed_check(conn, m["conditionId"], PROMPT_VERSION, c)     # as the model said it
-            out[m["conditionId"]] = settle(c)
-    return out

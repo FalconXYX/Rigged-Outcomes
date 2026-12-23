@@ -4,9 +4,9 @@ Target: a financial platform page (FT, Koyfin, Stripe's finance pages), not a da
 typographic, hairline-ruled, numbers aligned, color scarce and meaningful. In one line: **hairlines not shadows,
 2–4px corners not pills, ink text on neutral surfaces, a hue only as a small key mark.** Tokens: `src/styles/tokens.css`.
 Shared classes: `src/styles/base.css` (type, `.card`, `.section-head`, `.eyebrow`/`.label`, `.tag`, `.table`,
-`.popover`, `.accent-rule`, `.key-dot`, `.section-icon`, `.meter`, `.rule-key`, `.meta-line`), `src/components/ui.css` +
+`.popover`, `.accent-rule`, `.key-dot`, `.rule-key`, `.meta-line`), `src/components/ui.css` +
 `ui.tsx` (`.stat-strip` + StatTile, Segmented, Switch, Select, Button, Toolbar + ToolbarGroup, Legend, Tooltip,
-`keyStyle`, `FONT_SANS`) and `src/components/shell.css` (header, footer, `.icon-btn`, `.chip` alias). Every view
+`keyStyle`, `FONT_SANS`) and `src/components/shell.css` (header, footer, `.icon-btn`). Every view
 follows this file.
 
 ## 1. Geometry, depth, spacing
@@ -51,7 +51,7 @@ the row wrap. Check 390px.
 ## 3. Color vocabulary — the complete list. Nothing else carries a hue.
 
 Surfaces are neutral: `--page` body · `--surface` cards, controls, header, strips · `--surface-2` insets, table
-head, row hover · `--surface-3` control hover, meter track. Text is ink: `--text` headings/values/active ·
+head, row hover · `--surface-3` control hover. Text is ink: `--text` headings/values/active ·
 `--text-2` body/labels · `--text-3` captions/eyebrows/resting icons. No `color-mix` of a hue into any surface,
 border or text. `--tint-*`, `--edge-*`, `--glow-*`, `--brand-tint*`, `--brand-ring`, `--brand-hairline`,
 `--key-mix-*`, `--raised` are retired: they now resolve to neutral/none so leftovers degrade, but delete them.
@@ -65,14 +65,12 @@ border or text. `--tint-*`, `--edge-*`, `--glow-*`, `--brand-tint*`, `--brand-ri
 | Stat key | `<StatTile color="var(--c-*)">` → `.stat.keyed` | 6px `.key-dot` before the label; value stays ink |
 | Legend key | `<Legend>` / `<LegendKey>` | the series mark on a neutral item; off = struck label, mark at 35% |
 | Status / category dot | `.key-dot` + inline `--key` | 6px circle; inside `.tag`, table cells, status text |
-| Heading icon | `.section-icon` + inline `--key` | a 16px line icon stroked in the key (default `--text-3`). **No square behind it.** |
-| Meter | `.meter > .meter-fill` + `--key`, `style={{width}}` | 4px track `--surface-3`, radius 0, fill in the key; the % is ink text beside it |
 | Keyed rule | `.rule-key` + `--key`; `.error-note` (red) | 2px left rule on a quote or note |
 | Hero title / 404 numeral | `.gradient-text` | `--brand-gradient` clipped to text. The only gradient in the app. |
 | Brand mark | `<BrandMark>` | the gradient tile, 22px, rx 4/32 — header and footer only |
 | Chart marks & washes | `--c-*`, `--wash-*` | the validated series palette, unchanged |
 
-**Per-view budget (chrome only; chart marks, legend keys and meter fills are exempt): ≤ 2 accent hues.**
+**Per-view budget (chrome only; chart marks and legend keys are exempt): ≤ 2 accent hues.**
 Home: none (hero gradient + `--accent`) · Timeline: `--c-whale`, `--c-crowd` stat keys · Traders: `--c-critical`
 (flagged keys, pull-quote rule), `--c-whale` · 404: gradient numeral. Dark mode: same rules,
 dark surfaces, hairlines one step lighter (`--border #2a2e36`); keys clear 3:1 on `--surface`.
@@ -85,8 +83,7 @@ dark surfaces, hairlines one step lighter (`--border #2a2e36`); keys clear 3:1 o
   style, `--text-2`, `<b>` ink 600, `svg` `--text-3`. `.tag.sentence` = 12px/500 sentence case, `padding: 2px 7px`
   (dates, "34,924 positions"). Key = a `.key-dot` inside. `a.tag`/`.tag.link` hover = ink border; `.tag.filled`
   = `--surface-2` only when the tag sits on `--surface-2`. The Resolved tag is `ResolvedChip` from `Home.tsx`
-  (`.resolved` in shell.css): a key dot + "Resolved · Yes", the dot's colour set by `data-outcome` — leave it. `.chip`/`.chip.raised`/`.chip.tinted`
-  are aliases of `.tag.sentence` for this round; rename to `.tag` on sight.
+  (`.resolved` in shell.css): a key dot + "Resolved · Yes", the dot's colour set by `data-outcome` — leave it.
 - **Stat strip** `.stat-strip` (alias `.stat-grid`) of `<StatTile>` cells: one ruled row with 1px grid lines
   (`gap: 1px; background: var(--border); border: 1px solid var(--border)`), radius 0; cells `--surface`,
   `padding: 10px 12px`; 2 columns under 900px (odd last cell spans), `--cols` (default 5) above — set
@@ -110,12 +107,12 @@ dark surfaces, hairlines one step lighter (`--border #2a2e36`); keys clear 3:1 o
 - **Switch** `.switch`: 28×16 track (`--border-strong`; on = `--accent`), 12px white thumb — the only pill.
 - **Select** `.select`: 2px, 1px `--border-strong`, `--surface`, 13px/500, `padding: 5px 26px 5px 9px`, `min-width: 0`.
 - **Button** `.btn`: 2px, 13px/500, `padding: 5px 10px`; `.btn-ghost` 1px `--border-strong` + `--surface` (hover `--surface-2`,
-  ink border); `.btn-solid` (= `.btn-brand`) ink fill 600, one per view; `<Button size="sm">` → `.btn-sm` 12px, `3px 8px`.
+  ink border); `.btn-solid` ink fill 600, one per view; `<Button size="sm">` → `.btn-sm` 12px, `3px 8px`.
 - **Legend** `.legend-item`: 12px/500, 2px, `padding: 2px 6px`; toggles carry a 1px `--border` (hover ink border +
   `--surface-2`), off = struck `--text-3` + mark at 35%. **Tooltip** `.tooltip`: `--surface`, 1px `--border-strong`,
   3px, `--shadow-pop`, `padding: 8px 10px`, 12px; `tip-title` 12px/600.
 - **Popover** `.popover`: same box as the tooltip, `padding: 10px 12px`, `min-width: 220px`, absolute, 2px below its
-  trigger; `.popover-row` = label + control. Trigger = `.icon-btn.sm` (28px), `.icon-btn.on` while open.
+  trigger. Trigger = `.icon-btn.sm` (28px), `.icon-btn.on` while open.
 - **Header** (`shell.css`): 52px, `<BrandMark>` + 14px/700 wordmark · section links 13px/500 running the full
   height, current = ink + 2px `--accent` underline on the header rule · 32px `.icon-btn`s. One hairline below.
 - **Footer**: one ruled strip, `margin-top: 32px`, `padding: 14px 0`, 12px `--text-3`, flex row wrap.
@@ -135,7 +132,7 @@ dark surfaces, hairlines one step lighter (`--border #2a2e36`); keys clear 3:1 o
   group's series; scrubber → `--accent` fill on `--border-strong`; Play → `.btn-ghost` / `.btn-solid`; `.tl-speed`
   overrides → default `.segmented`; `FONT` strings → `FONT_SANS`.
 - **Traders** (`traders.css`, `paint.ts`): eyebrow pill → `.eyebrow` + `.key-dot`; narrative card tint/border →
-  `.card` + `.rule-key`; chart-card gradient top bars → none; icon squares → `.section-icon`; `.tr-legend` pills →
+  `.card` + `.rule-key`; chart-card gradient top bars → none; icon squares → none; `.tr-legend` pills →
   default `.legend-item`; treemap "All whales" chip → `.tag`; `FONT_STACK` → `FONT_SANS`.
 
 ## 6. DON'T

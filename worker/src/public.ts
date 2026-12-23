@@ -217,8 +217,9 @@ export async function getWatch({ env, url }: Ctx): Promise<Response> {
 
 /**
  * Put an open card's market on the site's watchlist, for everyone, or a market pasted as a link (its story
- * "link:<market slug>", which Polymarket must have: the daily run sends it to the main page once it closes with a
- * result, watchlist.sync.story_markets). Already on it: nothing changes and no limit is spent.
+ * "link:<market slug>", which Polymarket must have, still without a result: the daily run sends it to the main page
+ * once it closes with one, watchlist.sync.story_markets; a resolved one is Add's, 409 resolved). Already on it:
+ * nothing changes and no limit is spent.
  */
 export async function watch({ req, env }: Ctx): Promise<Response> {
   const body = await readBody(req, BODY.visitor);
@@ -231,8 +232,14 @@ export async function watch({ req, env }: Ctx): Promise<Response> {
     if (!listed) fail(404, "unknown_story", "That market has left the open list.");
   }
   if (await onWatchlist(env, s).first()) return json({ watching: true });
-  if (pasted !== null && !(await fetchMarket(env, pasted))) fail(404, "unknown_link", "Polymarket has no market at that link.");
-  await quota(req, env, "watch", visitor);
+  if (pasted !== null) {
+    const m = await fetchMarket(env, pasted);
+    if (!m) fail(404, "unknown_link", "Polymarket has no market at that link.");
+    // a resolved market comes in only through Add and its own daily limit; a 50-50 one is never added
+    if (m.state === "resolved") fail(409, "resolved", "That market has closed with a winner: add it instead.");
+    if (m.state === "void") fail(409, "void", "That market has closed with no single winner.");
+  }
+  await quota(req, env, pasted !== null ? "link_watch" : "watch", visitor);
   await env.DB.prepare("INSERT OR IGNORE INTO watches (story, created_at) VALUES (?, ?)").bind(s, now()).run();
   return json({ watching: true });
 }
@@ -255,7 +262,7 @@ export async function unwatch({ req, env, url }: Ctx): Promise<Response> {
 
 // ---------- "Add to main page" ----------
 
-type RequestRow = { status: string; name: string | null; decided_at: number | null; done_at: number | null; note: string | null };
+type RequestRow = { status: string; name: string | null; decided_at: number | null; done_at: number | null; note: string | null; slug?: string; winner?: string };
 
 /** The note of an added market's request once it was taken off the main page (backend.site rm: blobs.deleteBlob). */
 const TAKEN_OFF = "taken off the main page";
@@ -267,7 +274,7 @@ const takenOff = (r: RequestRow) => r.status === "failed" && r.note === TAKEN_OF
  */
 const publicRequest = (r: RequestRow) => ({ status: takenOff(r) ? "removed" : r.status, name: r.name, decided_at: r.decided_at, done_at: r.done_at });
 
-const REQUEST_ROW = "SELECT status, name, decided_at, done_at, note FROM requests WHERE condition_id = ?";
+const REQUEST_ROW = "SELECT status, name, decided_at, done_at, note, slug, winner FROM requests WHERE condition_id = ?";
 
 /**
  * A closed market's state for a visitor's card, which open pages ask every 15 seconds while it is on its way.
@@ -339,7 +346,7 @@ export async function addRequest({ req, env, waitUntil, clock }: Ctx): Promise<R
   const [added] = await env.DB.batch([
     old
       ? env.DB.prepare(
-          `UPDATE requests SET status = 'approved', note = NULL, done_at = NULL, decided_at = ?2, run_id = ?4
+          `UPDATE requests SET status = 'approved', name = NULL, note = NULL, done_at = NULL, decided_at = ?2, run_id = ?4
            WHERE condition_id = ?1 AND status = 'failed' AND coalesce(note, '') != ?3`,
         ).bind(cid, at, TAKEN_OFF, run)
       : env.DB.prepare(
@@ -353,7 +360,8 @@ export async function addRequest({ req, env, waitUntil, clock }: Ctx): Promise<R
        WHERE EXISTS (SELECT 1 FROM requests WHERE condition_id = ?3 AND status = 'approved' AND run_id = ?1)
        ON CONFLICT DO NOTHING`,
     ).bind(run, slot, cid, at, at + CONTRACT.schedule.add_run_s),
-    graphJobs(env, "add", [run], at),
+    // the request row's slug and winner, so add.fetch needn't read the whole work list for them
+    graphJobs(env, "add", [run], at, { slug: old?.slug ?? d.slug, winner: old?.winner ?? d.winner }),
   ]);
   if (added.meta.changes) waitUntil(wakeReady(env, at, { only: ["add"], handler: true }));
   const row = await env.DB.prepare(REQUEST_ROW).bind(cid).first<RequestRow>();
@@ -372,14 +380,15 @@ const LOOKUP_MS = 60_000;
  * public shape GET /api/request gives); `story` and `watching`, its watch. `pick` is the market the link names
  * (or an event's only market). 400 bad_link for anything but a market link on polymarket.com, 404 unknown_link
  * when Polymarket has nothing there, 502 polymarket_down when it does not answer. Asking Polymarket spends one of
- * the day's lookups (a link asked within a minute does not).
+ * the day's lookups (a link asked within a minute does not, unless `fresh` is set).
  */
 export async function lookup({ req, env, url }: Ctx): Promise<Response> {
   const link = parseLink(url.searchParams.get("link"));
   if (!link) fail(400, "bad_link", "That is not a link to a market on polymarket.com.");
   const key = `${link.event ?? ""}|${link.market ?? ""}`;
   let hit = LOOKUP_CACHE.get(key);
-  if (!hit || Date.now() - hit.at > LOOKUP_MS) {
+  // fresh: the "+ Add a market" box after Watch was refused as resolved, which must not get the minute-old copy
+  if (!hit || Date.now() - hit.at > LOOKUP_MS || url.searchParams.has("fresh")) {
     await quota(req, env, "lookup", await visitorOf(req, env));
     hit = { at: Date.now(), got: await lookupLink(env, link) };
     if (LOOKUP_CACHE.size > 200) LOOKUP_CACHE.clear();

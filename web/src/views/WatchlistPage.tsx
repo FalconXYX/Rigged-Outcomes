@@ -31,6 +31,7 @@ import {
   openPanel,
   panelId,
   plural,
+  useMinute,
 } from "./watchlist/shared";
 import "./watchlist.css";
 
@@ -523,6 +524,7 @@ function chosenDay(
 /** `data` null: no closed list yet (a missing file), which reads like a list with no day in it. */
 function ClosedSection({ data, mainSlugs }: { data: ClosedData | null; mainSlugs: Map<string, string> }) {
   const query = useQuery();
+  useMinute();
   const day = data ? chosenDay(data, mainSlugs, query.day, query.open) : undefined;
   if (!data || !day)
     return (

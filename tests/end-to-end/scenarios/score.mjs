@@ -17,7 +17,7 @@
 //   concurrency  (base+4)   two adds a few seconds apart, then an add made while another market's wallets.score
 //                           runs: all land within minutes and all are scored; neither later add waits for the other
 //                           market's scoring
-//   quota        (base+8)   the Decisions API's daily quota spent (the fallback's too): the add lands; wallets.score
+//   quota        (base+8)   the Decisions API's daily quota spent (no fallback is asked): the add lands; wallets.score
 //                           waits for the quota's reset (the page keeps its two tabs meanwhile); an add made while
 //                           it waits lands as usual; the clock moved past the reset: both are scored and the open
 //                           page shows the tab
@@ -26,8 +26,6 @@
 //                           a background tab coming back into view all show the tab without a reload
 //   killed       (base+16)  every Vercel instance killed mid-scoring: the lease runs out, the watchdog queues the
 //                           step again, it resumes from its checkpoints (no whale asked twice) and the tab appears
-//   fallback     (base+20)  the Decisions API out for the day, the regular-Gemini fallback answering: the tab
-//                           appears with the fallback's scores
 //   daily        (base+24)  scores on through the daily run (the clock moved to the next 04:00 Toronto): a watched
 //                           market the run adds is scored and shows the tab; a visitor's add made during the run
 //                           lands within minutes; the day's lists still publish; what the scoring adds to each
@@ -539,7 +537,8 @@ async function group(name, offset, seed, mode, body) {
 }
 
 // main: a large market, its page left open, the tab and everything on it
-await group("main", 0, { picks: 1, big: 1, min: MID }, "answer", async (stack, browser, picks) => {
+// the big pick from 14 days, $600,000 first: a 3-day window can hold one big market of a few whales
+await group("main", 0, { picks: 1, big: 1, days: 14, floors: [600_000, 400_000, 300_000, 150_000] }, "answer", async (stack, browser, picks) => {
   const g = "main";
   const p = largest(picks);
   const label = rubricName(stack);
@@ -905,7 +904,7 @@ await group("concurrency", 4, { picks: 3, big: 1, min: MID }, "answer", async (s
   }
 });
 
-// quota: the Decisions API's daily quota spent, and the fallback's; then the quota's reset
+// quota: the Decisions API's daily quota spent (the step asks no fallback); then the quota's reset
 await group("quota", 8, { picks: 2, min: MID }, "quota", async (stack, browser, picks) => {
   const g = "quota";
   const p = largest(picks);
@@ -934,7 +933,7 @@ await group("quota", 8, { picks: 2, min: MID }, "quota", async (stack, browser, 
     const model = callsOf(stack, "model", res.t.click);
     const waits =
       job?.state === "queued" && job.laters === 1 && lines.some((l) => l === "later (model_quota)") && stillWaiting?.state === "queued" && stillWaiting.laters === 1 && !askedMeanwhile &&
-      !tr.t.first["wallets.score#0 leased again"] && !data?.traders?.rubric && dec.length > 0 && dec.every((c) => c.status === 429) && model.length > 0 && model.every((c) => c.status === 429);
+      !tr.t.first["wallets.score#0 leased again"] && !data?.traders?.rubric && dec.length > 0 && dec.every((c) => c.status === 429) && model.length === 0;
     // a reload, and a link to the score view (Flagged traders instead)
     const ownTab = await newPage(context);
     await ownTab.goto(`${stack.urls.site}#/m/${encodeURIComponent(tr.t.name)}`);
@@ -949,7 +948,7 @@ await group("quota", 8, { picks: 2, min: MID }, "quota", async (stack, browser, 
     const shownOk = twoTabs(openTabs, label) && twoTabs(reloadTabs, label) && page.loads === loads && /\/traders$/.test(swapped) && legendShown && !alerts.length && !errorsOf(page, errorsFrom).length && !ownTab.errors.length;
     report.row(
       "Decisions quota spent: the scoring waits for the reset",
-      `the add lands as usual; once both scorers report today's quota spent, wallets.score waits for the quota's reset (a later, model_quota, at ${reset ? new Date(reset * 1000).toISOString() : "?"}): not claimed again while the cron ticks, nothing published; the page, left open and opened again, keeps Timeline and Flagged traders with no "${label}" tab, and #/m/<name>/score opens Flagged traders; no error on screen`,
+      `the add lands as usual; once the Decisions API reports today's quota spent (no regular-Gemini fallback asked), wallets.score waits for the quota's reset (a later, model_quota, at ${reset ? new Date(reset * 1000).toISOString() : "?"}): not claimed again while the cron ticks, nothing published; the page, left open and opened again, keeps Timeline and Flagged traders with no "${label}" tab, and #/m/<name>/score opens Flagged traders; no error on screen`,
       `${res.w.seen("card")}; ${stages(g, "quota", res, tr)}; wallets.score ${job ? `${job.state} +${secs(res.t.click, laterAt)} s (attempt ${job.attempt}, laters ${job.laters})` : "did not end or wait"}, step log: ${lines.join(", ") || "-"}; 2 min on: ${stillWaiting ? `${stillWaiting.state}, laters ${stillWaiting.laters}` : "-"}, ${askedMeanwhile} Decisions call(s) meanwhile; ` +
         `Decisions calls ${dec.length} (${[...new Set(dec.map((c) => c.status))].join(", ") || "-"}), regular-Gemini ${model.length} (${[...new Set(model.map((c) => c.status))].join(", ") || "-"}); published page: ${data?.traders?.rubric ? "has a rubric" : "no rubric"}; ` +
         `open page: "${openTabs}"; opened again: "${reloadTabs}"; #/m/<name>/score → ${swapped}; alerts: ${alerts.join(" | ") || "none"}; page errors: ${[...errorsOf(page, errorsFrom), ...ownTab.errors].slice(0, 2).join(" | ") || "none"}`,
@@ -1120,7 +1119,7 @@ await group("busy", 12, { picks: 1, min: MID }, "busy", async (stack, browser, p
 });
 
 // killed: every Vercel instance killed while wallets.score is asking its questions
-await group("killed", 16, { picks: 1, big: 1, min: MID }, "answer", async (stack, browser, picks) => {
+await group("killed", 16, { picks: 1, big: 1, days: 14, floors: [600_000, 400_000, 300_000, 150_000] }, "answer", async (stack, browser, picks) => {
   const g = "killed";
   const p = largest(picks);
   const label = rubricName(stack);
@@ -1194,46 +1193,6 @@ await group("killed", 16, { picks: 1, big: 1, min: MID }, "answer", async (stack
     const errors = errorsOf(page, errorsFrom);
     report.row("Vercel killed mid-scoring: after a reload", `"${label}" shows; no page errors`, `"${await tabsOf(page)}"; errors: ${errors.slice(0, 2).join(" | ") || "none"}`, reloaded && !errors.length);
     if (!reloaded) await report.shot(page, "killed-reload");
-  } finally {
-    await tr.stop();
-    await context.close();
-  }
-});
-
-// fallback: the Decisions API out for the day; the rubric's fallback scorer (regular Gemini) answers
-await group("fallback", 20, { picks: 1, min: MID }, "fallback", async (stack, browser, picks) => {
-  const g = "fallback";
-  const p = largest(picks);
-  const label = rubricName(stack);
-  const tr = track(stack, p.condition_id);
-  const o = await addAndOpen(g, stack, browser, p, tr, "fallback");
-  if (!o) return;
-  const { context, page, res, openedAt, errorsFrom } = o;
-  try {
-    const loads = page.loads;
-    const w = watch(openedAt, { tabs: () => tabsOf(page) }, "fallback/open", say);
-    const job = await scoreEnds(tr);
-    const tab = await tabAppears(page, label, tr);
-    await w.stop();
-    const pub = tr.t.first["scores published"];
-    const got = tr.t.run ? await stack.run(tr.t.run.id) : null;
-    const rub = got?.run.meta?.rubric ?? {};
-    const dec = decisionsSince(stack, res.t.click);
-    const answered = callsOf(stack, "model", res.t.click).filter((c) => c.status === 200 && c.rubric);
-    const data = await marketData(stack, tr.t.name);
-    const { scored, traders } = scoredOf(data);
-    report.row(
-      "Decisions out for the day: the fallback scores",
-      `Decisions answers 429 "per day" and the rubric's fallback (regular Gemini, 8 wallets a request) answers instead; wallets.score publishes every whale's score (meta.rubric.scorer "interactions"); the open page shows "${label}" by itself within ${SHOWS_MS / 60_000} min of the publish`,
-      `${res.w.seen("card")}; ${stages(g, "fallback", res, tr)}; Decisions calls ${dec.length} (${[...new Set(dec.map((c) => c.status))].join(", ") || "-"}); fallback requests answered ${answered.length} (${answered.map((c) => c.wallets).join(", ") || "-"} wallets); ` +
-        `wallets.score ${job?.state ?? "-"}${whyNot(tr) ? ` (${whyNot(tr)})` : ""}; meta.rubric ${JSON.stringify(rub)}; ${scored.length} of ${traders} whales scored; tab ${tab.at ? `shown ${secs(pub ?? tab.at, tab.at)} s after the publish` : `not shown: ${tab.why}`}; reloads ${page.loads - loads}`,
-      job?.state === "done" && dec.length > 0 && dec.every((c) => c.status === 429) && answered.length > 0 && rub.scorer === "interactions" && scored.length > 0 && scored.length === traders && !!tab.at && page.loads === loads,
-    );
-    if (tab.at) {
-      const c = await scoreChecks(page, data, label, errorsFrom);
-      report.row("the tab with the fallback's scores", "the same checks as main's tab: legend and counts, strip, constellation, treemap, a pinned wallet's card, the paragraph, no hedging, no errors", c.notes.join("; "), c.ok);
-      if (!c.ok) await report.shot(page, "fallback-tab");
-    } else await report.shot(page, "fallback-open");
   } finally {
     await tr.stop();
     await context.close();
@@ -1501,7 +1460,7 @@ await group("large", 28, { picks: 1, big: 3, days: 14, floors: [600_000, 400_000
 });
 
 // faults: Polymarket down during wallets.score, the Worker down while it asks, one wallet's request refused
-await group("faults", 32, { picks: 1, big: 1, min: MID }, "answer refuse", async (stack, browser, picks) => {
+await group("faults", 32, { picks: 1, big: 1, days: 14, floors: [600_000, 400_000, 300_000, 150_000] }, "answer refuse", async (stack, browser, picks) => {
   const g = "faults";
   const p = largest(picks);
   const label = rubricName(stack);

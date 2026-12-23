@@ -131,7 +131,8 @@ function newsRows(v: unknown): [string, string][] {
 /** One line, at most error_chars characters (the step function has already taken secrets out). */
 const oneLine = (s: string) => s.split(/\r?\n/)[0].slice(0, L.error_chars);
 
-const parsed = (s: string | null | undefined, fallback: unknown = null) => {
+/** A stored JSON text, or `fallback` when there is none or it doesn't parse. */
+export const parsed = (s: string | null | undefined, fallback: unknown = null) => {
   if (s === null || s === undefined) return fallback;
   try {
     return JSON.parse(s);
@@ -165,6 +166,16 @@ WHERE id = (
 AND state = 'queued'
 RETURNING id, run_id, kind, part, input, cursor, attempt, laters, partials, lease_token, lease_until, after`;
 
+/**
+ * The most need_s a job may have for an empty claim to wake its lane: a call's time to its deadline before it starts
+ * anything, less min_claim_left_s. A fresh call has more left than this (unless it lost over min_claim_left_s
+ * starting), so a job it can't take, or one needing more than any call offers, never wakes the lane again.
+ */
+const WAKE_NEED_S = C.step.function_max_s - C.step.cold_start_s - C.step.reserve_s - C.step.min_claim_left_s;
+
+/** A due job of the lane that needed more time than the call had (?3) but no more than WAKE_NEED_S (?4). */
+const TOO_LONG = "SELECT 1 FROM jobs WHERE state = 'queued' AND lane = ?1 AND run_after <= ?2 AND need_s > ?3 AND need_s <= ?4 LIMIT 1";
+
 interface Claimed {
   id: string;
   run_id: string;
@@ -184,7 +195,8 @@ interface Claimed {
  * POST /api/job/claim {lane, left_s, call, spent}: the next job of the lane under a lease of left_s + slack
  * seconds, or 204 (always for left_s 0, a call's last report of its own time). Either way the lane's unanswered goes to 0 and `spent` (the call's own time) goes to the
  * ledger as '_overhead'. Nothing is handed out at budget level stop, while the lane is paused, or of a kind the
- * level blocks. The run turns running on its first claim.
+ * level blocks. The run turns running on its first claim. A 204 to a call that had too little time left for a job
+ * ready in its lane (TOO_LONG) wakes the lane once, so a fresh call takes the job now, not at the next cron tick.
  */
 export async function claim(ctx: Ctx): Promise<Response> {
   const { req, env } = ctx;
@@ -214,7 +226,10 @@ export async function claim(ctx: Ctx): Promise<Response> {
 
   const token = randomHex(16);
   const job = await env.DB.prepare(CLAIM).bind(token, at, left, C.step.lease_slack_s, lane, blocked).first<Claimed>();
-  if (!job) return noContent();
+  if (!job) {
+    if (await env.DB.prepare(TOO_LONG).bind(lane, at, left, WAKE_NEED_S).first()) ctx.waitUntil(wakeReady(env, at, { only: [lane] }));
+    return noContent();
+  }
 
   const [, runRows, missing] = await env.DB.batch([
     env.DB.prepare("UPDATE runs SET state = 'running', started_at = coalesce(started_at, ?1) WHERE id = ?2 AND state = 'queued'").bind(

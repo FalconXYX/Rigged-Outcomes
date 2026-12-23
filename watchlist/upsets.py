@@ -74,9 +74,8 @@ counted.
    board", counts by the story's subject; the President and the US join no
    two stories, as no common name does). A pick whose
    market was ever on an "Open now" card carries the first day it was
-   (on_open_list_from) and that card's "who would know first" sentence; with
-   --watched, a pick whose card is on the site's watchlist is marked
-   ("watched": true).
+   (on_open_list_from) and that card's "who would know first" sentence; a
+   pick whose card is on the site's watchlist is marked ("watched": true).
 4. What a count keeps of an earlier version of a list: a pick whose market is
    still a candidate this count could not check (the model or the news did
    not answer, the time ran out) stays in the list of its close day, as it
@@ -86,9 +85,9 @@ counted.
    carried into the list of another day.
 
 The daily run (watchlist.steps) makes the lists in steps and publishes them
-to the site's data (site:closed.json); the CLI writes closed.json locally.
-Both keep the last KEEP_DAYS lists, all made under these rules: a list from
-before windows, or of another window's length (the 7-day lists), is not kept.
+to the site's data (site:closed.json), keeping the last KEEP_DAYS lists, all
+made under these rules: a list from before windows, or of another window's
+length (the 7-day lists), is not kept.
 A run also makes again, within the last CATCH_UP_DAYS: a list with markets
 still to check (to_check: one not checked, one closed under CHECK_AFTER_HOURS
 before the count, a check that found no report and is searched once more), a
@@ -104,32 +103,21 @@ shows on that day's list, the page's newest from that run on; when its check
 found no report, the next 04:00 run searches it once more and makes that
 day's list again. Each list says when it was counted (counted_at).
 
-When Polymarket does not answer, the walk is asked again for about 7.5
-minutes (net.patiently); then the run stops and closed.json stays as it was.
-What went wrong is recorded for the run's report (watchlist.problems).
-
-    python3 -m watchlist.upsets [--days 7 | --since 2026-10-30] [--out PATH] [--watched work.json]
 """
-import argparse
 import json
 import os
 import re
-import time
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
 from backend.contract import LISTS
-from watchlist import ai, filters, judge, kinds, net, news, problems, store
-from watchlist.common import (DAY, day_shift, days_from, iso, local_bounds, local_day, local_iso, log, now_epoch,
-                              to_epoch)
+from watchlist import ai, filters, judge, kinds, news, store
+from watchlist.common import DAY, day_shift, days_from, iso, local_day, local_iso, log, to_epoch
 # The word rules both lists share live in watchlist.kinds (one vocabulary for the closed and the open
 # list, 2026-11-13): the embargo, public counts, mention markets, nature, the election keyword,
-# "continues through". candidates() applies them through kinds.closed_exclusion; the old names stay
+# "continues through". word_rules() applies them through kinds.closed_exclusion; the old names stay
 # importable from here, unchanged.
 from watchlist.kinds import CONTINUES, ELECTION, MENTION, NATURE, NEGATED, PUBLIC_COUNT, happened_side  # noqa: F401
-
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT_PATH = os.path.join(REPO, "web", "public", "data", "closed.json")
 
 MIN_VOLUME = 5_000        # $5k adds about half a clearly good case a day over $10k; $1k only borderline ones
 PER_DAY = LISTS["closed_per_day"]          # 3 a list, never more
@@ -138,6 +126,7 @@ WINDOW_DAYS = 1           # a list covers its own Toronto day: the markets that 
 LOOK_BACK_DAYS = 6        # ... and its count reads the 6 days before it, for the events whose markets closed on them
 KEEP_DAYS = 14            # lists kept
 CATCH_UP_DAYS = 7         # a list of the last week with markets still to check, or never made, is made again
+WINNER = "paid_out"       # the winner rule the published rules name; lists made before it dropped every v2 market
 CHECK_AFTER_HOURS = 3     # a market is checked once it is this long past its close: the 04:00 run checks all of yesterday
 TYPE_REASONS = {"game_sport": "game or sport", "price_level": "price market", "weather": "weather",
                 "election_vote": "election or vote", "data_release": "official statistic, count or ranking"}
@@ -327,7 +316,7 @@ HUB_NAMES = frozenset("""
 def happened(market):
     """True when a resolved market's answer means its event happened: Yes, or No on "X continues through" and "will
     there be no X" (kinds.happened_side), or a named answer (a market whose outcomes are not Yes and No)."""
-    w = (filters.winning_outcome(market) or (None, ""))[1].strip().lower()
+    w = (filters.paid_out(market) or (None, ""))[1].strip().lower()
     if w not in ("yes", "no"):
         return bool(w)
     return w == happened_side(market.get("question"))
@@ -693,7 +682,7 @@ def word_rules(markets, conn):
     dropped = Counter()
     kept = []
     for m in markets:
-        win = filters.winning_outcome(m)
+        win = filters.paid_out(m)
         if not win:
             dropped["no single winner"] += 1
             continue
@@ -709,26 +698,6 @@ def word_rules(markets, conn):
             continue
         kept.append(m)
     return kept, dropped
-
-
-def ask_labels(kept, conn, budget=None):
-    """The AI labels of the kept markets (ai.label_markets: cached ones, the rest asked); {} when the model is
-    unavailable."""
-    if not kept:
-        return {}
-    try:
-        labels = ai.label_markets(kept, conn=conn, budget=budget)
-    except ai.GeminiError as e:
-        problems.note(f"the closed list's AI labels were unavailable ({e}); the election keyword check still "
-                      f"applied", problems.classify(e))
-        return {}
-    # label_markets leaves out the markets it could not label (the model busy, or the time spent): they go on to
-    # the check unlabelled, and are labelled at the next run
-    missing = len({str(m.get("id")) for m in kept} - set(labels))
-    if missing:
-        problems.note(f"{missing} market(s) of the closed list got no AI label (the model did not answer, or the "
-                      f"time ran out); the election keyword check still applied")
-    return labels
 
 
 def cached_labels(kept, conn, today=None):
@@ -794,18 +763,6 @@ def after_labels(kept, labels, conn, dropped, days=None):
         else:
             dropped["same news as another market"] += 1
     return out, dropped
-
-
-def candidates(markets, conn, budget=None, labels=None):
-    """(candidates [(market, label, folded markets)], dropped Counter) for
-    one day's closed markets: resolved, not excluded, one an event and one
-    per piece of news. A market that was on an "Open now" card skips the word
-    rules unless it is weather or an embargoed release. budget: the run's time
-    (no label request starts once spent). labels: {market id: label} already
-    made (none: ask_labels)."""
-    kept, dropped = word_rules(markets, conn)
-    labels = ask_labels(kept, conn, budget) if labels is None else labels
-    return after_labels(kept, labels, conn, dropped)
 
 
 def was_open_listed(conn, markets):
@@ -880,7 +837,7 @@ def pick(market, label, folded, check, open_since=None, words=None, watched=Fals
         "url": f"https://polymarket.com/event/{ev.get('slug') or market.get('slug')}",
         "slug": market.get("slug"),                        # the market's own slug (markets.json takes it)
         "type": (label or {}).get("type"),
-        "winner": filters.winning_outcome(market)[1],
+        "winner": filters.paid_out(market)[1],
         "closed": iso(to_epoch(market.get("closedTime"))),
         "verdict": check["verdict"],
         "what_happened": check["what_happened"],
@@ -906,39 +863,11 @@ def pick(market, label, folded, check, open_since=None, words=None, watched=Fals
 
 def on_watchlist(conn, idents, watched):
     """Whether the "Open now" card these markets were last on is on the
-    site's watchlist (watched: the card ids on it, from the job's
-    work.json)."""
+    site's watchlist (watched: the card ids on it, from the run's work)."""
     if not watched or conn is None:
         return False
     card = store.open_listed_card(conn, idents)
     return bool(card) and card["id"] in watched
-
-
-def load_watched(path):
-    """The open card ids on the site's watchlist, from the job's work.json ({"watched": [{"story"}]}); an
-    empty set when the file is missing or unreadable (the API was not configured or did not answer)."""
-    try:
-        with open(path) as f:
-            rows = json.load(f).get("watched") or []
-    except (OSError, ValueError, AttributeError) as e:
-        log(f"  ! no watchlist ({path}: {type(e).__name__}); no pick is marked watched")
-        return set()
-    return {str(r["story"]) for r in rows if isinstance(r, dict) and r.get("story")}
-
-
-def load_requested(path):
-    """The condition ids of the markets sent to the main page, from the job's work.json: the ones waiting to be
-    added ("requests", approved) and the ones added ("added"); an empty set when the file is missing or
-    unreadable."""
-    try:
-        with open(path) as f:
-            work = json.load(f)
-        rows = list(work.get("requests") or []) + list(work.get("added") or [])
-    except (OSError, ValueError, AttributeError, TypeError) as e:
-        log(f"  ! no list of the markets sent to the main page ({path}: {type(e).__name__}); only the checks decide "
-            f"which picks stay")
-        return frozenset()
-    return frozenset(str(r["condition_id"]).lower() for r in rows if isinstance(r, dict) and r.get("condition_id"))
 
 
 # ── one list ─────────────────────────────────────────────────────────────────
@@ -1006,17 +935,16 @@ def window_candidates(scanned, day, labels, conn):
     return cands, dropped, sum(int((scanned.get(d) or {}).get("closed_markets") or 0) for d in own)
 
 
-def run_day(day, markets, conn, client=None, watched=None, budget=None, before=None, requested=frozenset(),
-            labels=None, checks=None, scanned=None, now=None):
+def run_day(day, markets, conn, labels, checks, watched=None, before=None, requested=frozenset(), scanned=None,
+            now=None):
     """The list of one Toronto day ("YYYY-MM-DD", or epoch seconds in it): the best checked markets that closed on
     it (list_window). markets: the closed markets (each counted on the Toronto day of its closedTime; the ones
     outside the days the count reads, window_of, are left out), or scanned: {day: {"markets", "dropped",
-    "closed_markets"}}, those days through word_rules already (the daily run's closed.scan). watched: the open card
-    ids on the site's watchlist (load_watched). budget: the run's time (a common.Budget, or None). before: the
-    earlier picks (earlier_picks, or a list as it was) and requested: the markets sent to the main page
-    (load_requested), for the picks that stay (kept_picks). labels / checks: {market id: label} and {condition id:
-    check} already made (the daily run's steps: no model request or news search here); none: asked here (labels for
-    the list's own day's markets only). now: the count's time: a market closed under CHECK_AFTER_HOURS before it
+    "closed_markets"}}, those days through word_rules already (the daily run's closed.scan). labels / checks:
+    {market id: label} and {condition id: check} the daily run's steps made (no model request or news search here).
+    watched: the open card ids on the site's watchlist. before: the earlier picks (earlier_picks, or a list as it
+    was) and requested: the markets sent to the main page, for the picks that stay (kept_picks). now: the count's
+    time: a market closed under CHECK_AFTER_HOURS before it
     waits for the next count (none: every market is checked). The counts are the list's own days': checked + dropped
     = closed_markets; "rechecks" counts the checked markets whose check found no report, searched once more at the
     next run (to_check); "closed_by_day" is {day: closed markets} of the list's own days and "look_back" the same of
@@ -1026,13 +954,7 @@ def run_day(day, markets, conn, client=None, watched=None, budget=None, before=N
     own = list_window(day)
     if scanned is None:
         scanned = scan_days(markets, conn, window_of(day))
-    kept_all = [m for d in own for m in (scanned.get(d) or {}).get("markets") or []]
-    labels = ask_labels(kept_all, conn, budget) if labels is None else labels
     cands, dropped, n_closed = window_candidates(scanned, day, labels, conn)
-    if checks is None:
-        todo = [m for m, _, _ in cands if due(m, now)]
-        within = {"budget": budget} if budget is not None else {}
-        checks = judge.check_markets(todo, conn, client, **within) if todo else {}
     picks, could_not, keys, rechecks = [], set(), {}, 0
     for m, lab, folded in cands:
         cid = m["conditionId"]
@@ -1157,6 +1079,9 @@ def list_days(prev, now, days=1):
     again |= {d["day"] for d in (prev or {}).get("days") or [] if isinstance(d, dict) and _is_day(d.get("day"))
               and recent <= d["day"] <= last and d["day"] not in kept}
     again |= {d for d in grown(kept) if recent <= d <= last}
+    rules = (prev or {}).get("rules")
+    if isinstance(rules, dict) and rules.get("winner") != WINNER:     # published under the old winner rule
+        again |= set(days_from(recent, last))
     if again - want:
         log(f"closed list: making again {', '.join(sorted(again - want))} (markets still to check, never made, made "
             f"under other rules, or more markets found on a day it holds)")
@@ -1173,54 +1098,6 @@ def by_day(closed):
     return out
 
 
-def build(days=1, now=None, conn=None, out_path=OUT_PATH, keep_days=KEEP_DAYS, client=None, watched=None,
-          budget=None, sleep=time.sleep, requested=frozenset()):
-    """Make the lists of the last `days` complete Toronto days (and any list_days makes again) and merge them into
-    out_path, keeping the last keep_days lists (the CLI; the daily run makes them in steps, watchlist.steps).
-    watched: the open card ids on the site's watchlist, for the picks. requested: the markets sent to the main page
-    (load_requested), whose picks stay. Every list's markets are checked together, once a run. Raises
-    PolymarketAPIError when Polymarket does not answer the walk (out_path is then left as it was)."""
-    now = now or now_epoch()
-    conn = conn or store.default_conn()
-    net.install()
-    prev = None
-    if os.path.exists(out_path):
-        with open(out_path) as f:
-            prev = json.load(f)
-    old = {d["day"]: d for d in window_lists(prev)}
-    lists = list_days(prev, now, days)
-    first, last = scan_from(lists[0]), lists[-1]
-    since, until = local_bounds(first)[0], local_bounds(last)[1]
-    t0 = time.time()
-    closed = net.patiently(lambda: net.closed_markets(since, until, min_volume=MIN_VOLUME), "closed list", sleep=sleep)
-    log(f"closed list: {len(closed)} markets of ${MIN_VOLUME:,}+ closed {first} to {last}")
-    scanned = scan_days(closed, conn, days_from(first, last))
-    # labels for the lists' own days (the days before them only decide an event's ladder, with no label)
-    own = sorted({d for day in lists for d in list_window(day)})
-    labels = ask_labels([m for d in own for m in scanned[d]["markets"]], conn, budget)
-    todo = list({m["conditionId"]: m for day in lists for m, _, _ in window_candidates(scanned, day, labels, conn)[0]
-                 if due(m, now)}.values())
-    within = {"budget": budget} if budget is not None else {}
-    checks = judge.check_markets(todo, conn, client, **within) if todo else {}
-    earlier = earlier_picks(prev)
-    # the markets the lists count as not checked, each once (a window of more days than one holds a market on
-    # several lists)
-    missed = sum(1 for m in todo if m["conditionId"] not in checks)
-    doc = None
-    for day in lists:                               # oldest first, written after every list
-        d = run_day(day, None, conn, client, watched, before=earlier, requested=requested, labels=labels,
-                    checks=checks, scanned={x: scanned[x] for x in window_of(day)}, now=now)
-        d["counted_at"] = local_iso(now)
-        old[d["day"]] = d
-        doc = make_doc(old, now, keep_days)
-        _write(doc, out_path)
-    if missed:
-        problems.note(f"the closed list could not check {missed} market(s) (the model or Google News did not "
-                      f"answer, or its time ran out); their lists are made again at the next run")
-    log(f"closed list -> {out_path} ({time.time() - t0:.0f} s)")
-    return doc
-
-
 def make_doc(days, now, keep_days=KEEP_DAYS):
     """The published list (closed.json) from {day: list}, newest list first, the last keep_days window lists, each
     with at most PER_DAY picks (a list an older count published with more keeps its first ones, in choose()
@@ -1229,7 +1106,8 @@ def make_doc(days, now, keep_days=KEEP_DAYS):
     return {
         "generated_at": local_iso(now),
         "rules": {"min_volume": MIN_VOLUME, "per_day": PER_DAY, "at_least": AT_LEAST, "window_days": WINDOW_DAYS,
-                  "news_days_before": judge.NEWS_BEFORE_DAYS, "prompt_version": judge.PROMPT_VERSION},
+                  "news_days_before": judge.NEWS_BEFORE_DAYS, "prompt_version": judge.PROMPT_VERSION,
+                  "winner": WINNER},
         "days": [dict(d, picks=d["picks"][:PER_DAY]) if len(d.get("picks") or []) > PER_DAY else d for d in lists],
     }
 
@@ -1247,37 +1125,3 @@ def _write(doc, out_path):
     os.replace(tmp, out_path)
     return doc
 
-
-def days_since(day, now):
-    """How many list days from day (YYYY-MM-DD) to yesterday, now's last complete Toronto day, both included
-    (build's `days`), or None when day is unreadable or not before now's day."""
-    last = day_shift(local_day(now), -1)
-    if not _is_day(day) or day > last:
-        return None
-    return len(days_from(day, last))
-
-
-def main(argv=None):
-    ap = argparse.ArgumentParser(description="The closed list: closed markets worth a look as insider cases.")
-    ap.add_argument("--days", type=int, default=1, help="lists to make, ending with yesterday's (default 1)")
-    ap.add_argument("--since", metavar="YYYY-MM-DD",
-                    help="make every list from this day to yesterday instead (the file keeps them all)")
-    ap.add_argument("--out", default=OUT_PATH)
-    ap.add_argument("--keep-days", type=int, default=KEEP_DAYS, help=f"lists kept in the file (default {KEEP_DAYS})")
-    ap.add_argument("--watched", metavar="PATH", default=None,
-                    help="the daily job's work.json: picks whose open card is on the site's watchlist are marked, "
-                         "and the picks of markets sent to the main page stay")
-    args = ap.parse_args(argv)
-    now, days, keep_days = now_epoch(), args.days, args.keep_days
-    if args.since:
-        days = days_since(args.since, now)
-        if days is None:
-            ap.error(f"--since {args.since!r}: not a YYYY-MM-DD day before today")
-        keep_days = max(keep_days, days)
-    build(days=days, now=now, out_path=args.out, keep_days=keep_days,
-          watched=load_watched(args.watched) if args.watched else None,
-          requested=load_requested(args.watched) if args.watched else frozenset())
-
-
-if __name__ == "__main__":
-    raise SystemExit(problems.guard("closed", main))

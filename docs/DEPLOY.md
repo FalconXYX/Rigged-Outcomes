@@ -106,4 +106,3 @@ Before pushing, run the tests: `for t in tests/test_*.py; do python3 "$t" || bre
 | Undo a bad save of a list | `python3 -m watchlist.blobs versions site:closed.json`, then `python3 -m watchlist.blobs restore site:closed.json <version>`. The same works for `site:open.json` and `state` |
 | Put the database back to an earlier time (up to 7 days) | `cd worker && npx wrangler d1 time-travel restore rigged-outcomes --timestamp <time>` |
 | A push broke the job | `npx vercel rollback` puts the previous deployment back. After a rollback, new pushes don't go live until you promote a good deployment with `npx vercel promote <url>` |
-| Vercel can't reach Google News or Polymarket | `scripts/watchlist-mac.sh` runs the daily lists on your own computer |

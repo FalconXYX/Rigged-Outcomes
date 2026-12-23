@@ -27,7 +27,7 @@ import {
 } from "./lib";
 import { readBudget } from "./ledger";
 import { forgetMarkers } from "./public";
-import { graphJobs } from "./queue";
+import { graphJobs, parsed } from "./queue";
 import { wakeReady } from "./wake";
 
 /**
@@ -64,18 +64,11 @@ export async function status({ env, clock }: Ctx): Promise<Response> {
     env.DB.prepare("SELECT * FROM requests WHERE status != 'added' OR done_at >= ? ORDER BY requested_at DESC LIMIT 200").bind(at - 30 * DAY),
     env.DB.prepare("SELECT * FROM job_runs ORDER BY id DESC LIMIT 10"),
   ]);
-  const meta = (v: string) => {
-    try {
-      return JSON.parse(v) as Record<string, unknown>;
-    } catch {
-      return {};
-    }
-  };
   return json({
     now: at,
     budget: readBudget((budget.results[0] as { value?: string } | undefined)?.value),
     lanes: lanes.results,
-    runs: (runs.results as { meta: string }[]).map((r) => ({ ...r, meta: meta(r.meta) })),
+    runs: (runs.results as { meta: string }[]).map((r) => ({ ...r, meta: parsed(r.meta, {}) })),
     failed_jobs: failed.results,
     requests: requests.results,
     reports: reports.results,

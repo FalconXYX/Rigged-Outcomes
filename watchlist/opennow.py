@@ -259,24 +259,15 @@ free (ai.Client.probe), and a busy model makes it stop asking, keep every
 reading stored and leave the rest (Run.wait, Run.busy_left) instead of
 calling the model down, so the step waits outside and its next claim asks
 only what is still missing. A Run with no gate behaves as above. A catch-up
-run (--catch-up, the job's
-second schedule) reads only the steps and "already out" checks the day's run
+run (the daily run's catch-up, watchlist.steps) reads only the steps and "already out" checks the day's run
 left unread and rebuilds that day's list from its stored searches, with no
 news search, no naming and no new pool entry. Searches not stored, or
 nothing read that changes the list: it stays as it was.
-
-    python3 -m watchlist.opennow [--out PATH] [--db PATH] [--workers 3]
-    python3 -m watchlist.opennow --catch-up
-    python3 -m watchlist.opennow --dry-run [--skip-news] [--report PATH]
-    python3 -m watchlist.opennow --consistency DIR [--seed N]
 """
-import argparse
-import csv
 import hashlib
 import json
 import math
 import os
-import random
 import re
 import threading
 import time
@@ -285,7 +276,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 
 from backend.contract import LISTS
-from watchlist import ai, filters, kinds as K, net, news, problems, store
+from watchlist import ai, filters, kinds as K, net, news, store
 from watchlist.common import (CACHE_DIR, DAY, ROOT, Budget, iso, local_bounds, local_day, local_iso, log, now_epoch,
                               submit, to_epoch)
 
@@ -1687,7 +1678,6 @@ def _key(h):
     return K.normalise_title((h or {}).get("title")).lower()
 
 
-
 def week_headlines(headlines, now):
     """A story's on-topic headlines of the last 7 days: what a step reading picks from (step words or not)."""
     return [h for h in headlines if now - K.NEWS_DAYS * DAY <= h["ts"] <= now]
@@ -2434,7 +2424,9 @@ def outlet_name(source):
 
 
 def _credited(h):
-    """(credit(h), the report_words of the words that credit it in the headline)."""
+    """(the news agency or national outlet (kinds.source_rank) a headline credits for its news, by one name for its
+    forms (outlet_name), else "": "financial times" for "..., FT reports", "...: Financial Times", "..., according
+    to the FT" or "... (FT)"; never the headline's own outlet, and the report_words of the words that credit it)."""
     t = K.normalise_title(h.get("title"))
     m = _CREDIT_BRACKETS.search(t) or _CREDIT.search(t)
     c = _CREDIT_LEAD.sub("", m.group(1).strip()) if m else ""
@@ -2442,13 +2434,6 @@ def _credited(h):
         return "", frozenset()
     name = outlet_name(c)
     return ("" if name == outlet_name(h.get("source")) else name), frozenset(report_words(m.group(1)))
-
-
-def credit(h):
-    """The news agency or national outlet (kinds.source_rank) a headline credits for its news, by one name for
-    its forms (outlet_name), else "": "financial times" for "..., FT reports", "...: Financial Times", "...,
-    according to the FT" or "... (FT)"; never the headline's own outlet."""
-    return _credited(h)[0]
 
 
 def same_report(a, b, rare=frozenset()):
@@ -2698,7 +2683,7 @@ class Run:
         self.out_reserve_minutes = out_reserve_minutes
         self.record_pool = record_pool   # False: an event entering the pool is not recorded (the walk step did it)
         self.answered = set()            # stories read as out: never listed again (store.open_answered)
-        self.catch_up = catch_up         # a catch-up run (catch_up()): no news search, no new pool entry
+        self.catch_up = catch_up         # a catch-up run: no news search, no new pool entry
         self.unsearched = set()          # catch-up or cached_news: stories none of whose searches the day stored
                                          # (never listed that day, nor read for a place: rows' listable)
         self.left = defaultdict(set)     # stories the run's time did not reach, by reading (read next run)
@@ -3102,10 +3087,6 @@ class Run:
             taken |= new
             plan.append(u)
         return plan
-
-    def news_todo(self):
-        """The stories the day's searches cover (news_plan), in its order."""
-        return [s for u in self.news_plan() for s in u["stories"]]
 
     def news_keys(self):
         """[(story key, query, cache key)] of news_plan()'s searches (a shared search once for each story)."""
@@ -4097,8 +4078,8 @@ def daily(conn=None, now=None, client=None, walk=None, search=None, out_path=OUT
     the step model being down only stops the step readings (steps_down).
     budget: the run's time (a common.Budget, None for no limit): once it is
     spent no new request starts and the list is made from what was read
-    (the module docstring); still "updated". catch_up: a catch-up run
-    (catch_up()). carry: what the daily run's earlier steps left ({"left":
+    (the module docstring); still "updated". catch_up: a catch-up run.
+    carry: what the daily run's earlier steps left ({"left":
     {what: [story]}, "step_failed", "step_failed_busy", "down", "down_busy"
     (open.out's: no new cards today), "steps_down", "steps_down_busy"
     (open.read's: the list is made without new step readings)}), kept in
@@ -4226,320 +4207,3 @@ def left_unread(day):
     n = sum(int(left.get(w) or 0) for w in CATCH_UP_READS) + len(info.get("step_failed_busy") or [])
     return n + bool(info.get("model_down") and info.get("model_down_busy")) + \
         bool(info.get("steps_down") and info.get("steps_down_busy"))
-
-
-def catch_up(conn=None, now=None, out_path=OUT_PATH, news_cache_path=NEWS_CACHE, **kw):
-    """The catch-up run, hours after the daily one: reads only what today's run left unread (left_unread) and
-    rebuilds today's list at its own run time from its stored searches, with no news search, no naming and no
-    new pool entry. kw goes to daily(). Returns its summary, or None when there is nothing to read or the day's
-    searches are not stored (checked first: nothing is changed)."""
-    conn = conn or store.default_conn()
-    today = _day(int(now or now_epoch()))
-    day = store.get_open_day(conn, today)
-    n = left_unread(day)
-    if not n:
-        why = "today's run left nothing it can read" if day else "no list made today yet"
-        log(f"catch-up: {why} ({today}): nothing to do")
-        return None
-    run_at = int(day["run_at"])
-    window = "|" + news.build_query("", run_at - K.DETAILS_DAYS * DAY, run_at + DAY).strip()
-    if not any(k.endswith(window) for k in NewsCache(news_cache_path, STORED_NEWS_HOURS).data):
-        problems.note(f"the catch-up changed nothing: the {today} news searches are not stored (the news cache "
-                      f"was not saved or restored)")
-        return None
-    log(f"catch-up: the {today} list (made at {_iso_z(run_at)}) left {n} to read")
-    try:
-        return daily(conn=conn, now=run_at, out_path=out_path, news_cache_path=news_cache_path,
-                     news_max_age_hours=STORED_NEWS_HOURS, catch_up=True, **kw)
-    except NotStored as e:
-        problems.note(f"the catch-up changed nothing: the day's news searches are not all stored ({e})")
-        return None
-
-
-# ── the consistency test of the step reading (the approved open-list proposal (2026-11-13), its first test) ──
-
-def consistency(out_dir, conn=None, now=None, client=None, walk=None, search=None, seed=None, sample=30,
-                news_cache_path=NEWS_CACHE, news_max_age_hours=NEWS_MAX_AGE_HOURS, sleep=time.sleep,
-                step_client=None, workers=STEP_WORKERS):
-    """Both step readings (the given order, then the reverse) of every
-    any-day story on the day's shortlist, each on its on-topic headlines of
-    the last 7 days as a first day gives them (step_candidates, nothing
-    read), written to out_dir: answers.jsonl (every checked answer, as it
-    arrives; a re-run resumes from it), agreement.json and agreement.txt (do
-    the two readings agree on step or no step, per story and per headline),
-    grade_sheet.csv (a random `sample` of the headlines either reading
-    marked, blind: no reading, no grade), grade_key.json (which story and
-    readings each sheet row came from) and grades_builder.csv (the same rows,
-    for the builder's own grades, kept apart from the person's). Readings
-    here are not stored with the daily list's; names are (they are the same
-    for both). The bars: agreement 9 in 10 stories, 8 in 10 marked steps
-    real."""
-    conn = conn or store.default_conn()
-    os.makedirs(out_dir, exist_ok=True)
-    r = Run(conn, now, client=client or open_client(), walk=walk, search=search,
-            news_cache=NewsCache(news_cache_path, news_max_age_hours), sleep=sleep,
-            step_client=step_client if step_client is not None else client if client is not None else
-            make_step_client(), workers=workers)
-    r.build_pool()
-    r.build_stories()
-    r.name_stories()
-    r.reveal_dates()
-    r.gather_news()
-    prev = store.previous_open_day(conn, r.today, status=STATUS_UPDATED)
-    given = {k: step_candidates(r.stories[k]["headlines"], set(), r.now) for k in r.shortlist(prev)
-             if r.step_readable(k)}
-    short = [k for k, g in given.items() if g]
-    log(f"consistency: {len(short)} any-day stories with new headlines on the shortlist, read twice")
-    path = os.path.join(out_dir, "answers.jsonl")
-    sha = {k: store.headlines_key(given[k]) for k in short}
-    done = {}
-    if os.path.exists(path):                    # resume: answers on the same headlines only
-        with open(path) as f:
-            for line in f:
-                a = json.loads(line)
-                if a["story"] in sha and a.get("sha") == sha[a["story"]]:
-                    done[a["story"], a["run"]] = a
-    lock = threading.Lock()
-    down = []
-
-    def one(k, run):
-        if down:
-            return
-        g = given[k] if run == 1 else list(reversed(given[k]))
-        item = r.step_item(r.stories[k])
-        try:
-            parsed, model = ask(r.step_client, step_prompt(item, g), STEP_SCHEMA, sleep, wait=K.STEP_BUSY_WAIT)
-        except ModelDown as e:
-            down.append(str(e))
-            return
-        except ai.GeminiError as e:
-            log(f"  ! request refused ({e}); {k} is left out")
-            return
-        data = check_steps(parsed, g)
-        row = {"story": k, "run": run, "sha": sha[k], "model": model, "data": data, "raw": parsed}
-        with lock:
-            done[k, run] = row
-            with open(path, "a") as f:
-                f.write(json.dumps(row, ensure_ascii=False) + "\n")
-
-    for run in (1, 2):
-        todo = [k for k in short if (k, run) not in done]
-        if todo:
-            with ThreadPoolExecutor(max_workers=max(1, min(workers, len(todo)))) as ex:
-                for f in as_completed([ex.submit(one, k, run) for k in todo]):
-                    f.result()
-        if down:
-            log(f"  ! model down ({down[0]}); re-run to resume from {path}")
-            return None
-        log(f"  reading {run}: {sum(1 for x in done if x[1] == run)}/{len(short)}")
-    report = agreement({k: (done.get((k, 1)), done.get((k, 2))) for k in short})
-    report.update({"day": r.today, "run_at": _iso_z(r.now), "prompt_version": PROMPT_VERSION, "model": K.STEP_MODEL,
-                   "shortlist": len(short),
-                   "client": r.step_client.report() if isinstance(r.step_client, ai.Client) else None})
-    rows = grade_rows(done, r.stories, given, seed if seed is not None else r.today, sample)
-    report["graded_sample"] = len(rows)
-    write_json(report, os.path.join(out_dir, "agreement.json"))
-    with open(os.path.join(out_dir, "agreement.txt"), "w") as f:
-        f.write(agreement_text(report))
-    write_sheets(rows, out_dir)
-    log(f"consistency -> {out_dir}: step or no step agree on {report['step_agree']} of {report['both_read']} "
-        f"({report['step_agree_rate']:.0%}); bar 90%: {'met' if report['step_bar_met'] else 'NOT met'}")
-    return report
-
-
-def agreement(pairs):
-    """{story: (reading 1, reading 2)} -> the agreement figures."""
-    both = {k: (a["data"], b["data"]) for k, (a, b) in pairs.items() if a and b}
-    n = len(both)
-    keys = lambda hs: {_key(h) for h in hs or []}  # noqa: E731
-    step_same = sum(1 for a, b in both.values() if bool(a["steps"]) == bool(b["steps"]))
-    set_same = sum(1 for a, b in both.values() if keys(a["steps"]) == keys(b["steps"]))
-    shared = sum(1 for a, b in both.values() if keys(a["steps"]) & keys(b["steps"]))
-    pair_n = pair_same = 0
-    for a, b in both.values():
-        for k in set(a.get("answered") or []) & set(b.get("answered") or []):
-            pair_n += 1
-            pair_same += int((k in keys(a["steps"])) == (k in keys(b["steps"])))
-    denial_same = sum(1 for a, b in both.values() if bool(a.get("against")) == bool(b.get("against")))
-    disagree = [{"story": k, "reading_1": [h["title"] for h in a["steps"]],
-                 "reading_2": [h["title"] for h in b["steps"]]}
-                for k, (a, b) in sorted(both.items()) if bool(a["steps"]) != bool(b["steps"])]
-    rate = step_same / n if n else 0.0
-    turned = [Counter(), Counter()]
-    for a, b in both.values():
-        turned[0].update(a.get("notes") or {})
-        turned[1].update(b.get("notes") or {})
-    return {"both_read": n, "step_agree": step_same, "step_agree_rate": round(rate, 3),
-            "step_bar_met": n > 0 and rate >= 0.9, "same_step_set": set_same, "a_step_in_common": shared,
-            "pair_agree": pair_same, "pairs_both_answered": pair_n,
-            "with_step": [sum(1 for a, _ in both.values() if a["steps"]),
-                          sum(1 for _, b in both.values() if b["steps"])],
-            "denial_agree": denial_same, "turned_down": [dict(turned[0]), dict(turned[1])],
-            "step_disagreements": disagree}
-
-
-def agreement_text(rep):
-    n = rep["both_read"] or 1
-    pn = rep["pairs_both_answered"] or 1
-    lines = [f"Open list consistency test, {rep.get('day')} ({rep.get('prompt_version')}, {rep.get('model')})",
-             f"Shortlist: {rep.get('shortlist')} any-day stories; read twice: {rep['both_read']}.",
-             f"Step or no step: the two readings agree on {rep['step_agree']} ({rep['step_agree'] / n:.0%}); "
-             f"the bar is 9 in 10: {'met' if rep['step_bar_met'] else 'not met'}.",
-             f"Per headline: {rep['pair_agree']} of {rep['pairs_both_answered']} agree "
-             f"({rep['pair_agree'] / pn:.0%}).",
-             f"Stories with a step: {rep['with_step'][0]} in reading 1, {rep['with_step'][1]} in reading 2; "
-             f"the same steps in both: {rep['same_step_set']}; at least one step in common: {rep['a_step_in_common']}.",
-             f"A headline against the step (a denial, a no from the other side, a step away, a plan past the "
-             f"deadline) or none agrees on "
-             f"{rep['denial_agree']}.",
-             f"Answers the code turned down: {rep['turned_down'][0] or 'none'} and {rep['turned_down'][1] or 'none'}.",
-             f"The second bar (8 in 10 marked steps are real steps) needs the grades: grade_sheet.csv "
-             f"({rep.get('graded_sample')} rows, blind) and grades_builder.csv.",
-             "", "Stories where the readings disagree on step or no step:"]
-    for d in rep["step_disagreements"]:
-        lines.append(f"- {d['story']}: reading 1 {d['reading_1'] or 'none'}; reading 2 {d['reading_2'] or 'none'}")
-    return "\n".join(lines) + "\n"
-
-
-def grade_rows(done, stories, given, seed, sample):
-    """A random sample of the marked steps (each story and headline once,
-    whichever reading marked it)."""
-    seen, rows = {}, []
-    for (k, run), a in sorted(done.items()):
-        for h in a["data"]["steps"]:
-            key = (k, _key(h))
-            if key in seen:
-                seen[key]["readings"].append(run)
-                continue
-            s = stories[k]
-            row = {"story": k, "question": s["head"]["markets"][0]["question"],
-                   "settles": sentences(s)["settles"], "headline": h["title"],
-                   "source": h.get("source"), "published": h.get("published"), "readings": [run]}
-            seen[key] = row
-            rows.append(row)
-    rnd = random.Random(str(seed))
-    rows = rnd.sample(rows, min(sample, len(rows)))
-    for i, row in enumerate(rows, 1):
-        row["item"] = i
-    return rows
-
-
-def write_sheets(rows, out_dir):
-    cols = ["item", "question", "settles", "headline", "source", "published"]
-    with open(os.path.join(out_dir, "grade_sheet.csv"), "w", newline="") as f:
-        w = csv.writer(f)
-        w.writerow(cols + ["grade (step / not a step)", "note"])
-        for r in rows:
-            w.writerow([r[c] for c in cols] + ["", ""])
-    with open(os.path.join(out_dir, "grades_builder.csv"), "w", newline="") as f:
-        w = csv.writer(f)
-        w.writerow(["item", "headline", "grade (step / not a step)", "note"])
-        for r in rows:
-            w.writerow([r["item"], r["headline"], "", ""])
-    write_json([{k: r[k] for k in ("item", "story", "headline", "readings")} for r in rows],
-               os.path.join(out_dir, "grade_key.json"))
-
-
-# ── CLI ──────────────────────────────────────────────────────────────────────
-
-def main(argv=None):
-    ap = argparse.ArgumentParser(description="The \"Open now\" list: open markets a few people decide, with a new "
-                                             "step in the news.")
-    ap.add_argument("--out", default=OUT_PATH, help="open.json path (default web/public/data/open.json)")
-    ap.add_argument("--db", default=None, help="sqlite store (default data/watchlist/watchlist.db)")
-    ap.add_argument("--now", default=None, help="the run's time, ISO UTC (default: now)")
-    ap.add_argument("--dry-run", action="store_true",
-                    help="walk the pool and search the news, but ask the model nothing, store nothing and write no "
-                         "open.json: report what would be asked")
-    ap.add_argument("--skip-news", action="store_true", help="with --dry-run: no news searches either")
-    ap.add_argument("--news-limit", type=int, default=None, help="search the news for the first N stories only (tests)")
-    ap.add_argument("--news-max-age-hours", type=float, default=None,
-                    help=f"reuse a cached search this recent (default {NEWS_MAX_AGE_HOURS})")
-    ap.add_argument("--news-cache", default=NEWS_CACHE,
-                    help="the searches cache (default data/watchlist/cache/open_news.json)")
-    ap.add_argument("--report", default=None, help="write the run's summary JSON here")
-    ap.add_argument("--workers", type=int, default=STEP_WORKERS,
-                    help=f"step readings asked at once (default {STEP_WORKERS})")
-    ap.add_argument("--catch-up", action="store_true",
-                    help="read only what today's run left unread and rebuild today's list from its searches "
-                         "(nothing to do: no change)")
-    ap.add_argument("--consistency", metavar="DIR", default=None,
-                    help="the consistency test of the step reading: read the whole shortlist twice (the second in "
-                         "reverse order), write the agreement report and a blind grading sheet to DIR")
-    ap.add_argument("--seed", default=None, help="seed of the grading sample (default: the day)")
-    ap.add_argument("--sample", type=int, default=30, help="marked steps in the grading sample (default 30)")
-    args = ap.parse_args(argv)
-    budget = None
-    conn = store.connect(args.db) if args.db else store.default_conn()
-    now = to_epoch(args.now) if args.now else None
-    age = args.news_max_age_hours
-    if args.consistency:
-        consistency(args.consistency, conn=conn, now=now, seed=args.seed, sample=args.sample,
-                    news_cache_path=args.news_cache, news_max_age_hours=age if age is not None else NEWS_MAX_AGE_HOURS,
-                    workers=args.workers)
-        return
-    if args.skip_news and not args.dry_run:
-        ap.error("--skip-news needs --dry-run")
-    if args.catch_up:
-        summary = catch_up(conn=conn, now=now, out_path=args.out, news_cache_path=args.news_cache,
-                           report_path=args.report, workers=args.workers, budget=budget)
-    else:
-        summary = daily(conn=conn, now=now, out_path=args.out, dry_run=args.dry_run, skip_news=args.skip_news,
-                        news_cache_path=args.news_cache,
-                        news_max_age_hours=age if age is not None else NEWS_MAX_AGE_HOURS,
-                        news_limit=args.news_limit, report_path=args.report, workers=args.workers, budget=budget)
-    if summary is None:
-        return
-    if not args.dry_run:
-        for kind, msg in summary_problems(summary):
-            problems.note(msg, kind)
-    if args.dry_run:
-        log(json.dumps({k: summary[k] for k in ("counts", "stories", "would_ask", "left_out_by_words")}, indent=1))
-
-
-_ALL_FAILED = re.compile(r"\(all (\d+) readings failed\)")
-
-
-def down_kind(text):
-    """The kind (watchlist.problems) of why the model was given up on: the setup's when the key was refused
-    (ModelDown's own words, "the key was refused: HTTP 403 ..."); the code's when every step reading's request
-    was refused (a plain 400: a request the API cannot take) or, over 3 or more readings, every answer answered
-    no headline (the prompt and the model no longer meet); else outside (busy, a spent allowance, the news). A
-    gone model is reported by the client itself (ai._report_gone)."""
-    text = str(text or "")
-    if "the key was refused:" in text:
-        return problems.CONFIG
-    if "the request was refused" in text:
-        return problems.CRASH
-    m = _ALL_FAILED.search(text)
-    if "answered no headline" in text and m and int(m.group(1)) >= 3:
-        return problems.CRASH
-    return problems.OUTSIDE
-
-
-def summary_problems(summary):
-    """What went wrong in a run, from daily()'s summary, for the run's report (watchlist.problems): [(kind,
-    message)] for a day the model or the news was down for (down_kind says whose problem it is), step readings
-    that stopped (the list was made without them), and naming that stopped part way. Running out of time is no
-    problem."""
-    out = []
-    down = summary.get("model_down")
-    kind = down_kind(f"{down} {summary.get('names_down')}")
-    if summary.get("kept_earlier_list"):
-        out.append((kind, f"the open list was not made again ({down}); the list made today at "
-                          f"{summary['kept_earlier_list'][11:16]} UTC stands"))
-    elif summary.get("status") == STATUS_STALE:
-        out.append((kind, f"the open list was not updated today ({down}); it keeps the last list's cards that can "
-                          f"still take a place"))
-    steps_down = summary.get("steps_down")
-    if steps_down and steps_down != WAITED_OUT and not down:     # the gate's own note says it waited out
-        out.append((down_kind(steps_down), f"the open list's step readings stopped ({steps_down}); the list was made "
-                                           f"without them"))
-    if summary.get("names_down") and not down:
-        out.append((kind, f"the open list's naming stopped part way ({summary['names_down']}); the unnamed stories "
-                          f"wait for the next run"))
-    return out
-
-
-if __name__ == "__main__":
-    raise SystemExit(problems.guard("open", main))

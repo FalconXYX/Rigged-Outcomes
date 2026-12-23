@@ -154,7 +154,7 @@ try {
   if (code === 0) {
     code = await sql(
       "UPDATE job_blob_parts SET created_at = created_at - 2 * 86400; " +
-        "UPDATE watches SET created_at = created_at - (CASE story WHEN 'prune watch year' THEN 400 ELSE 40 END) * 86400; " +
+        "UPDATE watches SET created_at = created_at - (CASE WHEN story IN ('prune watch year', 'link:prune-open-m') THEN 400 ELSE 40 END) * 86400; " +
         "INSERT INTO news_cache (key, day, fetched_at, body) VALUES ('smoke q old|7d', '2026-11-01', 0, '[]'); " +
         "INSERT INTO requests (condition_id, slug, question, url, winner, closed, day, status, requested_at, decided_at) VALUES " +
         "('0x" + "e".repeat(64) + "', 'prune-left', 'Will it be mended?', 'https://polymarket.com/event/prune-left', 'Yes', '2026-11-12T10:00:00Z', '2026-11-12', 'approved', 1, 1)",

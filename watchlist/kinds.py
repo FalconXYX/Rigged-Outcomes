@@ -48,7 +48,7 @@ the election keyword, "continues through") live here too, so the two lists
 share them; watchlist.upsets re-exports them unchanged. closed_exclusion()
 is the closed list's version after the approved factual changes (embargoed
 releases out; a company's own year-end list and a scripted speech or
-produced video are no longer left out), and upsets.candidates applies it
+produced video are no longer left out), and upsets.word_rules applies it
 before any model call.
 
     is_embargoed(question, event_title="") -> reason | None
@@ -265,7 +265,7 @@ def happened_side(question):
 def closed_exclusion(question, event_title=""):
     """The closed list's word rules after the approved factual changes, as
     the reason a market is left out before any model call, or None
-    (watchlist.upsets.candidates applies it). An election or a vote first (a
+    (watchlist.upsets.word_rules applies it). An election or a vote first (a
     combined market such as "Dem sweep & US recession" is an election), then
     embargoed releases, public counts (a company's own year-end list is not
     one), mention markets (the words of a scripted speech or a produced video

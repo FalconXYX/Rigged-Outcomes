@@ -72,7 +72,6 @@ export const BODY = { visitor: 4 * 1024, job: 1024 * 1024 } as const;
 export const MARKET_NAME = /^[a-z0-9_-]{1,40}$/;
 export const PAGE_NAME = /^[a-z0-9][a-z0-9-]{1,31}$/;
 export const CONDITION_ID = /^0x[0-9a-f]{64}$/;
-export const DAY_TEXT = /^\d{4}-\d{2}-\d{2}$/;
 
 // ---------- responses and errors ----------
 
@@ -102,6 +101,30 @@ export const noContent = () => new Response(null, { status: 204, headers: { "cac
 
 // ---------- bodies and fields ----------
 
+/** A stream's bytes, read up to `limit`: null, with the stream cancelled, once it runs over. A read error is thrown. */
+export async function readCapped(body: ReadableStream<Uint8Array>, limit: number): Promise<Uint8Array | null> {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    bytes.set(c, at);
+    at += c.byteLength;
+  }
+  return bytes;
+}
+
 /**
  * The JSON object in a request body, read up to `limit` bytes: larger is 413 too_large (checked on the
  * declared length first, then while reading), anything but a JSON object is 400 bad_request. The body must be
@@ -115,25 +138,8 @@ export async function readBody(req: Request, limit: number): Promise<Record<stri
   const declared = Number(req.headers.get("content-length") ?? 0);
   if (declared > limit) fail(413, "too_large", `The body is over ${limit} bytes.`);
   if (!req.body) fail(400, "bad_request", "A JSON body is required.");
-  const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > limit) {
-      await reader.cancel();
-      fail(413, "too_large", `The body is over ${limit} bytes.`);
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(size);
-  let at = 0;
-  for (const c of chunks) {
-    bytes.set(c, at);
-    at += c.byteLength;
-  }
+  const bytes = await readCapped(req.body, limit);
+  if (!bytes) fail(413, "too_large", `The body is over ${limit} bytes.`);
   let data: unknown;
   try {
     data = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes));
@@ -292,9 +298,6 @@ export function limitDay(req: Request, env: Env, at: number): string {
 
 const AUTH_FAILS = 10;
 
-/** The User-Agent the daily job sends (watchlist/sync.py, and the workflow's curl calls). */
-export const JOB_AGENT = "rigged-outcomes-job";
-
 /**
  * The job's sign-in: one bearer token (JOB_TOKEN). The token is compared first, so the right one always gets
  * in (one shared network's wrong guesses can't lock the job out). Wrong ones are counted per visitor; after 10
@@ -320,8 +323,10 @@ export const LIMITS = {
   marker: [10, 300],
   watch: [30, 1000],
   request: [5, 50],
+  /** a market pasted as a link put on the watchlist: Add's limits, as the daily run adds it once it resolves */
+  link_watch: [5, 50],
   /** a pasted link looked up on Polymarket (GET /api/lookup), counted only when Gamma is asked */
-  lookup: [100, 3000],
+  lookup: [100, 20_000],
 } as const;
 
 /** New markers one market's timeline takes a Toronto day, from everyone together (so no one fills it in a day). */

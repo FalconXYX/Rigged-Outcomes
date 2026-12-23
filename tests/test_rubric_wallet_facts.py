@@ -95,6 +95,21 @@ def test_market_facts():
     assert [w["flags"]["category"] for w in doc["whales"]] == ["critical", "normal"]
 
 
+def test_a_broken_history_feed_raises():
+    # has_more with no cursor, a repeated cursor, no pagination block: never read as a complete history
+    for pg in ({"has_more": True}, {"has_more": True, "next_cursor": "c1"}, None):
+        src = wf.Polymarket(None, rate=0, getter=lambda url, params, pg=pg: {"data": [{"timestamp": 1}],
+                                                                             **({"pagination": pg} if pg else {})})
+        try:
+            src.trades_before("0xw", T0)
+        except RuntimeError:
+            continue
+        raise AssertionError(f"no error for {pg}")
+    ok = wf.Polymarket(None, rate=0, getter=lambda url, params: {"data": [], "pagination": {"has_more": False}})
+    assert ok.trades_before("0xw", T0) == ([], False)
+
+
 if __name__ == "__main__":
     test_market_facts()
+    test_a_broken_history_feed_raises()
     print("ok")

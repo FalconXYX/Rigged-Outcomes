@@ -918,9 +918,6 @@ def test_label_markets_splits_a_refused_batch_once():
     assert calls == [["1", "2", "3", "4"], ["1", "2"], ["3", "4"]]         # halves asked once, not split again
     assert set(got) == {"1", "2"} and c.skip == set() and c.stats["refused"] == 2
     assert store.get_ai_label(conn, "3", ai.rules_sha1(RULES)) is None      # not cached: asked again next run
-    groups = [{"event_id": "e", "event": {"id": "e"}, "markets": ms}]
-    kept, excluded = ai.apply_exclusions(groups, got)
-    assert [m["id"] for m in kept[0]["markets"]] == ["1", "2", "3", "4"] and excluded == []
     # a one-market batch that is refused is not asked again
     with fake_key():
         c = client([FakeResp(400, {"error": {"message": "Request contains an invalid argument."}}), batch_reply([])])
@@ -960,35 +957,6 @@ def test_label_markets_raises_on_a_refused_key():
         e = raises(lambda: ai.label_markets([market("1"), market("2")], conn=store.connect(":memory:"), client=c),
                    ai.GeminiError)
     assert e.status == 403 and len(c.session.calls) == 1
-
-
-def test_label_pool_and_apply_exclusions():
-    conn = store.connect(":memory:")
-    ev1, ev2 = {"id": "e1", "title": "Gold ladder"}, {"id": "e2", "title": "Ceasefire"}
-    gold = market("1", rules=RULES, q="Will gold hit $9k?")
-    gold2 = market("2", rules=RULES, q="Will gold hit $10k?")
-    cease = market("3", rules=RULES, q="Ceasefire by December 31?")
-    unl = market("4", rules=RULES, q="Unlabelled?")
-    groups = [{"event_id": "e1", "event": ev1, "markets": [gold, gold2]},
-              {"event_id": "e2", "event": ev2, "markets": [cease, unl]}]
-    price = answer("x", type_="price_level", kind="any_day", date=None, quote="the official broadcast")
-    with fake_key():
-        c = client(replier({"1": {**price, "id": "1"}, "2": {**price, "id": "2"}}, skip=("4",)), retries=1)
-        labels = ai.label_pool(groups, conn=conn, client=c, workers=1)
-    assert "Event: Gold ladder" in c.session.calls[0]["json"]["input"]
-    assert set(labels) == {"1", "2", "3"}                                   # "4" was never answered
-    kept, excluded = ai.apply_exclusions(groups, labels)
-    assert [g["event_id"] for g in kept] == ["e2"] and [m["id"] for m in kept[0]["markets"]] == ["3", "4"]
-    assert [(m["id"], lab["type"]) for m, lab in excluded] == [("1", "price_level"), ("2", "price_level")]
-    assert len(groups[0]["markets"]) == 2                                   # the input groups are not changed
-
-
-def test_agreement_counts():
-    a = {"1": ai.validate(answer(1), RULES), "2": ai.validate(answer(2), RULES)}
-    b = {"1": ai.validate(answer(1), RULES), "2": ai.validate(answer(2, type_="other"), RULES), "3": a["1"]}
-    r = ai._agreement(a, b)
-    assert r["n"] == 2 and r["agree"]["type"] == 1 and r["agree"]["reveal_date"] == 2
-    assert r["agree_pct"]["type"] == 50.0 and [d["market_id"] for d in r["disagreements"]] == ["2"]
 
 
 def no_network(*a, **k):

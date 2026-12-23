@@ -6,11 +6,10 @@ dashboard (web/). Every calculation here mirrors the Dash apps line for line so
 the numbers on the site match the Python output, except which positions are
 whales (below).
 
-    python3 -m pipeline.export   # data/*.csv -> web/public/data/ (CSVs from the original-project branch)
-
-Outputs
-    data/index.json              one entry per market (+ ranking fields)
-    data/markets/<name>.json     timeline + traders for one market
+export_one builds a market's two outputs from its clean and insiders frames
+(add_market.build, for an added market and the original ones alike):
+    its index.json entry         (+ ranking fields)
+    its markets/<name>.json      timeline + traders for one market
 
 Timestamps are exported as epoch seconds of the US/Eastern wall clock read as
 if it were UTC (the Dash apps plot naive Eastern times). The frontend formats
@@ -24,15 +23,9 @@ rule (every winning-side position over the threshold, SELL exits and
 near-certain buys included, less the early ones an IQR filter on first-trade
 time left out) while the traders panel showed whatever the insiders file
 held; the card and the page disagreed on most markets.
-
-export_one also takes a market's clean and insiders frames in memory (an
-added market's steps, backend/add_steps.py), giving the same page as from
-the files.
 """
 import json
 import math
-import os
-import time
 from collections import Counter
 from decimal import ROUND_HALF_UP, Decimal
 from types import SimpleNamespace
@@ -43,15 +36,9 @@ import pandas as pd
 
 from pipeline import scrape_insiders
 
-MARKETS_FILE = "markets.json"
-OUT_DIR = os.path.join("web", "public", "data")
-
 EASTERN = ZoneInfo("America/New_York")
 EPOCH = pd.Timestamp("1970-01-01")
 
-# Must match VisualizeInsiders.py / scrape_insiders.py
-PERCENT_VOLUME = 80.0
-FIRST_X_TRADES = 10
 ODDS_ROLLING_WINDOW = 12
 
 # Values are exported at the CSVs' own precision (4 dp). Rounding to cents
@@ -122,17 +109,13 @@ def get_net_profit(row):
     return max(0.0, payout - stake)
 
 
-def prepare_market(m, data_dir="data", df=None):
-    """Load one market's clean CSV (or take its frame, df: not changed) and
-    compute everything the timeline, the traders panel and the ranking
+def prepare_market(m, df):
+    """From one market's clean frame (df: not changed), compute everything the timeline, the traders panel and the ranking
     fields share: the whale threshold, the winner mask, the market's whale
     set (scrape_insiders.whale_set: the positions its insiders file scores,
     with the per-whale profit) and the crowd (every other position). Each
     position is a whale or the crowd, once."""
-    if df is None:
-        df = pd.read_csv(os.path.join(data_dir, f"{m['output']}_clean.csv"))
-    else:
-        df = df.copy()
+    df = df.copy()
     # Raw ISO strings: the join key back to _insiders.csv (target_trade_time).
     df["first_trade_raw"] = df["first_trade"].astype(str)
     for col in ("first_trade", "last_trade"):
@@ -313,17 +296,16 @@ def categorize(row):
     return "normal"
 
 
-def load_insiders(m, data_dir="data", df=None):
+def load_insiders(m, df):
     """One row per whale position scored by scrape_insiders.py (a wallet can
-    have several rows in one market), from the file or its frame (df: not
+    have several rows in one market), from its insiders frame (df: not
     changed). None when it holds no whale rows (a small market scores
     nobody: the file is a header only, or, from older runs, a lone
     market_title column), so the market exports without a traders panel
     instead of failing the build."""
-    path = os.path.join(data_dir, f"{m['output']}_insiders.csv")
-    df = pd.read_csv(path) if df is None else df.copy()
+    df = df.copy()
     if "user_id" not in df.columns or df.empty:
-        print(f"  ! {path}: no whale rows; exporting {m['name']} without traders")
+        print(f"  ! {m['name']}: no whale rows; exporting it without traders")
         return None
     df["category"] = df.apply(categorize, axis=1)
     return df
@@ -418,7 +400,7 @@ def build_traders(df, spectrum=None):
         "pctSuspicious": rs(pct_suspicious, 1),
         "totalWhales": int(len(df)),
         "flaggedAccounts": int(len(suspicious_df)),
-        "thresholds": {"firstX": FIRST_X_TRADES, "percentVolume": PERCENT_VOLUME},
+        "thresholds": {"firstX": scrape_insiders.FIRST_X_TRADES, "percentVolume": scrape_insiders.PERCENT_VOLUME},
         "traders": traders,
     }
     if spectrum and spectrum.get("whales"):
@@ -620,27 +602,18 @@ def card_problems(entry, page):
     return out
 
 
-# ── Main ─────────────────────────────────────────────────────────────────────
+# ── One market ───────────────────────────────────────────────────────────────
 
-def export_one(m, data_dir="data", clean=None, insiders=None, spectrum=None):
+def export_one(m, clean, insiders=None, spectrum=None):
     """One market's index.json entry and its markets/<name>.json payload, from
-    <data_dir>/<Output>_clean.csv and, when it is there, _insiders.csv; or,
-    with clean (a frame read from the clean CSV, as pd.read_csv reads it),
-    from that and insiders (the insiders frame, None when it has none). "Add
-    to main page" builds an added market's page this way (add_market.py).
-    spectrum: the wallet rubric's page part for this market (build_traders);
-    the index entry then carries "spectrum" (spectrum_summary). Raises
-    ValueError when a whale of the market has no row in its insiders file
-    (scored_rows)."""
-    if clean is not None:
-        prep = prepare_market(m, df=clean)
-        insiders = load_insiders(m, data_dir, df=insiders) if insiders is not None else None
-    else:
-        prep = prepare_market(m, data_dir)
-        insiders = None
-        if os.path.exists(os.path.join(data_dir, f"{m['output']}_insiders.csv")):
-            insiders = load_insiders(m, data_dir)
-    insiders = scored_rows(prep, insiders)
+    clean (a frame read from the clean CSV, as pd.read_csv reads it) and
+    insiders (the insiders frame, None when it has none). "Add to main page"
+    builds an added market's page this way (add_market.py). spectrum: the
+    wallet rubric's page part for this market (build_traders); the index
+    entry then carries "spectrum" (spectrum_summary). Raises ValueError when
+    a whale of the market has no row in its insiders file (scored_rows)."""
+    prep = prepare_market(m, clean)
+    insiders = scored_rows(prep, load_insiders(m, insiders) if insiders is not None else None)
 
     title, timeline = build_timeline(prep)
     traders = None
@@ -686,36 +659,5 @@ def export_one(m, data_dir="data", clean=None, insiders=None, spectrum=None):
 
 
 def page_bytes(payload):
-    """A market's page as this script writes markets/<name>.json, byte for byte."""
+    """A market's page as markets/<name>.json, byte for byte."""
     return json.dumps(payload, separators=(",", ":"), allow_nan=False).encode("utf-8")
-
-
-def main():
-    t0 = time.perf_counter()
-    with open(MARKETS_FILE) as f:
-        markets = json.load(f)
-
-    os.makedirs(os.path.join(OUT_DIR, "markets"), exist_ok=True)
-
-    index = []
-    for m in markets:
-        clean_csv = f"data/{m['output']}_clean.csv"
-        if not os.path.exists(clean_csv):
-            print(f"  skip {m['name']}: {clean_csv} missing")
-            continue
-        entry, payload = export_one(m)
-        path = os.path.join(OUT_DIR, "markets", f"{m['name']}.json")
-        with open(path, "wb") as f:
-            f.write(page_bytes(payload))
-        index.append(entry)
-        print(f"  ✓ {m['name']:<10} {os.path.getsize(path) / 1024:>7.0f} KB  {entry['title']}")
-
-    with open(os.path.join(OUT_DIR, "index.json"), "w") as f:
-        json.dump({"markets": index}, f, separators=(",", ":"), allow_nan=False)
-    print(f"Exported {len(index)} market(s) to {OUT_DIR}/")
-
-    print(f"Done in {time.perf_counter() - t0:.1f}s")
-
-
-if __name__ == "__main__":
-    main()

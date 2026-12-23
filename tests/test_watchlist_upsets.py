@@ -27,8 +27,8 @@ cases kept by every rule; that every closed market is counted once, checked
 or under one reason. And the approved
 factual changes (2026-11-13): embargoed releases dropped before any model
 call, a company's year-end list and a scripted speech's words checked, the
-"On the open list from" link to the open list, --since, the site's watchlist
-(--watched), the lists a run makes again (markets not checked, a list never
+"On the open list from" link to the open list, the site's watchlist, the
+lists a run makes again (markets not checked, a list never
 made), and what a count keeps of earlier lists: a pick whose market could not
 be checked again stays as it was, a market sent to the main page keeps its
 place, and no pick is carried into the list of another day.
@@ -40,10 +40,9 @@ a country joining an accord or a bloc. A market closed on or after the day
 its question names ended on its deadline, not early, and a pick whose market
 the rules now leave out is not kept (one not checked or watched is).
 """
-import json
 import os
 import sys
-import tempfile
+import types
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -214,8 +213,8 @@ def test_an_event_closed_across_a_midnight_is_one_candidate_the_winners():
         own = up.list_window(day)
         holds = "2026-11-20" in own                                   # the winner's day
         asked.clear()
-        with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, judge__check_markets=checks):
-            d = up.run_day(day, ms, store.connect(":memory:"))
+        with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, steps__checks=checks):
+            d = _run_day(day, ms, store.connect(":memory:"))
         assert asked == (["win"] if holds else []) and d["candidates"] == int(holds), (day, asked, d["dropped"])
         assert d["dropped"] == ({up.SAME_EVENT: 1} if "2026-11-21" in own else {}), (day, d["dropped"])
         assert [(p["question"], p["winner"]) for p in d["picks"]] == \
@@ -231,8 +230,8 @@ def test_an_event_closed_across_a_midnight_is_one_candidate_the_winners():
     for day in ("2026-11-21", "2026-11-19"):
         own = up.list_window(day)
         with _Patch(ai__label_markets=lambda kept, conn=None, **k: {},
-                    judge__check_markets=_checks({"s1": "potential case", "s2": "potential case"})):
-            d = up.run_day(day, songs, store.connect(":memory:"))
+                    steps__checks=_checks({"s1": "potential case", "s2": "potential case"})):
+            d = _run_day(day, songs, store.connect(":memory:"))
         holds = "2026-11-19" in own
         assert [p["condition_id"] for p in d["picks"]] == (["s1"] if holds else []) and d["candidates"] == int(holds)
         assert d["dropped"] == ({up.SAME_EVENT: 1} if "2026-11-21" in own else {}), (day, d)
@@ -248,10 +247,10 @@ def test_an_event_closed_across_a_midnight_is_one_candidate_the_winners():
         mine = [m for m in agents if _on(m) in up.list_window(day)]
         asked.clear()
         with _Patch(ai__label_markets=lambda kept, conn=None, **k: {},
-                    judge__check_markets=lambda ms_, conn, client=None, **kw: (
+                    steps__checks=lambda ms_, conn, client=None, **kw: (
                         asked.extend(m["conditionId"] for m in ms_) or _checks({"anth": "potential case",
                                                                                 "perp": "potential case"})(ms_, conn))):
-            d = up.run_day(day, agents, store.connect(":memory:"))
+            d = _run_day(day, agents, store.connect(":memory:"))
         assert sorted(asked) == sorted(m["conditionId"] for m in mine) and d["candidates"] == len(mine), (day, d)
         assert not d["dropped"] and d["closed_markets"] == len(mine), (day, d)
         # one card a story (both are the event's): the newest close
@@ -423,11 +422,11 @@ def test_a_decision_about_a_team_or_a_person_is_kept_a_game_is_not():
     # City market resolved No (none announced by November 20), so nothing happened and it is left out
     labels = lambda kept, conn=None, **k: {m["id"]: {"type": "court_regulator"} for m in kept}     # noqa: E731
     with _Patch(ai__label_markets=labels):
-        cands, dropped = up.candidates([decisions[0]], None)
+        cands, dropped = _candidates([decisions[0]], None)
         assert [m["id"] for m, _, _ in cands] == ["mc"] and not dropped
         no = dict(decisions[0], outcomePrices='["0", "1"]', endDate="2026-11-21T04:59:00Z",
                   closedTime="2026-11-21 07:01:25+00")
-        cands, dropped = up.candidates([no], None)
+        cands, dropped = _candidates([no], None)
     assert cands == [] and dropped == {up.NOTHING: 1}
 
 
@@ -606,6 +605,27 @@ def _market(cid, question, title, eid, winner="Yes", vol=50_000, closed="2026-11
 DAY12 = "2026-11-12"          # the Toronto day of _market's close (15:00 EST)
 
 
+def _candidates(markets, conn):
+    """One day's closed markets through the word rules, the labels and after_labels, as the daily steps run them."""
+    kept, dropped = up.word_rules(markets, conn)
+    return up.after_labels(kept, up.ai.label_markets(kept, conn=conn) if kept else {}, conn, dropped)
+
+
+# the daily run's closed.judge, as each test stands it in: checks(markets, conn) -> {condition id: check}
+_STEPS = types.SimpleNamespace(checks=None)
+
+
+def _run_day(day, markets, conn, now=None, **kw):
+    """upsets.run_day with its labels and checks made first, as the daily run's steps make them: ai.label_markets
+    (each test's stand-in) for the list's own days, and _STEPS.checks for the candidates due a check."""
+    scanned = up.scan_days(markets, conn, up.window_of(day))
+    own = [m for d in up.list_window(day) for m in (scanned.get(d) or {}).get("markets") or []]
+    labels = up.ai.label_markets(own, conn=conn) if own else {}
+    todo = [m for m, _, _ in up.window_candidates(scanned, day, labels, conn)[0] if up.due(m, now)]
+    checks = _STEPS.checks(todo, conn) if _STEPS.checks and todo else {}
+    return up.run_day(day, markets, conn, labels, checks, scanned=scanned, now=now, **kw)
+
+
 class _Patch:
     """Swap module attributes for a test and put them back."""
     def __init__(self, **swaps):
@@ -624,7 +644,7 @@ class _Patch:
     @staticmethod
     def _at(key):
         mod, name = key.split("__")
-        return {"ai": up.ai, "judge": up.judge, "up": up}[mod], name
+        return {"ai": up.ai, "judge": up.judge, "up": up, "steps": _STEPS}[mod], name
 
 
 EMBARGOED = [("Will monthly inflation increase by 0.4% in October?", "October Inflation US - Monthly"),
@@ -661,7 +681,7 @@ def test_embargoed_releases_dropped_before_any_model_call():
     ms.append(_market("v", "Will MrBeast's next video get at least 100 million views on week 1?", "MrBeast views", "ev"))
     asked = []
     with _Patch(ai__label_markets=lambda kept, conn=None, **k: (asked.extend(m["question"] for m in kept) or {})):
-        cands, dropped = up.candidates(ms, conn=None)
+        cands, dropped = _candidates(ms, conn=None)
     assert dropped[kinds.EMBARGO_REASON] == len(EMBARGOED)                  # the reason the page lists, as given
     assert not set(asked) & {q for q, _ in EMBARGOED}                       # no model call for them, not even a label
     # a company's own year-end list and a scripted speech's words are checked now; unscripted mentions and
@@ -687,7 +707,7 @@ def test_dropped_ladder_takes_its_later_dates_along():
     for label, reason in (("election_vote", "election or vote"), ("game_sport", "game or sport")):
         ladder = _ladder("l", "el", "Project Lumen chosen")
         with _Patch(ai__label_markets=lambda kept, conn=None, **k: {m["id"]: {"type": label} for m in kept}):
-            cands, dropped = up.candidates(ladder, conn=None)
+            cands, dropped = _candidates(ladder, conn=None)
         assert cands == [] and dict(dropped) == {reason: 3}, (label, dropped)
 
 
@@ -727,8 +747,8 @@ def test_every_closed_market_is_counted_once():
         return {m["conditionId"]: {"verdict": "weak", "what_happened": "", "surprise": "yes", "who_knew_first": "the board",
                                    "public_signals": "none", "reason": ""} for m in cands if m is not unchecked}
     with _Patch(ai__label_markets=lambda kept, conn=None, **k: {m["id"]: labels[m["id"]] for m in kept},
-                judge__check_markets=checks):
-        d = up.run_day(DAY12, ms, store.connect(":memory:"))
+                steps__checks=checks):
+        d = _run_day(DAY12, ms, store.connect(":memory:"))
     assert d["closed_markets"] == len(ms) == d["checked"] + sum(d["dropped"].values())
     assert d["dropped"] == {"election or vote": 3, up.SAME_EVENT: 2, kinds.EMBARGO_REASON: 1, up.UNCHECKED: 1,
                             up.NOTHING: 1}, d["dropped"]
@@ -736,7 +756,7 @@ def test_every_closed_market_is_counted_once():
 
 
 def _checks(verdicts):
-    """A judge.check_markets stand-in: {condition id: check} for the ids in verdicts."""
+    """A stand-in for the daily run's checks (_STEPS.checks): {condition id: check} for the ids in verdicts."""
     def run(ms, conn, client=None, **kw):
         return {m["conditionId"]: {"verdict": verdicts[m["conditionId"]], "what_happened": "", "surprise": "yes",
                                    "who_knew_first": "the board", "public_signals": "none", "reason": "",
@@ -770,8 +790,8 @@ def test_a_list_holds_the_markets_that_closed_on_its_day():
     mine = [m for m in ms if _on(m) in own]
     assert {"first", "noon", "last"} <= {m["id"] for m in mine} and "after" not in {m["id"] for m in mine}
     with _Patch(ai__label_markets=lambda kept, conn=None, **k: {},
-                judge__check_markets=_checks({m["conditionId"]: "weak" for m in ms})):
-        d = up.run_day(day, ms, store.connect(":memory:"))
+                steps__checks=_checks({m["conditionId"]: "weak" for m in ms})):
+        d = _run_day(day, ms, store.connect(":memory:"))
     assert d["day"] == day and d["window_days"] == up.WINDOW_DAYS and d["window_from"] == up.window_from(day) == own[0]
     assert d["closed_markets"] == d["candidates"] == d["checked"] == len(mine)
     newest = sorted(mine, key=lambda m: -to_epoch(m["closedTime"]))
@@ -803,8 +823,8 @@ def test_the_0400_run_checks_every_market_of_the_day_before():
     def checks(ms, conn, client=None, **kw):
         asked.extend(m["conditionId"] for m in ms)
         return _found({"l": "potential case", "z": "weak", "n": "weak"})(ms, conn)
-    with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, judge__check_markets=checks):
-        d = up.run_day("2026-11-18", [late, last, noon], store.connect(":memory:"), now=now)
+    with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, steps__checks=checks):
+        d = _run_day("2026-11-18", [late, last, noon], store.connect(":memory:"), now=now)
     assert sorted(asked) == ["l", "n", "z"] and not d["dropped"] and d["checked"] == 3 and up.to_check(d) == 0
     assert d["picks"][0]["condition_id"] == "l"              # the 23:00 market on its day's list, the newest
     assert up.list_days(None, now) == ["2026-11-18"]         # the page's newest list from this run to midnight
@@ -819,8 +839,8 @@ def test_the_0400_run_checks_every_market_of_the_day_before():
     # the next run makes it again and checks it
     early = to_epoch("2026-11-19T07:30:00Z")                 # 02:30 on Nov 19
     asked.clear()
-    with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, judge__check_markets=checks):
-        d = up.run_day("2026-11-18", [late, last, noon], store.connect(":memory:"), now=early)
+    with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, steps__checks=checks):
+        d = _run_day("2026-11-18", [late, last, noon], store.connect(":memory:"), now=early)
     assert sorted(asked) == ["l", "n"] and d["dropped"] == {up.WAITING: 1} and d["closed_markets"] == d["checked"] + 1
     assert up.to_check(d) == 1 and not up.due(last, early) and up.due(last, early + 3600)
     d["counted_at"] = "2026-11-19T02:30:00-05:00"
@@ -837,7 +857,7 @@ def test_a_check_that_found_no_report_makes_its_list_again():
              "surprise": "unknown", "who_knew_first": "the team", "public_signals": "unknown", "reason": "",
              "headlines": [], "tries": 1}
     with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}):
-        d = up.run_day("2026-11-18", [m], store.connect(":memory:"), checks={"q": up.judge.settle(first)},
+        d = up.run_day("2026-11-18", [m], store.connect(":memory:"), {}, {"q": up.judge.settle(first)},
                        now=to_epoch("2026-11-19T09:00:00Z"))
     assert d["rechecks"] == 1 and up.to_check(d) == 1 and d["picks"][0]["verdict"] == "weak"     # judge.settle
     d["counted_at"] = "2026-11-19T04:00:00-05:00"
@@ -845,14 +865,14 @@ def test_a_check_that_found_no_report_makes_its_list_again():
     found = dict(first, what_happened="It shipped.", public_at="2026-11-19T02:10:00Z", tries=2,
                  headlines=[{"title": "Quiet Gamma ships", "source": "AP", "published": "2026-11-19T02:10:00Z"}])
     with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}):
-        d = up.run_day("2026-11-18", [m], store.connect(":memory:"), checks={"q": up.judge.settle(found)},
+        d = up.run_day("2026-11-18", [m], store.connect(":memory:"), {}, {"q": up.judge.settle(found)},
                        now=to_epoch("2026-11-20T09:00:00Z"))
     assert d["rechecks"] == 0 and up.to_check(d) == 0 and d["picks"][0]["verdict"] == "potential case"
     assert d["picks"][0]["public_at"] == "2026-11-19T02:10:00Z"
     # a second check that found no report again is final (RECHECKS): the list is not made again for it
     again = dict(first, tries=2)
     with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}):
-        d = up.run_day("2026-11-18", [m], store.connect(":memory:"), checks={"q": again})
+        d = up.run_day("2026-11-18", [m], store.connect(":memory:"), {}, {"q": again})
     assert d["rechecks"] == 0 and up.to_check(d) == 0
 
 
@@ -878,8 +898,8 @@ def test_a_market_one_walk_missed_is_listed_once_a_later_walk_finds_it():
     conn = store.connect(":memory:")
 
     def count(day, markets, at):
-        with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, judge__check_markets=checks):
-            d = up.run_day(day, markets, conn, now=to_epoch(at))
+        with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, steps__checks=checks):
+            d = _run_day(day, markets, conn, now=to_epoch(at))
         d["counted_at"] = up.local_iso(to_epoch(at))
         return d
     l18 = count("2026-11-18", [seen], "2026-11-19T09:05:00Z")             # the walk missed one
@@ -947,11 +967,11 @@ def test_a_market_settled_late_is_left_out_unless_it_was_sent():
                                      "public_signals": "none", "reason": "",
                                      "headlines": [{"title": m["question"], "source": "AP", "published": public}]}
         return out
-    with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, judge__check_markets=checks):
-        d = up.run_day(DAY12, [late, fresh, kyiv], store.connect(":memory:"))
+    with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, steps__checks=checks):
+        d = _run_day(DAY12, [late, fresh, kyiv], store.connect(":memory:"))
         assert [p["condition_id"] for p in d["picks"]] == ["n"] and d["dropped"] == {up.OLD_NEWS: 2}
         assert d["picks"][0]["public_at"] == "2026-11-11T19:47:00Z"          # the first report's own stamp
-        d = up.run_day(DAY12, [late, fresh, kyiv], store.connect(":memory:"), requested=frozenset({"l", "k"}))
+        d = _run_day(DAY12, [late, fresh, kyiv], store.connect(":memory:"), requested=frozenset({"l", "k"}))
         assert sorted(p["condition_id"] for p in d["picks"]) == ["k", "l", "n"]
 
 
@@ -1010,9 +1030,9 @@ def test_the_main_pages_seven_cases_pass_every_rule():
         assert not up.judge.settled_late(cks[m["conditionId"]], m), m["question"]
         assert up.judge.settle(cks[m["conditionId"]])["verdict"] == "potential case", m["question"]
     with _Patch(ai__label_markets=lambda kept, conn=None, **k: labels,
-                judge__check_markets=lambda ms_, conn, client=None, **kw: {m["conditionId"]: up.judge.settle(cks[m["conditionId"]])
+                steps__checks=lambda ms_, conn, client=None, **kw: {m["conditionId"]: up.judge.settle(cks[m["conditionId"]])
                                                                           for m in ms_}):
-        d = up.run_day("2026-11-19", ms, conn)
+        d = _run_day("2026-11-19", ms, conn)
     assert d["checked"] == 7 and d["verdicts"] == {"potential case": 7} and not d["dropped"], d["dropped"]
     # 3 of 7 potential cases: the bigger surprise ("somewhat" before "no"), the fewer public signs (some before
     # unknown: the court's ruling waits), a few people holding the answer (group 1), then the newest close
@@ -1043,8 +1063,8 @@ def test_on_the_open_list_from():
                       f"w{i}", vol=900_000 - i) for i in range(6)]
     assert up.open_idents([huang]) == ["e9", "ev-e9", "m-h"]
     verdicts = dict({"h": "potential case"}, **{m["conditionId"]: "weak" for m in others})
-    with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, judge__check_markets=_checks(verdicts)):
-        d = up.run_day(DAY12, [huang] + others, conn)
+    with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, steps__checks=_checks(verdicts)):
+        d = _run_day(DAY12, [huang] + others, conn)
     shown = {p["condition_id"]: p for p in d["picks"]}
     # the potential case first, then weak ones: 3 places
     assert len(shown) == up.PER_DAY and d["picks"][0]["condition_id"] == "h"
@@ -1053,13 +1073,6 @@ def test_on_the_open_list_from():
     # a market counted under another (a later date, the same news) carries the link too
     assert store.open_listed_since(conn, up.open_idents([others[0], huang])) == "2026-11-09"
     assert store.open_listed_since(conn, up.open_idents(others)) is None
-
-
-def test_days_since():
-    now = to_epoch("2026-11-13T08:57:00Z")                  # 03:57 on Nov 13 in Toronto: yesterday is Nov 12
-    assert up.days_since("2026-10-30", now) == 14 and up.days_since("2026-11-12", now) == 1
-    assert up.days_since("2026-11-13", now) is None and up.days_since("Oct 30", now) is None
-    assert up.days_since("", now) is None
 
 
 def test_open_listed_markets_get_a_verdict_and_the_shared_words():
@@ -1077,11 +1090,11 @@ def test_open_listed_markets_get_a_verdict_and_the_shared_words():
                     "e8")
     labels = {"t": {"type": "election_vote"}, "u": {"type": "election_vote"}}
     with _Patch(ai__label_markets=lambda kept, conn=None, **k: {m["id"]: labels[m["id"]] for m in kept}):
-        cands, dropped = up.candidates([listed, other], conn)
+        cands, dropped = _candidates([listed, other], conn)
     assert [m["id"] for m, _, _ in cands] == ["t"] and dropped == {"election or vote": 1}
     # ... but nothing happened is left out, open card or not
     with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}):
-        cands, dropped = up.candidates([dict(listed, outcomePrices='["0", "1"]')], conn)
+        cands, dropped = _candidates([dict(listed, outcomePrices='["0", "1"]')], conn)
     assert cands == [] and dropped == {up.NOTHING: 1}
     words = up.vocabulary(listed, conn)
     assert words["kind"] == "merger_acquisition" and words["group"] == 1
@@ -1093,8 +1106,8 @@ def test_open_listed_markets_get_a_verdict_and_the_shared_words():
 
 
 def test_picks_on_the_site_watchlist_are_marked():
-    # --watched (the daily job's work.json): the pick whose open card is on the site's watchlist is marked
-    # "watched"; the others, and every pick when the card is not on it, carry no mark
+    # the pick whose open card is on the site's watchlist (the run's work) is marked "watched"; the others, and every
+    # pick when the card is not on it, carry no mark
     conn = store.connect(":memory:")
     card = {"id": "huang-out", "place": "new step", "label": "new", "listed_since": "2026-11-09",
             "event_ids": ["e9"], "slugs": ["ev-e9"]}
@@ -1102,22 +1115,15 @@ def test_picks_on_the_site_watchlist_are_marked():
     huang = _market("h", "Jensen Huang announced resignation or removal by November 12, 2026?",
                     "Jensen Huang out as Nvidia CEO?", "e9")
     other = _market("o", "Will Project1 launch a token by November 12, 2026?", "Project1 token launch", "w1")
-    with tempfile.TemporaryDirectory() as tmp:
-        work = os.path.join(tmp, "work.json")
-        with open(work, "w") as f:
-            json.dump({"watched": [{"story": "huang-out"}, {"story": "gone"}, {"count": 3}]}, f)
-        watched = up.load_watched(work)
-        assert watched == {"huang-out", "gone"}
-        assert up.load_watched(os.path.join(tmp, "missing.json")) == set()
-        with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, judge__check_markets=_checks({"h": "weak",
-                                                                                                     "o": "weak"})):
-            d = up.run_day(DAY12, [huang, other], conn, watched=watched)
-            shown = {p["condition_id"]: p for p in d["picks"]}
-            assert shown["h"]["watched"] is True and "watched" not in shown["o"]
-            d = up.run_day(DAY12, [huang, other], conn, watched={"gone"})
-            assert all("watched" not in p for p in d["picks"])
-            d = up.run_day(DAY12, [huang, other], conn)
-            assert all("watched" not in p and "watchers" not in p for p in d["picks"])
+    watched = {"huang-out", "gone"}
+    with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, steps__checks=_checks({"h": "weak", "o": "weak"})):
+        d = _run_day(DAY12, [huang, other], conn, watched=watched)
+        shown = {p["condition_id"]: p for p in d["picks"]}
+        assert shown["h"]["watched"] is True and "watched" not in shown["o"]
+        d = _run_day(DAY12, [huang, other], conn, watched={"gone"})
+        assert all("watched" not in p for p in d["picks"])
+        d = _run_day(DAY12, [huang, other], conn)
+        assert all("watched" not in p and "watchers" not in p for p in d["picks"])
     assert not up.on_watchlist(None, ["e9"], {"huang-out"}) and not up.on_watchlist(conn, ["nope"], watched)
     assert up.on_watchlist(conn, ["e9"], watched)
 
@@ -1163,81 +1169,15 @@ def test_the_lists_a_run_makes():
     assert up.list_days({"days": [_list("2026-11-15")]}, to_epoch("2026-11-17T09:20:00Z")) == ["2026-11-16"]
 
 
-def test_build_makes_yesterdays_list_from_its_day():
-    # the 04:20 run of Nov 16: Nov 15's list, from the markets that closed on its days (upsets.list_window: Nov 15
-    # itself while WINDOW_DAYS is 1; its walk reads from upsets.scan_from, for the events whose markets closed across
-    # those days); a market that closed today (Nov 16 in Toronto) or on an earlier day is not on it; the old per-day
-    # list of Nov 15 is made again under these rules
-    closes = {"in1": "2026-11-09T15:00:00Z", "in2": "2026-11-15T15:00:00Z", "today": "2026-11-16T06:00:00Z",
-              "before": "2026-11-08T15:00:00Z", "late": "2026-11-16T04:30:00Z"}       # late: 23:30 on Nov 15
-    ms = [_market(cid, f"Will Project {cid.title()} Xenon{i} launch by December 31?", f"Project {cid} launch", f"e-{cid}",
-                  closed=c, end="2026-12-31T00:00:00Z") for i, (cid, c) in enumerate(closes.items())]
-    walked = []
-    saved = (up.net.install, up.net.closed_markets)
-
-    def walk(since, until, min_volume=0):
-        walked.append((since, until, min_volume))
-        return [m for m in ms if since <= to_epoch(m["closedTime"]) < until]
-    up.net.install, up.net.closed_markets = (lambda: None), walk
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            out = os.path.join(tmp, "closed.json")
-            with open(out, "w") as f:
-                json.dump({"generated_at": "2026-11-15T04:00:00-05:00", "partial_day": "2026-11-15",
-                           "days": [{"day": "2026-11-15", "checked": 3, "verdicts": {}, "dropped": {},
-                                     "picks": [{"condition_id": "0xold"}]}]}, f)
-            with _Patch(ai__label_markets=lambda kept, conn=None, **k: {},
-                        judge__check_markets=_checks({m["conditionId"]: "weak" for m in ms})):
-                doc = up.build(days=1, now=to_epoch("2026-11-16T09:20:00Z"), conn=store.connect(":memory:"),
-                               out_path=out)
-            with open(out) as f:
-                assert json.load(f) == doc
-    finally:
-        up.net.install, up.net.closed_markets = saved
-    from watchlist.common import local_bounds
-    day = "2026-11-15"
-    own, read = up.list_window(day), up.window_of(day)
-    assert walked == [(local_bounds(up.scan_from(day))[0], local_bounds(day)[1], up.MIN_VOLUME)]
-    assert [d["day"] for d in doc["days"]] == [day]
-    d = doc["days"][0]
-    assert d["window_from"] == up.window_from(day) and d["window_days"] == up.WINDOW_DAYS
-    assert d["counted_at"] == "2026-11-16T04:20:00-05:00"
-    # the 23:30 market is checked 4 hours 50 minutes after its close, on the list of its day; today's never
-    mine = [m for m in ms if _on(m) in own]
-    assert [p["condition_id"] for p in d["picks"]] == [m["id"] for m in sorted(mine, key=lambda m: m["closedTime"],
-                                                                                 reverse=True)][:3]
-    assert [p["condition_id"] for p in d["picks"]][:2] == ["late", "in2"] and d["closed_markets"] == len(mine)
-    assert d["look_back"] == {x: sum(_on(m) == x for m in ms) for x in read if x not in own}
-    assert d["look_back"]["2026-11-09"] == 1 and "today" not in [p["condition_id"] for p in d["picks"]]
-    assert "partial_day" not in doc
-    assert doc["rules"] == {"min_volume": 5000, "per_day": 3, "at_least": 3, "window_days": up.WINDOW_DAYS,
-                            "news_days_before": 21, "prompt_version": up.judge.PROMPT_VERSION}
-
-
-def test_build_counts_each_market_it_could_not_check_once():
-    # the run's report counts each market the lists could not check once, however many of the lists it makes hold it
-    # (a window of more days than one puts a market on several lists)
-    stuck = _market("stuck", "Will Project Stuck Kappa ship by December 31?", "Project Stuck", "e-stuck",
-                    closed="2026-11-13T15:00:00Z", end="2026-12-31T00:00:00Z")
-    fine = _market("fine", "Will Project Fine Lambda ship by December 31?", "Project Fine", "e-fine",
-                   closed="2026-11-14T15:00:00Z", end="2026-12-31T00:00:00Z")
-    notes = []
-    saved = (up.net.install, up.net.closed_markets, up.problems.note)
-    up.net.install, up.net.closed_markets = (lambda: None), (lambda since, until, min_volume=0: [stuck, fine])
-    up.problems.note = lambda message, *a, **k: notes.append(message)
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            with _Patch(ai__label_markets=lambda kept, conn=None, **k: {},
-                        judge__check_markets=_checks({"fine": "weak"})):          # the model did not answer for stuck
-                doc = up.build(days=3, now=to_epoch("2026-11-16T09:20:00Z"), conn=store.connect(":memory:"),
-                               out_path=os.path.join(tmp, "closed.json"))
-    finally:
-        up.net.install, up.net.closed_markets, up.problems.note = saved
-    holding = [d for d in doc["days"] if "2026-11-13" in up.list_window(d["day"])]
-    assert holding and all(up.unchecked(d) == 1 for d in holding), doc["days"]
-    assert [n for n in notes if "could not check" in n] == [
-        "the closed list could not check 1 market(s) (the model or Google News did not answer, or its time ran out); "
-        "their lists are made again at the next run"], notes
+def test_lists_published_before_the_winner_rule_make_the_last_week_again():
+    # a list published before upsets.WINNER dropped every v2 market as "no single winner": the first run after makes
+    # every day of the last week again, once; a list with the marker (make_doc's) makes only what it would anyway
+    now = to_epoch("2026-11-16T09:20:00Z")
+    doc = {"days": [_list("2026-11-14", unchecked=2), _list("2026-11-12"), _list("2026-11-11")]}
+    stale = dict(doc, rules={"window_days": up.WINDOW_DAYS})
+    assert up.list_days(stale, now) == [f"2026-11-{d:02d}" for d in range(9, 16)]
+    rules = up.make_doc({}, now)["rules"]
+    assert rules["winner"] == up.WINNER and up.list_days(dict(doc, rules=rules), now) == up.list_days(doc, now)
 
 
 def _check(verdict, said, surprise="yes"):
@@ -1265,8 +1205,8 @@ def test_a_pick_whose_market_could_not_be_checked_again_stays_as_it_was():
 
     def checks(ms, conn, client=None):                    # the model did not answer for b and u0
         return {m["conditionId"]: new[m["conditionId"]] for m in ms if m["conditionId"] in new}
-    with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, judge__check_markets=checks):
-        d = up.run_day(DAY12, [busy, again, gone, fresh] + under_busy + under_ok, conn, before=old)
+    with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, steps__checks=checks):
+        d = _run_day(DAY12, [busy, again, gone, fresh] + under_busy + under_ok, conn, before=old)
     shown = {p["condition_id"]: p for p in d["picks"]}
     # the kept ones compete for the list's 3 with the new checks: the potential case, then the two weak ones kept
     assert set(shown) == {"a", "b", "u1"}, sorted(shown)
@@ -1276,8 +1216,8 @@ def test_a_pick_whose_market_could_not_be_checked_again_stays_as_it_was():
     assert d["dropped"][up.UNCHECKED] == 2 and d["checked"] == 4
     assert d["picks"][0]["verdict"] == "potential case"
     # with no earlier picks nothing is kept, and the list is not topped up with the "not a case" ones
-    with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, judge__check_markets=checks):
-        d = up.run_day(DAY12, [busy, again, gone, fresh] + under_busy + under_ok, conn)
+    with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, steps__checks=checks):
+        d = _run_day(DAY12, [busy, again, gone, fresh] + under_busy + under_ok, conn)
     assert [p["condition_id"] for p in d["picks"]] == ["a"], d["picks"]
     # a pick from an older vocabulary stays too, ranked last
     odd = dict(old["picks"][0], verdict="maybe")
@@ -1301,8 +1241,8 @@ def test_a_pick_the_rules_now_leave_out_is_not_kept():
                         [{"id": "vela-ships", "place": "new step", "label": "new", "listed_since": "2026-11-10",
                           "event_ids": ["ev"], "slugs": ["ev-ev"]}])
     with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}):
-        d = up.run_day(DAY12, [lyra, hydra, orion, vela], conn, before=old, labels=labels,
-                       checks={"n": _check("weak", "Hydra shipped")}, watched={"vela-ships"})
+        d = up.run_day(DAY12, [lyra, hydra, orion, vela], conn, labels, {"n": _check("weak", "Hydra shipped")},
+                       before=old, watched={"vela-ships"})
     shown = [p["condition_id"] for p in d["picks"]]
     assert "g" not in shown and d["dropped"]["game or sport"] == 2, (shown, d["dropped"])
     # Orion is a candidate not checked, Vela's card is watched (a game now, but the watchlist keeps it)
@@ -1322,8 +1262,8 @@ def test_no_pick_is_carried_into_a_list_whose_window_does_not_hold_it():
     assert up.kept_picks([p], [], {"gw"}, window=("2026-11-18", "2026-11-18")) == [p]
     assert up.kept_picks([p], [], {"gw"}, window=(up.window_from(after), after)) == []
     assert up.kept_picks([p], [], set(), frozenset({"gw"}), window=(up.window_from(after), after)) == []
-    with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, judge__check_markets=_checks({})):
-        d = up.run_day(after, [gw], store.connect(":memory:"), before=[p], requested=frozenset({"gw"}))
+    with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, steps__checks=_checks({})):
+        d = _run_day(after, [gw], store.connect(":memory:"), before=[p], requested=frozenset({"gw"}))
     assert d["picks"] == [] and d["closed_markets"] == 0              # sent to the main page, still not that list's
     # earlier lists' picks, the newest list's first, each market once
     doc = {"days": [_list("2026-11-19", picks=[dict(p, what_happened="newer")]), _list("2026-11-18", picks=[p]),
@@ -1332,8 +1272,7 @@ def test_no_pick_is_carried_into_a_list_whose_window_does_not_hold_it():
 
 
 def test_markets_sent_to_the_main_page_keep_their_place():
-    # the daily run's work.json: the markets waiting to be added ("requests", approved) and the ones added
-    # ("added"). Their picks stay first in every list whose window holds them, whatever the count finds; any other
+    # the markets waiting to be added (requests approved) and the ones added: their picks stay first in every list whose window holds them, whatever the count finds; any other
     # pick a check removes goes
     conn = store.connect(":memory:")
     top = [_market(f"p{i}", f"Will Project{i} Alpha{i} ship by November 12, 2026?", f"Project{i} Alpha{i} ships",
@@ -1350,44 +1289,22 @@ def test_markets_sent_to_the_main_page_keep_their_place():
     def checks(ms, conn, client=None):                      # every check goes through this time
         return {m["conditionId"]: _check(verdicts.get(m["conditionId"], "not a case"), f"this count: {m['question']}")
                 for m in ms}
-    saved = (up.net.install, up.net.closed_markets)
-    up.net.install, up.net.closed_markets = (lambda: None), (lambda since, now, min_volume=0: list(markets))
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            work = os.path.join(tmp, "work.json")
-            with open(work, "w") as f:
-                json.dump({"decisions": [], "watched": [],
-                           "requests": [{"condition_id": "0xAA1", "status": "approved", "day": "2026-11-12"}],
-                           "added": [{"condition_id": "0xaa2", "day": "2026-11-12"},
-                                     {"condition_id": "l1", "day": "2026-11-12"}, {"day": "2026-11-12"}]}, f)
-            requested = up.load_requested(work)
-            assert requested == {"0xaa1", "0xaa2", "l1"}
-            assert up.load_requested(os.path.join(tmp, "missing.json")) == frozenset()
-            out = os.path.join(tmp, "closed.json")
-            earlier = {"generated_at": "2026-11-12T04:00:00-05:00", "days": [_list("2026-11-11", picks=old_picks)]}
-            with open(out, "w") as f:                       # the list before showed them
-                json.dump(earlier, f)
-            with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, judge__check_markets=checks):
-                doc = up.build(days=1, now=to_epoch("2026-11-13T09:20:00Z"), conn=conn, out_path=out,
-                               requested=requested)
-                got = {d["day"]: d for d in doc["days"]}["2026-11-12"]
-                shown = {p["condition_id"]: p for p in got["picks"]}
-                # the 3 sent to the main page take the list's 3 places, ahead of the potential cases
-                assert set(shown) == {"0xaa1", "0xaa2", "l1"}, sorted(shown)
-                # checked again: the new verdict and words, still on the list; counted under another: as it was
-                assert shown["0xaa1"]["verdict"] == "not a case" and shown["0xaa1"]["what_happened"].startswith("this count")
-                assert shown["0xaa2"]["verdict"] == "not a case"
-                assert shown["l1"] == old_picks[3]
-                assert "0xaa3" not in shown                 # not sent: the check that went through removed it
-                with open(out) as f:
-                    assert {p["condition_id"] for p in json.load(f)["days"][0]["picks"]} == set(shown)
-                # with nothing sent to the main page, the same count leaves them out
-                with open(out, "w") as f:
-                    json.dump(earlier, f)
-                doc = up.build(days=1, now=to_epoch("2026-11-13T09:20:00Z"), conn=conn, out_path=out)
-                assert {p["condition_id"] for p in doc["days"][0]["picks"]} == {"p0", "p1", "p2"}
-    finally:
-        up.net.install, up.net.closed_markets = saved
+    requested = frozenset({"0xaa1", "0xaa2", "l1"})                # the requests approved and the markets added
+    earlier = up.earlier_picks({"days": [_list("2026-11-11", picks=old_picks)]})     # the list before showed them
+    now = to_epoch("2026-11-13T09:20:00Z")
+    with _Patch(ai__label_markets=lambda kept, conn=None, **k: {}, steps__checks=checks):
+        got = _run_day("2026-11-12", markets, conn, now=now, before=earlier, requested=requested)
+        shown = {p["condition_id"]: p for p in got["picks"]}
+        # the 3 sent to the main page take the list's 3 places, ahead of the potential cases
+        assert set(shown) == {"0xaa1", "0xaa2", "l1"}, sorted(shown)
+        # checked again: the new verdict and words, still on the list; counted under another: as it was
+        assert shown["0xaa1"]["verdict"] == "not a case" and shown["0xaa1"]["what_happened"].startswith("this count")
+        assert shown["0xaa2"]["verdict"] == "not a case"
+        assert shown["l1"] == old_picks[3]
+        assert "0xaa3" not in shown                 # not sent: the check that went through removed it
+        # with nothing sent to the main page, the same count leaves them out
+        got = _run_day("2026-11-12", markets, conn, now=now, before=earlier)
+        assert {p["condition_id"] for p in got["picks"]} == {"p0", "p1", "p2"}
 
 
 def test_a_list_published_with_more_than_three_keeps_its_first_three():

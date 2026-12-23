@@ -472,6 +472,47 @@ def test_a_market_one_walk_missed_is_checked_once_a_later_walk_finds_it():
     assert holding and all(missed["conditionId"] in {p["condition_id"] for p in d["picks"]} for d in holding), holding
 
 
+def test_a_closed_search_that_blips_is_asked_again_and_a_bad_answer_is_asked_at_the_next_claim():
+    # one search answering 503 is asked once more (judge.NEWS_RETRY_WAIT later), so the market is checked this run
+    api, w = _fresh()
+    QUIET.clear()
+    m = _closed_market(0, "2026-11-18T20:00:00Z", 50_000)
+    blips, slept = [], []
+
+    def search(q, after=None, before=None, limit=15):
+        if not blips:
+            blips.append(q)
+            raise news.NewsError("news search: HTTP 503", transient=True)
+        return _found(q, after, before, limit)
+    with Patch((steps, "_sleep", lambda ctx, s: slept.append(s))):
+        _closed_run(api, w, NOW, "daily:2026-11-19", [m], search)
+    assert slept == [judge.NEWS_RETRY_WAIT] and _published(api)["2026-11-18"]["dropped"] == {}
+    # an answer that is not JSON, not an object, or unusable: the step goes on and ends partial (no Later, no lane
+    # pause), so the next claim asks the batch again, but only BAD_ANSWER_RETRIES times a run: the next bad answer
+    # refuses the batch and the step ends
+    class Lists:                                                # a model that answers a JSON list
+        def generate(self, prompt, schema=None):
+            return '[{"id": "x"}]', "m", None
+    real = judge._ask
+    for e in (ValueError("not JSON"), ai.GeminiError("m: unusable answer: empty", status=200), None):
+        api, w = _fresh()
+
+        def ask(client, prompt, items, schema, key, e=e):
+            if e is None:
+                return real(Lists(), prompt, items, schema, key)    # judge._ask's own check
+            raise e
+        with Patch((sys.modules[__name__], "_fake_ask", ask)):         # what _closed_run's judge asks: no Later
+            _closed_run(api, w, NOW, "daily:2026-11-19", [m], _found)
+        cursor, outs = None, []
+        with Patch((judge, "_ask", ask)):
+            for _ in range(steps.BAD_ANSWER_RETRIES + 1):           # the job claimed again with its cursor
+                ctx = Ctx(api, w, "closed.judge", run="daily:2026-11-19", now=NOW, cursor=cursor)
+                outs.append(steps.closed_judge(ctx))
+                cursor = ctx.cursor
+        assert [o and o[0] for o in outs] == ["partial"] * steps.BAD_ANSWER_RETRIES + [None], (e, outs)
+        assert cursor["refused"] == [m["conditionId"]], (e, cursor)
+
+
 def test_the_runs_report_counts_every_market_it_could_not_check():
     # the run's report counts the markets the closed list could not check over every list it made, each once: here
     # a market of Nov 18 whose news never answers, on Nov 18's list made again (to check), and one of Nov 19
@@ -552,7 +593,7 @@ def test_one_search_a_story_current_cards_first_and_capped():
                                               "decider": "the President", "search_names": f"Jane Roe{k}",
                                               "search_event": f"Jane Roe{k} resigns"})
                  for k, g in (("z", 3), ("b", 1), ("card", 2), ("a", 1))}
-    assert [s["key"] for s in r.news_todo()] == ["card", "a"]                     # the day's card first, then group
+    assert [s["key"] for s in TO.news_todo(r)] == ["card", "a"]                     # the day's card first, then group
     assert [k for k, _, _ in r.news_keys()] == ["card", "a"] and all(len(r.news_keys()[0][2]) < 600 for _ in [0])
     # a story due sooner is searched first after the cards; one with no names, or of another kind, never
     r = O.Run(conn, NOW, news_limit=3)
@@ -562,7 +603,7 @@ def test_one_search_a_story_current_cards_first_and_capped():
             "subject": "Jane Soon", "post": "the Widgets Department", "decider": "the President",
             "search_names": "Jane Soon"}), "unnamed": _story("unnamed", days=2, names=False),
         "token": dict(_story("token", days=2), kind="token_launch_or_airdrop")}
-    assert [s["key"] for s in r.news_todo()] == ["card", "soon", "late"]
+    assert [s["key"] for s in TO.news_todo(r)] == ["card", "soon", "late"]
     assert C.BUDGET["caps"]["ok"]["open_searches"] == 300 and C.LISTS["open_searches_per_story"] == 1
 
 
@@ -701,7 +742,7 @@ def test_a_person_filed_dated_card_is_searched_and_dropped_once_the_game_is_out(
     r = O.Run(conn, NOW, news_limit=1)
     r.stories = {gta: story, "a": _story("a", 1)}
     r.reveal = {gta: "2026-11-25"}                                     # its reveal date (the labels')
-    assert [s["key"] for s in r.news_todo()] == [gta]                   # the day's card is searched first
+    assert [s["key"] for s in TO.news_todo(r)] == [gta]                   # the day's card is searched first
     with Patch((O, "sentences", lambda s, now=None: {"settles": "the game is out"})):
         assert r.released_works([gta]) == [gta]                        # the card's own headlines are read too
     assert gta in store.open_answered(conn)

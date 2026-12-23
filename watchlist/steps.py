@@ -87,6 +87,7 @@ NEWS_NEED = 40                                          # a search: its 30 s tim
 NEWS_FRESH_S = opennow.NEWS_MAX_AGE_HOURS * 3600        # a search this recent is not made again
 NEWS_STORED_S = opennow.STORED_NEWS_HOURS * 3600        # the searches the later steps read
 NEWS_FAILS = 3                                          # searches in a row Google refused: the lane waits
+BAD_ANSWER_RETRIES = 2                                   # a check batch answered badly: asked again, then refused
 TRACKED = {t: state.TABLES[t] for t in ("ai_labels", "closed_checks", "open_filings", "open_answers")}
 SITE = {"closed": "site:closed.json", "open": "site:open.json", "index": "site:index.json"}
 READ_LEFT = ("steps 1", "steps 2")                      # what open.read can leave: first and second step readings
@@ -888,7 +889,14 @@ def closed_news(ctx):
                     if _short(ctx, NEWS_NEED):
                         return ctx.partial({"left": len(todo)})
                     try:
-                        raw = news.search(sq, after=after, before=before)
+                        try:
+                            raw = news.search(sq, after=after, before=before)
+                        except news.NewsError as e:                  # one that blipped: once more, 5 s later
+                            if not e.transient:
+                                raise
+                            log(f"  ! {m.get('question')}: {e}; asking again in {judge.NEWS_RETRY_WAIT} s")
+                            _sleep(ctx, judge.NEWS_RETRY_WAIT)
+                            raw = news.search(sq, after=after, before=before)
                     except news.NewsError as e:
                         log(f"  ! {m.get('question')}: {e}")
                         fails = fails + 1 if e.transient else fails
@@ -927,6 +935,7 @@ def closed_judge(ctx):
     found = results(ctx, "closed.news:")
     cursor = dict(job(ctx, "cursor", {}) or {})
     refused = set(cursor.get("refused") or [])
+    bad = dict(cursor.get("bad") or {})                     # {conditionId: bad answers this run}
     todo = []
     for m in _unchecked(ctx, st.conn, cands):
         n = found.get(f"closed.news:{m['conditionId']}")
@@ -934,22 +943,31 @@ def closed_judge(ctx):
             todo.append((m, n["query"], n["headlines"]))
     out = _Out(ctx)
     client = ai.Client(models=judge.JUDGE_MODELS, retries=judge.JUDGE_RETRIES)
+    again = False                                           # a batch answered badly: asked again at the next claim
     for i in range(0, len(todo), judge.JUDGE_BATCH):
         if _short(ctx, MODEL_NEED):
-            return ctx.partial({"refused": sorted(refused)})
+            return ctx.partial({"refused": sorted(refused), "bad": bad})
         batch = todo[i:i + judge.JUDGE_BATCH]
         try:
             got, model = judge._ask(client, judge.JUDGE_PROMPT, [judge.card(m, h) for m, _, h in batch],
                                     judge.CHECK_SCHEMA, "checks")
         except (ai.GeminiError, ValueError) as e:
-            if isinstance(e, ai.GeminiError) and not e.refused:
-                later = model_later(ctx, e, client)
-                if later is not None:
-                    raise later
-                return
-            refused |= {m["conditionId"] for m, _, _ in batch}          # the same request is refused the same way
-            out.send(cursor={"refused": sorted(refused)})
-            continue
+            ids = {m["conditionId"] for m, _, _ in batch}
+            unusable = not isinstance(e, ai.GeminiError) or e.status == 200     # not JSON, or unusable (HTTP 200)
+            tries = max(bad.get(c, 0) for c in ids)
+            if (isinstance(e, ai.GeminiError) and e.refused) or (unusable and tries >= BAD_ANSWER_RETRIES):
+                refused |= ids                                  # the same request is refused the same way
+                out.send(cursor={"refused": sorted(refused), "bad": bad})
+                continue
+            if unusable:                                        # the model answered: no wait, no lane pause
+                bad.update(dict.fromkeys(ids, tries + 1))
+                out.send(cursor={"refused": sorted(refused), "bad": bad})
+                again = True
+                continue
+            later = model_later(ctx, e, client)
+            if later is not None:
+                raise later
+            return
         rows = []
         for m, q, h in batch:
             c = judge.normalise(got.get(judge.short_id(m)) or {})
@@ -959,6 +977,8 @@ def closed_judge(ctx):
                 rows.append((f"closed.judge:{m['conditionId']}", c))
         out.send(rows)
         out.unit()
+    if again:
+        return ctx.partial({"refused": sorted(refused), "bad": bad})
 
 
 def closed_publish(ctx):

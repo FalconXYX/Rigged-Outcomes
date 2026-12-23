@@ -5,8 +5,10 @@ pipeline as add_market.add, cut where a Vercel call can stop and carry on.
   add.fetch    Gamma's check and the page name; every fill, page by page into add_market.Fills (past the step's
                time, or the deadline reached inside a page's fetch, the fills and the feed's place go to a scratch
                blob and the step goes out as partial; so do they when the walk ends with under CLEAN_S left); the
-               positions cleaned, saved as a scratch blob; the whales listed, spawned as add.whales batches of 15.
-               Result add:fetch {entry, condition_id, clean, fills, positions, whales}.
+               positions cleaned, saved as a scratch blob; the whales listed, spawned as add.whales batches of 40.
+               Result add:fetch {entry, condition_id, clean, fills, positions, whales}, and rubric_fills when
+               wallets.score will follow (score_on_add): the fills as scratch "rubric-fills", which it reads instead
+               of walking the trade feed again.
   add.whales   A batch's prior histories, add_threads at a time, each added up page by page and checkpointed as it
                finishes: result whale:<wallet>:<cutoff> {stake, txs, trades, capped}. A whale is started only with
                WHALE_NEED_S left; the day's whale allowance (budget.add_whales_left) used up waits for the next
@@ -155,12 +157,18 @@ def fetch(ctx):
         return _stop(ctx, cid, "failed", entry["name"],
                      f"too large to add automatically ({len(whales)} whales, over {LISTS['add_max_whales']})")
     ref = ctx.put_scratch("clean", gzip.compress(csv_clean.encode("utf-8"), 6, mtime=0))
+    got = {"entry": entry, "condition_id": cid, "clean": ref, "fills": fills.n, "positions": positions,
+           "whales": len(whales)}
+    if score_on_add() and ctx.left() >= SAVE_S:
+        try:                                                # wallets.score's fills, so it never walks the feed again
+            got["rubric_fills"] = ctx.put_scratch("rubric-fills", _zip({"walk": walk, "fills": fills.dump()}))
+        except Exception as e:                              # it walks the feed itself then
+            print(f"  ! the fills for the insider score were not saved: {type(e).__name__}: {e}", flush=True)
     n = LISTS["add_whale_batch"]
     for i in range(0, len(whales), n):
         ctx.child("add.whales", str(i // n), {"whales": whales[i:i + n]})
     ctx.meta(condition_id=cid, name=entry["name"], whales=len(whales))
-    return ctx.done(results=[("add:fetch", {"entry": entry, "condition_id": cid, "clean": ref, "fills": fills.n,
-                                            "positions": positions, "whales": len(whales)})])
+    return ctx.done(results=[("add:fetch", got)])
 
 
 # ── add.whales ───────────────────────────────────────────────────────────────

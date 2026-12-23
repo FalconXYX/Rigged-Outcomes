@@ -5,8 +5,9 @@
 // (source "ai"). A page
 // left open asks for the market's markers again every minute while it is in
 // view (and when it comes back into view), so others' markers and removals
-// show by themselves. A marker the API can't take right now (it doesn't
-// answer) shows at once and is kept
+// show by themselves. A marker added here shows at once, and comes off again
+// if the API refuses it. One the API can't take right now (it doesn't
+// answer) stays, kept
 // in this browser, then sent once the API takes it (when the page asks again,
 // every half minute while one waits, or when the browser is back online). With
 // no API in the build the editor keeps markers in this browser.
@@ -14,6 +15,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent }
 import type { AddedEvent, MarketData, MarketEvent } from "../../types";
 import { dayAfter, fmtT, torontoDay } from "../../lib/format";
 import { OFFLINE, WORDS, apiConfigured, apiGet, apiSend, dropUndo, localMarkers, saveUndo, setLocalMarkers, undoOf, type Marker } from "../../lib/api";
+import { byTime, merged, unsent, type Waiting } from "../../lib/retry";
 
 const MAX_LABEL = 40;
 
@@ -36,30 +38,18 @@ export type MarkerStatus = "off" | "loading" | "ready";
 
 type MarkersReply = { listed: boolean; markers: Marker[] };
 type Kept = { events: AddedEvent[] };
-/** A marker added here that the API hasn't taken yet ("ev_" id); `after`: a Toronto day before which it isn't sent again (a daily limit). */
-type Waiting = AddedEvent & { after?: string };
 
 /** This page's markers per market as the API last gave them, so switching views shows them at once (the dev server's only copy without an API). */
 const session = new Map<string, Kept>();
+/** Markers added here that the API is taking now, per market: shown at once, taken off again if it refuses one. */
+const adding = new Map<string, Waiting[]>();
 
 /** how often a page in view asks for its market's markers again; every PENDING_MS while one of its own waits to be sent */
 const REFRESH_MS = 60_000;
 const PENDING_MS = 30_000;
-/** Refusals after which a kept marker can never be added (it is dropped); any other leaves it waiting. */
-const NEVER = new Set(["duplicate", "bad_label", "bad_time", "bad_request", "full", "unknown_market", "too_large"]);
-/** Refusals that last the day (the API's daily limits count Toronto days): the marker waits for the next one. */
-const TODAY = new Set(["limit", "busy", "timeline_busy"]);
 
-const byTime = (a: AddedEvent, b: AddedEvent) => a.t - b.t;
 const fromMarker = (m: Marker): AddedEvent => ({ id: m.id, t: m.t, label: m.label, source: m.source, created_at: m.created_at });
 const waiting = (name: string) => localMarkers<Waiting>(name).filter((e) => typeof e?.id === "string" && e.id.startsWith("ev_"));
-const shown = ({ id, t, label, source, created_at }: Waiting): AddedEvent => ({ id, t, label, source, created_at });
-
-/** The API's markers and this browser's waiting ones (one the API already has, the same words within a minute, once). */
-function merged(api: AddedEvent[], mine: Waiting[]): AddedEvent[] {
-  const same = (a: AddedEvent, b: AddedEvent) => Math.abs(a.t - b.t) <= 60 && a.label.toLowerCase() === b.label.toLowerCase();
-  return [...api, ...mine.filter((e) => !api.some((m) => same(m, e))).map(shown)].sort(byTime);
-}
 
 export type AddedEvents = {
   events: AddedEvent[];
@@ -89,7 +79,7 @@ export function useAddedEvents(name: string): AddedEvents {
       session.set(name, next);
       api.current = next.events;
     }
-    setState({ name, status: "ready", events: merged(api.current, waiting(name)) });
+    setState({ name, status: "ready", events: merged(api.current, [...waiting(name), ...(adding.get(name) ?? [])]) });
   };
 
   useEffect(() => {
@@ -117,10 +107,13 @@ export function useAddedEvents(name: string): AddedEvents {
           const m = fromMarker(r.data.marker);
           api.current = [...api.current.filter((x) => x.id !== m.id), m].sort(byTime);
           session.set(name, { events: api.current });
-        } else if (!r.ok && NEVER.has(r.code)) setLocalMarkers(name, rest);
-        else {
-          if (!r.ok && TODAY.has(r.code)) setLocalMarkers(name, [...rest, { ...e, after: dayAfter(today) }]);
-          break;
+        } else {
+          const next = unsent(r.ok ? null : r.code);
+          if (next === "drop") setLocalMarkers(name, rest);
+          else {
+            if (next === "tomorrow") setLocalMarkers(name, [...rest, { ...e, after: dayAfter(today) }]);
+            break;
+          }
         }
         if (live) show();
       }
@@ -177,9 +170,16 @@ export function useAddedEvents(name: string): AddedEvents {
 
   const add = async (t: number, label: string, slot?: HTMLElement | null): Promise<string | null> => {
     if (current.status === "off") return keepHere(t, label);
+    const mine: Waiting = { id: `ev_${Date.now().toString(36)}`, t, label, source: "manual" };
+    adding.set(name, [...(adding.get(name) ?? []), mine]);
+    show();
     const r = await apiSend<{ marker: Marker; undo: string }>("POST", "/api/markers", { market: name, t, label }, { bot: "marker", slot });
-    if (!r.ok) return OFFLINE.has(r.code) ? keepHere(t, label) : r.words;
-    if (!r.data?.marker) return WORDS.other;
+    adding.set(name, (adding.get(name) ?? []).filter((x) => x !== mine));
+    if (!r.ok && OFFLINE.has(r.code)) return keepHere(t, label);
+    if (!r.ok || !r.data?.marker) {
+      show();
+      return r.ok ? WORDS.other : r.words;
+    }
     if (typeof r.data.undo === "string") saveUndo(r.data.marker.id, r.data.undo);
     const m = fromMarker(r.data.marker);
     api.current = [...api.current.filter((e) => e.id !== m.id), m].sort(byTime);

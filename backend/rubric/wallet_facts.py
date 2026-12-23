@@ -214,10 +214,15 @@ class Polymarket:
             if not isinstance(data, list):
                 raise RuntimeError(f"/v2/{path}: unexpected answer {str(payload)[:200]}")
             rows.extend(data)
-            pg = payload.get("pagination") or {}
-            cursor = pg.get("next_cursor")
-            if not pg.get("has_more") or not cursor or cursor in seen:
+            pg = payload.get("pagination")
+            if not isinstance(pg, dict):
+                raise RuntimeError(f"/v2/{path}: page {n} carries no pagination object")
+            more, cursor = pg.get("has_more"), pg.get("next_cursor") or None
+            if more is False or (more is None and cursor is None):
                 return rows, False
+            # a broken feed must not read as a complete history (as polymarket_api.v2_pages)
+            if more is not True or not cursor or cursor in seen:
+                raise RuntimeError(f"/v2/{path}: page {n} has has_more={more!r} but no new next_cursor")
             seen.add(cursor)
         return rows, True
 

@@ -6,7 +6,6 @@ web/
 worker/
 tests/
 docs/
-scripts/
 .github/
 .ruff_cache/
 .pytest_cache/

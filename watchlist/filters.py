@@ -1,6 +1,6 @@
 """
 Pure rules over Gamma market/event dicts: which markets the watchlist
-ignores, which market of an event gets analysed, and which open markets
+ignores, which outcome a closed market paid out on, and which open markets
 make the pool. No network, no store; everything here is unit-tested offline.
 
 Exclusions (exclusion()) remove what insider knowledge cannot explain:
@@ -26,7 +26,7 @@ market lost for good, while a miss is caught by the AI type later): it
 does not touch valuation ladders ("Will OpenAI's valuation hit $2T"),
 which a funding round, i.e. a company decision, resolves.
 
-The open pool (pool_reason/open_pool) keeps an open market when it has
+The open pool (pool_reason) keeps an open market when it has
 volume >= $100k, ends within 60 days and its highest outcome price is
 below 0.99: a market at 4-5 cents for weeks before a war is exactly what
 the watchlist is for, and only >= 99 cents means "decided, arbitrage left".
@@ -35,7 +35,6 @@ kept; the price rule drops the decided ones.
 """
 import json
 import re
-from collections import Counter
 
 from watchlist.common import DAY, now_epoch, to_epoch
 
@@ -84,9 +83,6 @@ WEATHER_PATTERNS = [re.compile(p, re.I) for p in (
     r"\brainfall\b",
     r"\bsnowfall\b",
 )]
-
-_MONTHS = ("january|february|march|april|may|june|july|august|september|october|november|december|"
-           "jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec")
 
 
 # ── field access ─────────────────────────────────────────────────────────────
@@ -206,27 +202,20 @@ def exclusion(m, event=None):
 
 # ── resolution ───────────────────────────────────────────────────────────────
 
-def winning_outcome(m):
-    """(index, name) of the outcome a RESOLVED market paid out on, else None.
-
-    Resolved = umaResolutionStatus "resolved" and exactly one outcome price
-    of 1 (Gamma serves "1"/"0"; polymarket_trades.get_win_status reads the
-    same field). A 50-50 resolution (["0.5","0.5"]) has no winner."""
-    if str(m.get("umaResolutionStatus") or "").strip().lower() != "resolved":
-        return None
-    return _one_winner(m)
+def resolved(m):
+    """True when either of Polymarket's records says the market resolved (UMA's umaResolutionStatus, or a v2 market's
+    own resolutionStatus), with a winner or 50-50."""
+    return any(str(s or "").strip().lower() == "resolved" for s in (m.get("umaResolutionStatus"), m.get("resolutionStatus")))
 
 
 def paid_out(m):
-    """winning_outcome for a market resolved under either of Polymarket's records: UMA's (umaResolutionStatus) or
-    a v2 market's own ("version": "v2" markets, resolved by Polymarket's oracle with no UMA record, carry
-    resolutionStatus "resolved" instead). What adding a market reads: add_market.check_gamma, and the watchlist
+    """(index, name) of the outcome a resolved market paid out on, else None. Resolved under either of Polymarket's
+    records: UMA's (umaResolutionStatus) or a v2 market's own ("version": "v2" markets, resolved by Polymarket's oracle
+    with no UMA record, carry resolutionStatus "resolved" instead), with exactly one outcome price of 1 (a 50-50
+    resolution has no winner). Read by the closed list, adding a market (add_market.check_gamma) and the watchlist
     choosing a watched market to send (watchlist.sync.watched_choice). The Worker's lookup of a pasted link
     (worker/src/polymarket.ts winnerOf) reads the same."""
-    statuses = (m.get("umaResolutionStatus"), m.get("resolutionStatus"))
-    if not any(str(s or "").strip().lower() == "resolved" for s in statuses):
-        return None
-    return _one_winner(m)
+    return _one_winner(m) if resolved(m) else None
 
 
 def _one_winner(m):
@@ -260,50 +249,6 @@ def group_by_event(markets):
     return [groups[e] for e in order]
 
 
-def choose_main_market(markets):
-    """(main, others, rule) for one closed event's markets in the window.
-
-    negRisk or multi-market event: the market that resolved Yes (the
-    highest-volume one when a date ladder resolved several Yes); with no Yes
-    among them, or for a single market, the highest-volume market.
-    `others` are the rest, highest volume first."""
-    if not markets:
-        raise ValueError("choose_main_market needs at least one market")
-    by_vol = sorted(markets, key=lambda m: -volume(m))
-    if len(markets) > 1 or any(m.get("negRisk") for m in markets):
-        for m in by_vol:
-            w = winning_outcome(m)
-            if w and w[1].strip().lower() == "yes":
-                return m, [x for x in by_vol if x is not m], "resolved_yes"
-    return by_vol[0], by_vol[1:], "highest_volume"
-
-
-def title_key(title):
-    """An event title with dates, numbers and blanks stripped, so recurring
-    events ("... ceasefire continues through November 6?") share a key."""
-    s = str(title or "").lower()
-    s = re.sub(rf"\b({_MONTHS})\b\.?", " ", s)
-    s = re.sub(r"\d+(?:[.,:/]\d+)*(?:st|nd|rd|th|k|m|b|t|bn|%)?\b", " ", s)
-    s = re.sub(r"[_?!,:;()\[\]\"'’$#…+*/]|\.{2,}", " ", s)
-    words = [w.strip("-–—.") for w in s.split()]
-    s = " ".join(w for w in words if w)
-    s = re.sub(r"(?:\s+(?:by|before|after|in|on|of|the|through|from|to|until|and|at))+$", "", s)
-    return s.strip()
-
-
-def series_key(event):
-    """Track-record series of an event: Gamma's seriesSlug (or series[0].slug),
-    else "title:" + title_key(title)."""
-    ev = event or {}
-    slug = ev.get("seriesSlug")
-    if not slug and isinstance(ev.get("series"), list) and ev["series"]:
-        first = ev["series"][0]
-        slug = first.get("slug") if isinstance(first, dict) else None
-    if slug:
-        return str(slug)
-    t = title_key(ev.get("title"))
-    return f"title:{t}" if t else None
-
 
 # ── open pool ────────────────────────────────────────────────────────────────
 
@@ -335,33 +280,13 @@ def pool_reason(m, event=None, now=None, min_volume=MIN_VOLUME, horizon_days=HOR
     return None
 
 
-def open_pool(events, now=None, min_volume=MIN_VOLUME, horizon_days=HORIZON_DAYS, max_price=DECIDED_PRICE):
-    """(groups, counts) for open Gamma events (net.walk_open_events output).
-    groups = [{event_id, event, markets}] with only the kept markets (highest
-    volume first) and only events that kept one; counts = Counter of
-    pool_reason over every market seen ("kept" for the kept ones)."""
-    now = now_epoch() if now is None else int(now)
-    groups, counts = [], Counter()
-    for e in events:
-        kept = []
-        for m in e.get("markets") or []:
-            r = pool_reason(m, e, now, min_volume, horizon_days, max_price)
-            counts[r or "kept"] += 1
-            if r is None:
-                kept.append(m)
-        if kept:
-            groups.append({"event_id": str(e.get("id")), "event": e,
-                           "markets": sorted(kept, key=lambda m: -volume(m))})
-    return groups, counts
-
-
 # What the scan keeps of a Gamma /markets object (the rest, image URLs,
 # fee schedules, CLOB fields, is ~70 % of the payload and unused). The
 # description is the rules text the AI labeller reads.
 MARKET_KEYS = ("id", "conditionId", "question", "slug", "description", "resolutionSource", "outcomes",
                "outcomePrices", "volume", "volumeNum", "endDate", "startDate", "createdAt", "updatedAt",
-               "closedTime", "umaResolutionStatus", "negRisk", "negRiskMarketID", "closed", "active", "archived",
-               "groupItemTitle", "gameId", "sportsMarketType", "tags")
+               "closedTime", "umaResolutionStatus", "resolutionStatus", "negRisk", "negRiskMarketID", "closed",
+               "active", "archived", "groupItemTitle", "gameId", "sportsMarketType", "tags")
 EVENT_KEYS = ("id", "ticker", "slug", "title", "seriesSlug", "series", "tags", "sport", "gameId", "negRisk",
               "startDate", "endDate", "creationDate")
 

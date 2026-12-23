@@ -105,8 +105,9 @@ const panelText = async (page) =>
     : "";
 
 /**
- * Type a label and press "Add marker". Resolves when the row shows or an error does: { ok, ms, error, status }
- * (status: the POST /api/markers answer, or "none" when it never got one).
+ * Type a label and press "Add marker". Resolves when the add has ended (the button reads "Add marker" again), then
+ * reads the row or the error: { ok, ms, error, status } (status: the POST /api/markers answer, or "none" when it
+ * never got one).
  */
 async function addMarker(page, label) {
   await openPanel(page);
@@ -124,13 +125,14 @@ async function addMarker(page, label) {
   page.on("requestfailed", onFail);
   const at = Date.now();
   await page.locator('.tl-ev-form button[type="submit"]').click();
+  // the row shows at once, before the bot check and the save: decide only once the button reads "Add marker" again
+  const ended = await page
+    .waitForFunction(() => document.querySelector('.tl-ev-form button[type="submit"]')?.textContent === "Add marker", null, { timeout: 60_000 })
+    .then(() => true, () => false);
+  const ms = Date.now() - at;
   const row = page.locator(".tl-ev-list li .tl-ev-label", { hasText: label });
   const err = page.locator(".tl-ev-error");
-  const which = await Promise.race([
-    row.first().waitFor({ timeout: 60_000 }).then(() => "row"),
-    err.waitFor({ timeout: 60_000 }).then(() => "error"),
-  ]).catch(() => "timeout");
-  const ms = Date.now() - at;
+  const which = !ended ? "timeout" : (await err.count()) ? "error" : (await row.count()) ? "row" : "none";
   await sleep(300); // let the response listener settle
   page.off("response", onRes);
   page.off("requestfailed", onFail);

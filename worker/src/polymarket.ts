@@ -5,7 +5,7 @@
 // link is the story "link:<market slug>" (watchlist.sync.link_slug resolves it in the daily run). Every field a
 // request records comes from Gamma here, never from the browser.
 
-import { CONDITION_ID, type Env, dev, fail, log } from "./lib";
+import { CONDITION_ID, type Env, dev, fail, log, readCapped } from "./lib";
 
 /** The story of a market watched from a pasted link (watchlist.sync.LINK_PREFIX). */
 export const LINK_PREFIX = "link:";
@@ -169,33 +169,14 @@ async function gammaGet(env: Env, path: string): Promise<unknown> {
     await res.body?.cancel();
     fail(502, "polymarket_down", `Polymarket answered ${res.status}.`);
   }
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  let tooBig = false;
+  let bytes: Uint8Array | null;
   try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > MAX_BYTES) {
-        tooBig = true;
-        await reader.cancel();
-        break;
-      }
-      chunks.push(value);
-    }
+    bytes = await readCapped(res.body, MAX_BYTES);
   } catch (e) {
     log({ event: "gamma_unreadable", path: path.split("?")[0], error: String(e) });
     fail(502, "polymarket_down", "Polymarket's answer was cut off.");
   }
-  if (tooBig) fail(502, "polymarket_down", "Polymarket's answer was too large.");
-  const bytes = new Uint8Array(size);
-  let at = 0;
-  for (const c of chunks) {
-    bytes.set(c, at);
-    at += c.byteLength;
-  }
+  if (!bytes) fail(502, "polymarket_down", "Polymarket's answer was too large.");
   try {
     return JSON.parse(new TextDecoder().decode(bytes));
   } catch {

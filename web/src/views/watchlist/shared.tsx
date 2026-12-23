@@ -9,6 +9,15 @@ import { openSheet, setQuery } from "../../lib/router";
 // Toronto's clock (lib/format.ts).
 
 export const ms = (iso: string) => Date.parse(iso);
+
+/** Renders its section again once a minute, so a page left open past Toronto's midnight stops saying "today" and "so far". */
+export function useMinute() {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => tick((n) => n + 1), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+}
 export const DAY_MS = 864e5;
 /** Calendar days from Toronto's day at `b` to Toronto's day at `a` (ISO stamps in any offset). */
 export const daysBetween = (a: string, b: string) =>

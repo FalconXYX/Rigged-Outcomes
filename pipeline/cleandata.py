@@ -2,22 +2,15 @@
 Consolidate a market's raw trades (one row per fill) into positions: one row per (wallet, outcome, side), with
 the binary market's complementary SELL folded into its BUY.
 
-    python3 -m pipeline.cleandata --input data/<Output>.csv --output data/<Output>_clean.csv
-
 clean_rows() does the work in memory (add_market feeds it a market's fills as they come off the feed, with no
-file); main() is the same over CSV files.
+file); to_text() is the clean CSV's text.
 """
 import csv
 import io
-import os
 from dataclasses import dataclass
 
 COLUMNS = ["user_id", "eoa_address", "market_id", "market_title", "outcome", "side", "avg_odds", "contracts",
            "dollar_amount", "win_status", "first_trade", "last_trade", "num_trades"]
-
-INPUT_CSV  = "data/USxIranStrikesFeb28.csv"
-OUTPUT_CSV = "data/USxIranStrikesFeb28_clean.csv"
-
 
 @dataclass
 class Group:
@@ -113,36 +106,11 @@ def clean_rows(rows):
     return clean, n
 
 
-def write(clean, f):
-    """The positions as CSV into an open text file (newline=""), exactly as main() saves them."""
-    writer = csv.DictWriter(f, fieldnames=clean[0].keys())
+def to_text(clean):
+    """The positions as the clean CSV's text."""
+    buf = io.StringIO(newline="")
+    writer = csv.DictWriter(buf, fieldnames=clean[0].keys())
     writer.writeheader()
     writer.writerows(clean)
-
-
-def to_text(clean):
-    """The clean CSV's text, byte for byte what main() writes to its file."""
-    buf = io.StringIO(newline="")
-    write(clean, buf)
     return buf.getvalue()
 
-
-def main(input_csv: str = INPUT_CSV, output_csv: str = OUTPUT_CSV) -> None:
-    with open(input_csv, newline="", encoding="utf-8") as f:
-        clean, n = clean_rows(csv.DictReader(f))
-
-    os.makedirs(os.path.dirname(output_csv), exist_ok=True)
-    with open(output_csv, "w", newline="", encoding="utf-8") as f:
-        write(clean, f)
-
-    print(f"Input:  {n:,} raw trades")
-    print(f"Output: {len(clean):,} consolidated user positions → {output_csv}")
-
-
-if __name__ == "__main__":
-    import argparse
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--input",  default=INPUT_CSV)
-    ap.add_argument("--output", default=OUTPUT_CSV)
-    args = ap.parse_args()
-    main(input_csv=args.input, output_csv=args.output)

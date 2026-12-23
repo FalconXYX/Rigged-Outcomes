@@ -137,7 +137,7 @@ One Cron Trigger runs every minute. Each tick works out Toronto time and does wh
 | `markers.mjs` | Timeline markers (again with `--bot-fail --port-base 9660`) | 2 min |
 | `lists.mjs` | Recently closed, in Toronto time | 10 min |
 | `schedule.mjs` | 04:00 Toronto, daylight saving, the catch-up, the budget | 4 min |
-| `score.mjs` | Insider scores: main, concurrency, quota, busy, killed, fallback, daily, large, faults | 0.5–13 min a group |
+| `score.mjs` | Insider scores: main, concurrency, quota, busy, killed, daily, large, faults | 0.5–13 min a group |
 | `wait.mjs` | Open now waiting for a free model: later, partway, allday, names, refused | 20–45 min a group |
 
 `node tests/end-to-end/stack.mjs --port-base 9700` starts a stack to click around in by hand.

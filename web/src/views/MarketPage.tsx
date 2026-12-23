@@ -29,8 +29,9 @@ class MarketNotFound extends Error {}
 const resolved = new Map<string, MarketData>();
 
 async function fetchMarket(name: string): Promise<MarketData> {
-  // Both requests start together (no index → market round-trip), but the
-  // index decides: a missing JSON file can come back as an HTML fallback page.
+  // loadMarket asks for the page only once the index is in (it holds the
+  // page's version), and the index decides: a missing JSON file can come back
+  // as an HTML fallback page.
   const [idx, data] = await Promise.all([
     loadIndex().catch(() => null),
     loadMarket(name).then(
@@ -315,9 +316,8 @@ export function MarketPage({
     if (noScore) replaceHash(href.market(name, "traders"));
   }, [noScore, name]);
 
-  const unknown =
-    (index.status === "ready" && !entry) ||
-    (market.status === "error" && market.error instanceof MarketNotFound);
+  // the live index decides (fetchMarket): the copy kept in this browser may predate a newly added market
+  const unknown = market.status === "error" && market.error instanceof MarketNotFound;
   if (unknown) {
     return (
       <NotFound title="Market not found">

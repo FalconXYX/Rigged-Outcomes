@@ -250,7 +250,7 @@ def unclear_events():
     for eid in arg.get("unclear") or []:
         yield eid
     for m in net.closed_markets(since, now, min_volume=5000):
-        if not filters.winning_outcome(m):
+        if not filters.paid_out(m):
             yield str(filters.event_of(m).get("id") or "")
 
 unclear = None
@@ -635,15 +635,17 @@ async function main(browser) {
 
     // L1: the third pick's market watched from a pasted link, as the home page's "+ Add a market" box watches one
     // (its story link:<market slug>, which no Open now card holds); it closed with a result, so the daily run must
-    // send it to the main page and take it off the watchlist
+    // send it to the main page and take it off the watchlist. The market is resolved already, so Watch refuses it
+    // (409: a resolved market comes in through Add); the watch row stands in for one made while it was open
     const l1 = picks[2] ? { story: `link:${bare(picks[2].slug)}`, pick: picks[2] } : null;
     if (l1) {
       const r = await fetch(`${stack.urls.api}/api/watch`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-test-visitor": "link-watch" },
         body: JSON.stringify({ story: l1.story, token: "XXXX.DUMMY.TOKEN.XXXX" }),
-      }).then((x) => x.json(), () => null);
-      log(`L1: ${l1.story} watched from its link: ${JSON.stringify(r)}`);
+      }).then(async (x) => ({ status: x.status, body: await x.json() }), () => null);
+      log(`L1: ${l1.story} watched from its link once resolved: ${JSON.stringify(r)}`);
+      await stack.sql(`INSERT OR IGNORE INTO watches (story, created_at) VALUES ('${l1.story.replace(/'/g, "''")}', unixepoch())`);
     }
 
     // 9. the daily run, with the person's page left open on the first pick's day

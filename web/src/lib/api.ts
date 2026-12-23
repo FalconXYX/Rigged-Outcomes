@@ -74,6 +74,7 @@ export const WORDS: Record<string, string> = {
   unknown_link: "Polymarket has no market at that link.",
   polymarket_down: "Couldn't reach Polymarket. Try again.",
   not_resolved: "This market hasn't closed with a winner yet.",
+  resolved: "This market has closed with a winner. Add it to the main page instead.",
   other: "Couldn't send right now. Try again later.",
 };
 
@@ -178,7 +179,7 @@ function storage(kind: "local" | "session"): Storage | null {
   }
 }
 
-function readKey(key: string, kind: "local" | "session" = "local"): string | null {
+export function readKey(key: string, kind: "local" | "session" = "local"): string | null {
   try {
     const v = storage(kind)?.getItem(key);
     if (v != null) return v;
@@ -188,7 +189,7 @@ function readKey(key: string, kind: "local" | "session" = "local"): string | nul
   return memory.get(`${kind}:${key}`) ?? null;
 }
 
-function writeKey(key: string, value: string | null, kind: "local" | "session" = "local") {
+export function writeKey(key: string, value: string | null, kind: "local" | "session" = "local") {
   const k = `${kind}:${key}`;
   if (value == null) memory.delete(k);
   else memory.set(k, value);

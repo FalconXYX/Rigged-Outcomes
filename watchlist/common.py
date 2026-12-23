@@ -11,8 +11,8 @@ strings and datetimes. The lists' days are Toronto calendar days
 /v2/user-volume, which floors its bounds to UTC days.
 
 A step on Vercel runs to a deadline (backend.outcomes.DEADLINE, a
-time.monotonic() value): step_left() is the time to it, and out_of_time()
-raises the runtime's OutOfTime. Outside a step there is no deadline.
+time.monotonic() value); out_of_time() raises the runtime's OutOfTime.
+Outside a step there is no deadline.
 """
 import os
 import re
@@ -23,9 +23,8 @@ from datetime import datetime, timezone
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(ROOT, "data", "watchlist")
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
-DEMO_DIR = os.path.join(DATA_DIR, "demo")
 # WATCHLIST_DB points every module at another store (a test copy, say); WATCHLIST_JOB_DIR moves the files the
-# daily job's steps leave for each other (work.json, the results, the state stamps; watchlist.sync, .state)
+# state's pull and push leave for each other (state_pulled.json, state_pushed.json; watchlist.state)
 DB_PATH = os.environ.get("WATCHLIST_DB") or os.path.join(DATA_DIR, "watchlist.db")
 JOB_DIR = os.environ.get("WATCHLIST_JOB_DIR") or DATA_DIR
 SITE_DATA_DIR = os.path.join(ROOT, "web", "public", "data")
@@ -137,12 +136,6 @@ def days_from(first, last):
 
 
 # ── the step's deadline (Vercel) ────────────────────────────────────────────
-
-def step_left():
-    """Seconds left to the running step's deadline, or None outside a step."""
-    from backend import outcomes
-    return outcomes.left()
-
 
 def out_of_time(what):
     """Raise the runtime's OutOfTime: what cannot end before the step's deadline does not start."""

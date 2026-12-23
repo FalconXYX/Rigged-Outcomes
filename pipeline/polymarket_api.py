@@ -5,7 +5,7 @@ polymarket_api.py — the one Polymarket client the pipeline shares.
 Polymarket retired the Data API v1 (`/activity?user=…`, HTTP 410 "Data API v1
 has been retired") and the Goldsky orderbook subgraph (429 "paused and
 deprecated") in November 2026. Everything that fetches from Polymarket now
-goes through this module: polymarket_trades.py (raw trades), scrape_insiders.py
+goes through this module: add_market.py (a market's fills), scrape_insiders.py
 (prior history) and the watchlist package (watchlist.net) import from here,
 and nothing here imports them, so there is no import cycle.
 
@@ -118,7 +118,6 @@ SESSION = requests.Session()
 SESSION.headers["User-Agent"] = USER_AGENT
 
 _ADDRESS = re.compile(r"^0x[0-9a-fA-F]{40}$")
-_CONDITION = re.compile(r"^0x[0-9a-fA-F]{64}$")
 _NUMBER = re.compile(r"\d+(\.\d+)?")
 
 
@@ -213,8 +212,12 @@ def v2_pages(path, params, state=None):
     "empty_run", "done"}, JSON-ready. A caller that stops between pages saves
     it and later passes it back to carry on from the next page, so every
     page is handed over exactly once. state["done"] is true with the last
-    page. A feed that stops making progress raises PolymarketAPIError, as
-    v2_walk documents."""
+    page. The walk ends normally only on a page whose pagination says has_more
+    is false (the live feed always sends {"has_more": false, "next_cursor":
+    null} on the last page, empty results included). A feed that stops making
+    progress raises PolymarketAPIError: a page without a pagination object,
+    has_more true without a next_cursor, a cursor the feed already served, or
+    MAX_EMPTY_PAGES consecutive empty pages that still claim more."""
     st = state if state is not None else {}
     for k, v in (("cursor", None), ("pages", 0), ("rows", 0), ("seen", []), ("empty_run", 0), ("done", False)):
         st.setdefault(k, v)
@@ -256,46 +259,6 @@ def v2_pages(path, params, state=None):
         yield page
 
 
-def v2_walk(path, params, max_rows=None, max_pages=None, on_progress=None, announce=True):
-    """Follow a v2 cursor feed to the end (or to a cap). Returns (rows, capped).
-
-    `path` is "trades" or "activity"; `params` the first-page query (limit
-    included). on_progress(rows_so_far, pages) is called after every page.
-    A cap (max_rows, max_pages or the WALK_MAX_PAGES safety net) is announced
-    on stdout (unless announce=False, for a caller that prints its own, more
-    specific notice) and reported as capped=True; the rows returned are the
-    newest ones, so what is missing is the OLDEST part of the feed.
-
-    The walk ends normally only on a page whose pagination says has_more is
-    false (the live feed always sends {"has_more": false, "next_cursor":
-    null} on the last page, empty results included). Anything else that
-    would otherwise end or stall the walk raises PolymarketAPIError: a page
-    without a pagination object, has_more true without a next_cursor, a
-    cursor the feed already served, or MAX_EMPTY_PAGES consecutive empty
-    pages that still claim more."""
-    rows, st = [], {}
-    for page in v2_pages(path, params, st):
-        rows.extend(page)
-        pages = st["pages"]
-        if on_progress:
-            on_progress(len(rows), pages)
-        if st["done"]:
-            return rows, False
-        if max_rows and len(rows) >= max_rows:
-            if announce:
-                log(f"  ! /v2/{path}: capped at {max_rows:,} rows after {pages} pages; the oldest rows were NOT fetched")
-            return rows[:max_rows], True
-        if max_pages and pages >= max_pages:
-            if announce:
-                log(f"  ! /v2/{path}: capped at {pages} pages ({len(rows):,} rows); the oldest rows were NOT fetched")
-            return rows, True
-        if pages >= WALK_MAX_PAGES:
-            log(f"  ! /v2/{path}: hit the {WALK_MAX_PAGES:,}-page safety net ({len(rows):,} rows); "
-                f"the oldest rows were NOT fetched")
-            return rows, True
-    return rows, False
-
-
 # ── Gamma ────────────────────────────────────────────────────────────────────
 
 def bare_slug(slug):
@@ -326,70 +289,21 @@ def fetch_market(slug):
     raise ValueError(f"Market not found on Gamma: {slug}")
 
 
-# ── Data API v2: trades ──────────────────────────────────────────────────────
-
-def fetch_trades(condition_id, max_rows=None, on_progress=None):
-    """Every fill in a market, maker and taker rows, newest first, minus the
-    CLOB operator. Returns (v2 rows, capped).
-
-    Rows are kept exactly as served, identical ones included: v2 has no
-    per-fill id, and a taker order filled against several identical maker
-    orders in one transaction legitimately yields identical rows. The v1
-    crawl counted every such activity row too (the committed raw CSVs hold
-    them with the same multiplicity), so de-duplicating here would understate
-    positions. Cursor pages do not overlap. On a fee-bearing market the
-    served size of a taker BUY is net of the taker fee (see the module
-    docstring); the seven committed markets charged none."""
-    cid = str(condition_id or "").strip()
-    if not _CONDITION.match(cid):
-        raise ValueError(f"not a condition id: {condition_id!r}")
-    params = {"condition": cid, "taker_only": "false", "limit": PAGE_SIZE}
-    raw, capped = v2_walk("trades", params, max_rows=max_rows or None, on_progress=on_progress)
-    rows = []
-    for r in raw:
-        w = str(r.get("proxy_wallet") or "").lower()
-        if w and w not in OPERATORS:
-            rows.append(r)
-    return rows, capped
-
-
 # ── Data API v2: prior history ───────────────────────────────────────────────
 
-def fetch_user_history_up_to(user_address, cutoff_ts, max_pages=HISTORY_MAX_PAGES):
-    """The wallet's TRADE rows at or before cutoff_ts (inclusive), newest
-    first, as v1-shaped dicts (proxyWallet, timestamp, conditionId, type,
-    side, outcome, outcomeIndex, price, size, usdcSize, transactionHash),
-    which is what scrape_insiders.analyze_whale reads.
+def history_totals(user_address, cutoff_ts, max_pages=HISTORY_MAX_PAGES):
+    """The wallet's TRADE rows at or before cutoff_ts (inclusive), added up
+    page by page as they arrive, never holding the rows: {"stake": the rows'
+    usdcSize summed in the feed's order, "txs": unique transaction hashes (a
+    whale's prior_bet_count), "trades": rows counted, "capped"}. A few MB
+    whatever the wallet, where the rows of a busy one are hundreds.
 
     The server applies the cutoff (end=cutoff, inclusive), so the walk starts
     at the cutoff and goes back in time; the max_pages cap therefore keeps
     the max_pages x 1000 trades closest BEFORE the cutoff and drops older
-    ones (announced on stdout). The retired v1 scraper walked the newest
-    15 000 activity rows of any date and could reach 0 prior trades for a
-    busy wallet; this cannot. Errors raise; they are never an empty history."""
-    user = str(user_address or "").strip().lower()
-    if not _ADDRESS.match(user):
-        raise ValueError(f"not a wallet address: {user_address!r}")
-    cutoff = int(cutoff_ts)
-    params = {"user": user, "type": "TRADE", "start": 1, "end": cutoff, "limit": PAGE_SIZE}
-    rows, capped = v2_walk("activity", params, max_pages=max_pages or None, announce=False)
-    if capped:
-        log(f"  ! prior history of {user} capped at {len(rows):,} trades ({max_pages} pages) before {cutoff}; "
-            f"older trades not counted, so its prior count is a floor")
-    # The server filters type=TRADE; re-check anyway (the v1 scraper counted
-    # only TRADE rows, and a served SPLIT/MERGE/REDEEM row would otherwise be
-    # counted as a prior bet and its size added to the lifetime stake).
-    return [as_v1(r) for r in rows
-            if (r.get("type") or "TRADE") == "TRADE" and int(r.get("timestamp") or 0) <= cutoff]
-
-
-def history_totals(user_address, cutoff_ts, max_pages=HISTORY_MAX_PAGES):
-    """fetch_user_history_up_to added up page by page as it arrives, never
-    holding the rows: {"stake": the rows' usdcSize summed in the feed's order
-    (scrape_insiders.analyze_whale's sum, to the last bit), "txs": unique
-    transaction hashes (its prior_bet_count), "trades": rows counted,
-    "capped"}. The same cap, filter and errors as fetch_user_history_up_to.
-    A few MB whatever the wallet, where the rows of a busy one are hundreds."""
+    ones (announced on stdout). The type and the cutoff are checked again
+    here: a served SPLIT/MERGE/REDEEM row would otherwise count as a prior
+    bet. Errors raise; they are never an empty history."""
     user = str(user_address or "").strip().lower()
     if not _ADDRESS.match(user):
         raise ValueError(f"not a wallet address: {user_address!r}")

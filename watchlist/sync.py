@@ -1,67 +1,27 @@
 """
 The daily job's side of the site's API (worker/: a Cloudflare Worker and its
-D1 database; docs/DEPLOY.md). Visitors write there; the job reads what
-they wrote, acts on it, and reports back:
+D1 database; docs/DEPLOY.md). Visitors write there; the daily run on Vercel
+(watchlist.steps) reads what they wrote, acts on it, and reports back. Here:
 
-  pull     GET /api/job/work: the markets visitors sent to the main page ("Add
-           to main page" records one as approved at once), the stories on
-           the site's one watchlist and the markets added to the main
-           page (the closed list keeps their picks, watchlist.upsets)
-           -> data/watchlist/work.json, with the API's time of the read
-           (read_at)
-  add      each of those markets through add_market.add (the trades, clean,
-           score and its page, built in a scratch folder; the page name made
-           from its slug when it has none), its result saved in the database
-           as the blob market:<name> (store_market; the site's deploy adds it
-           to the main page, watchlist.publish). Nothing goes to git. Before
-           each one, add_results.json already says it failed ("stopped part
-           way"), so a step killed by its timeout still reports it; one that
-           Polymarket or the database did not answer for is left out, so it
-           stays approved and the next run tries again; one another run
-           saved meanwhile (an add run beside a daily one) is reported added;
-           one the code crashed
-           on is reported failed, and the crash (its traceback in the log)
-           fails the run (watchlist.problems). With --refresh it first
-           asks the API for the markets to add again, so the ones sent
-           while the run's earlier steps went (hours, in a daily run) are
-           added too; that read's time is the step's read_at. With
-           --watched (the daily run), before that read, it looks at each
-           story on the site's watchlist on Polymarket: a watched market
-           that closed with a result (watched_choice says which of a card's
-           markets) is sent to the main page with POST /api/job/requests,
-           recorded as approved as a visitor's add is, and added with the
-           rest; one without a clear result yet, or a date ladder with a
-           later date still open, waits for the next day's look
+  Client   the API client (JSON, the job token in one header, retries)
+  watched  each story on the site's watchlist, looked up on Polymarket: a
+           watched market that closed with a result (watched_choice says
+           which of a card's markets) is sent to the main page with POST
+           /api/job/requests, recorded as approved as a visitor's add is;
+           one without a clear result yet, or a date ladder with a later
+           date still open, waits for the next day's look (send_watched)
   catalog  PUT /api/job/catalog: what visitors may write to (the main
            page's markets, markets.json's and the added ones, the closed
            list's picks, the cards of the open list's two newest days)
-  push     the catalog, then POST /api/job/done: the requests added (saved
-           in the database, or there already) or failed; the watched stories
-           the add step was done with (their market sent, or on the main
-           page already), which leave the watchlist once Open now no longer
-           lists them; the run (a catch-up run sends no POST: the catalog
-           only). With --adds-only (the workflow's add run, which restores
-           no state) only the catalog's main-page markets
 
-    python3 -m watchlist.sync pull [--out data/watchlist/work.json]
-    python3 -m watchlist.sync add [--work PATH] [--refresh] [--watched [--db PATH]] [--dry-run]
     python3 -m watchlist.sync catalog [--closed PATH] [--open PATH]
-    python3 -m watchlist.sync push --mode full|local|catchup --status success|partial|failure --started-at EPOCH
-                                   [--run-url URL] [--outcome STEP=OUTCOME ...] [--adds-only]
 
 The API is WATCHLIST_API_URL with WATCHLIST_JOB_TOKEN (the environment
-first, then ../.env, like the Gemini key). With neither, every command says
-so and does nothing; an API that does not answer (after STEP_WAITS) is a
-recorded problem (watchlist.problems) and never fails a step: the lists run
-without it, and requests wait for the next run. A refused
-token stops the step (a setup problem); any other refusal (a 4xx: the job
-and the Worker disagree on a request) is recorded as the code's problem.
-When the API does not answer the report's first calls, the catalog is left
-out, so the report itself gets the step's time. The report's status is at least
-partial when the run recorded a problem or a step failed (--outcome: the
-workflow's step outcomes), and the problems follow its summary. The token
-goes in one header and is never printed. The daily run on Vercel calls these
-from its steps (watchlist.steps); the commands are for running by hand.
+first, then ../.env, like the Gemini key). With neither, the command says
+so and does nothing. A refused token stops the step (a setup problem); an
+API that does not answer is an outside problem, and any other refusal (a
+4xx: the job and the Worker disagree on a request) is the code's
+(watchlist.problems). The token goes in one header and is never printed.
 
 The shapes (worker/src, web/src/lib/api.ts):
 
@@ -74,32 +34,22 @@ The shapes (worker/src, web/src/lib/api.ts):
              closed, day}], open: [{story, question, url}]}
   done       POST /api/job/done {requests: [{condition_id, status: "added" | "failed", name, note}],
              watched: [story], run: {mode, status, started_at, finished_at, summary, url}}
-
-Files under data/watchlist/ (WATCHLIST_JOB_DIR moves them) the steps leave
-for each other: work.json, add_results.json, and
-state_pulled.json / state_pushed.json (watchlist.state). A results file
-older than the run (--started-at) is never reported.
 """
 import argparse
 import json
 import os
 import re
-import sys
 import time
 import traceback
 
 import requests
 
 from watchlist import ai, problems, store
-from watchlist.common import (JOB_DIR, ROOT, SITE_DATA_DIR, iso, local_day, local_iso, local_start, log, now_epoch,
-                               to_epoch)
+from watchlist.common import ROOT, SITE_DATA_DIR, iso, local_day, local_iso, local_start, log, to_epoch
 
 TIMEOUT = 20
 RETRY_WAITS = (2, 8, 30)          # seconds before each retry of a 429, a 5xx or a network error
-STEP_WAITS = (5, 20, 60, 120)     # the job's steps here (the work, adding markets, the report): ~3.5 minutes
 OPEN_DAYS = 2                     # open-list days whose cards visitors may watch
-STOPPED = "stopped part way while adding it (the step timed out or crashed)"
-FULL = "the main page holds as many added markets as it can"      # the Worker's 409 full
 ADDED_PREFIX = "market:"          # the added markets' blobs (watchlist.blobs)
 MARKETS_FILE = os.path.join(ROOT, "markets.json")
 CLOSED_JSON = os.path.join(SITE_DATA_DIR, "closed.json")
@@ -192,10 +142,6 @@ def client(retry_waits=RETRY_WAITS):
     return Client(url, token, retry_waits=retry_waits) if url and token else None
 
 
-def _warn(msg):
-    log(f"  ! {msg}")
-
-
 def _api_problem(e, what, keeps):
     """Record a call of the report that failed (an ApiError): a refused token raises (a setup problem: the step
     stops); an API that did not answer is an outside problem; any other refusal (a 4xx: the job and the Worker
@@ -213,63 +159,12 @@ def _read(path, default=None):
         return default
 
 
-def _write(path, doc):
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with open(path + ".tmp", "w") as f:
-        json.dump(doc, f, ensure_ascii=False, indent=1)
-    os.replace(path + ".tmp", path)
-
-
-def _fresh(doc, started_at):
-    """A results file written by this run (its "at" at or after --started-at)."""
-    return bool(doc) and started_at is not None and int(doc.get("at") or 0) >= int(started_at)
-
-
-# ── pull, add ─────────────────────────────────────────────────────────────
-
-def pull(c, out_path, now=None):
-    """GET /api/job/work into work.json; returns it. No API, or one that does not answer: an empty work.json."""
-    now = int(now if now is not None else now_epoch())
-    doc = {"fetched_at": now, "configured": c is not None, "requests": [], "watched": [], "added": []}
-    if c is None:
-        log(NO_API)
-    else:
-        try:
-            got = c.request("GET", "/api/job/work") or {}
-            doc.update({k: list(got.get(k) or []) for k in ("requests", "watched", "added")})
-            if isinstance(got.get("now"), int):
-                doc["read_at"] = got["now"]
-            log(f"work: {len(doc['requests'])} market(s) to add, "
-                f"{len(doc['watched'])} card(s) on the watchlist")
-        except ApiError as e:
-            if not e.outage:
-                raise                                # a refused token, or a request the API cannot read
-            doc["error"] = str(e)
-            problems.note(f"the API did not give the job its work ({e}); the markets to add wait for the next run")
-    _write(out_path, doc)
-    return doc
-
-
 def _added_entries(c):
     """The entries ({name, slug, output, correct_outcome}) of the markets added before, from the database's
     market:* heads. Raises ApiError."""
     from watchlist import blobs
     return [h["meta"]["entry"] for h in blobs.heads(c, ADDED_PREFIX)
             if isinstance(h.get("meta"), dict) and isinstance(h["meta"].get("entry"), dict)]
-
-
-def store_market(c, got, condition_id, now=None):
-    """Save an added market's result (add_market.add's, changed) as the blob market:<name>: its entry, its
-    index.json entry and page, and its data files (the clean and insiders CSVs), which the deploy builds its page
-    from again with the day's export.py (watchlist.publish). It must not exist yet (expect None: a name taken
-    meanwhile is 409 moved). Returns the new head; raises ApiError or BlobError."""
-    from watchlist import blobs
-    now = int(now if now is not None else now_epoch())
-    entry = got["entry"]
-    meta = {"entry": entry, "condition_id": str(condition_id).lower(), "added_at": now,
-            "by": "local"}
-    doc = {"entry": entry, "index": got["index"], "market": got["market"], "data": got.get("data") or {}}
-    return blobs.put_json(c, f"{ADDED_PREFIX}{entry['name']}", doc, meta, expect=None)
 
 
 # ── the site's watchlist: a watched market that closed goes to the main page ─
@@ -396,26 +291,33 @@ def main_page_slugs(added, markets_path=None):
     return {add_market.bare_slug(m.get("slug")) for m in rows if isinstance(m, dict) and m.get("slug")}
 
 
-def send_watched(c, stories, on_main, markets_of, dry_run=False):
+def send_watched(c, stories, on_main, markets_of):
     """The daily run's look at the site's watchlist: for each watched story, its market as Polymarket has it now
     (markets_of(story): story_markets) and the one it sends to the main page (watched_choice), recorded by
     POST /api/job/requests as approved, as a visitor's add is, so the add step adds it in the same run. One
     already on the main page (on_main: main_page_slugs) is not sent; one already sent (a request of any status)
     is kept as it is by the API. A story Polymarket did not answer for waits for the next daily run.
     Returns (rows, finished): the API's requests for the markets sent (AddRequest rows), and the stories done
-    with (their market on the main page, or sent: it has a request now), which the run's report takes off the
-    watchlist once Open now no longer lists them. Raises ApiError for a refused token."""
+    with (their market on the main page, or sent: it has a request now; a pasted market Polymarket no longer has,
+    or resolved with no single winner), which the run's report takes off the watchlist once Open now no longer
+    lists them. Raises ApiError for a refused token."""
     from pipeline import add_market
+    from watchlist import filters
     sent, finished, waiting = {}, [], 0
     for story in stories:
         try:
-            m = watched_choice(markets_of(story))
+            ms = markets_of(story)
+            m = watched_choice(ms)
         except Exception as e:                       # one story never stops the others
             kind = problems.classify(e)
             if kind != problems.OUTSIDE:
                 traceback.print_exc()
             problems.note(f"the watched market {story!r} could not be looked up ({problems.describe(e)}); it is "
                           f"looked up again next run", kind)
+            continue
+        if m is None and link_slug(story) is not None and (
+                not ms or (ms[0].get("closed") and filters.resolved(ms[0]) and filters.paid_out(ms[0]) is None)):
+            finished.append(story)                   # a pasted market gone, or resolved 50-50: it is never sent
             continue
         if m is None:
             waiting += 1
@@ -426,8 +328,8 @@ def send_watched(c, stories, on_main, markets_of, dry_run=False):
             continue
         sent.setdefault(req["condition_id"], (req, []))[1].append(story)
     log(f"watchlist: {len(stories)} watched, {len(sent)} closed with a result to send to the main page, "
-        f"{len(finished)} on it already, {waiting} still open or without a clear result")
-    if not sent or dry_run:
+        f"{len(finished)} on it already or never to be sent, {waiting} still open or without a clear result")
+    if not sent:
         return [], finished
     try:
         got = c.request("POST", "/api/job/requests", {"requests": [r for r, _ in sent.values()]}) or {}
@@ -449,161 +351,7 @@ def send_watched(c, stories, on_main, markets_of, dry_run=False):
     return rows, finished
 
 
-def _saved_meanwhile(c, r, e):
-    """(entry, the added entries) when a refused save (e: 409 moved) was a market another run saved meanwhile under
-    its page name: the database's added markets, read again, have one with this market's slug. Else None."""
-    from pipeline import add_market
-    if e.code != "moved":
-        return None
-    try:
-        fresh = _added_entries(c)
-    except ApiError:
-        return None
-    mine = add_market.bare_slug(r.get("slug"))
-    same = next((m for m in fresh if add_market.bare_slug(m.get("slug")) == mine), None)
-    return (same, fresh) if same is not None else None
-
-
-def requests_now(c, work):
-    """The markets to add as the API lists them now (GET /api/job/work again) and the API's time of that read;
-    work.json's and None when the API does not answer (a refused token raises)."""
-    try:
-        got = c.request("GET", "/api/job/work") or {}
-    except ApiError as e:
-        if not e.outage:
-            raise
-        problems.note(f"the markets to add could not be read again ({e}); the ones the run read first are added")
-        return list(work.get("requests") or []), None
-    log(f"markets to add, read again: {len(got.get('requests') or [])}")
-    return list(got.get("requests") or []), got["now"] if isinstance(got.get("now"), int) else None
-
-
-def add(c, work, results_path, dry_run=False, adder=None, now=None, refresh=False, watched=False, conn=None,
-        markets_of=None):
-    """Each market to add (status approved) through add_market.add, named from its slug there when it has no
-    name, and its result saved in the database (store_market). watched (the daily run): first the markets of the
-    site's watchlist (work.json's) that closed with a result are sent to the main page (send_watched; their
-    markets from Polymarket through the store `conn`, or markets_of(story)), so they are added here too; the
-    stories done with go in the results (watched) for the report. refresh: the markets to add read from the API
-    again then (requests_now). Returns the results."""
-    from watchlist import blobs
-    now = int(now if now is not None else now_epoch())
-    if adder is None:
-        from pipeline import add_market
-        adder = add_market.add
-    results, finished = [], []
-
-    def record(running=None):
-        # the market being added is on record as failed until it finishes, so a step killed part way reports it
-        if not dry_run:
-            stopped = [{"condition_id": running["condition_id"], "status": "failed", "name": running.get("name"),
-                        "note": STOPPED, "changed": False, "saved": False}] if running else []
-            _write(results_path, {"results": results + stopped, "watched": finished, "at": now})
-
-    if c is None:
-        log(NO_API)
-        record()
-        return results
-    entries = None
-    if watched:
-        try:
-            entries = _added_entries(c)
-        except ApiError as e:
-            if not e.outage:
-                raise
-            problems.note(f"the markets added before could not be read ({e}); the markets to add and the watched "
-                          f"ones that closed wait for the next run")
-            record()
-            return results
-        if markets_of is None:
-            conn = conn or store.default_conn()
-            markets_of = lambda story: story_markets(conn, story)  # noqa: E731
-        stories = sorted({str(w["story"]) for w in work.get("watched") or [] if isinstance(w, dict) and w.get("story")})
-        rows, done_ = send_watched(c, stories, main_page_slugs(entries), markets_of, dry_run=dry_run)
-        finished += done_
-        if not refresh:                              # the read below lists them with the rest
-            known = {r.get("condition_id") for r in work.get("requests") or []}
-            work = dict(work, requests=list(work.get("requests") or []) +
-                        [r for r in rows if r.get("status") == "approved" and r["condition_id"] not in known])
-    if refresh:
-        requests_, _ = requests_now(c, work)
-        work = dict(work, requests=requests_)
-        if not any(r.get("status") == "approved" for r in requests_):
-            record()
-            return results
-    if entries is None:
-        try:
-            entries = _added_entries(c)
-        except ApiError as e:
-            if not e.outage:
-                raise
-            problems.note(f"the markets added before could not be read ({e}); the markets to add wait for the next "
-                          f"run")
-            record()
-            return results
-    for r in work.get("requests") or []:
-        if r.get("status") != "approved":
-            continue
-        who = r.get("name") or r.get("slug")
-        record(r)
-        try:
-            got = adder(r["condition_id"], r["slug"], r.get("name"), outcome=r["winner"], dry_run=dry_run,
-                        added=list(entries))
-        except Exception as e:                       # one market never stops the others
-            got = {"status": "failed", "name": r.get("name"), "note": f"unexpected error ({type(e).__name__})",
-                   "changed": False, "error": e, "traceback": traceback.format_exc()}
-        err = got.get("error")                       # add_market.add's own failure, when an exception caused it
-        if isinstance(err, Exception):
-            kind = problems.classify(err)
-            if kind == problems.OUTSIDE:             # Polymarket did not answer: not reported, it stays approved
-                problems.note(f"{who} could not be added now ({problems.describe(err)}); it stays approved and is "
-                              f"tried again next run")
-                record()
-                continue
-            if got.get("traceback"):
-                print(got["traceback"], file=sys.stderr, flush=True)
-            problems.note(f"adding {who} crashed: {type(err).__name__}: {str(err)[:160]} (the traceback is in this "
-                          f"step's log); it is reported as failed", kind)
-        res = {"condition_id": r["condition_id"], "status": got["status"], "name": got.get("name"),
-               "note": got.get("note"), "changed": bool(got.get("changed")), "saved": False}
-        if res["status"] == "added" and res["changed"] and not dry_run:
-            try:
-                store_market(c, got, r["condition_id"], now)
-                res["saved"] = True
-                entries.append(got["entry"])
-            except ApiError as e:
-                if e.outage:
-                    problems.note(f"{got.get('name')} was built but the database did not take it ({e}); tried "
-                                  f"again next run")
-                    record()
-                    continue                         # not reported: it stays approved
-                if e.refused:
-                    raise
-                same = _saved_meanwhile(c, r, e)
-                if same is not None:                 # another run (an add run beside a daily one) saved it first
-                    entries[:] = same[1]
-                    res.update(name=same[0].get("name"), note="already on the main page", changed=False)
-                    results.append(res)
-                    log(f"add {res['name']}: added (another run saved it meanwhile)")
-                    continue
-                res.update(status="failed", note=FULL if e.code == "full" else f"the database refused it ({e.code})")
-                if e.status == 400:                  # a request the Worker cannot read: the job and it disagree
-                    problems.note(f"the database refused {res['name']} as a bad request ({e}); the job's request "
-                                  f"must change", problems.CRASH)
-            except blobs.BlobError as e:             # too big to save
-                res.update(status="failed", note=f"it could not be saved ({type(e).__name__}: {str(e)[:160]})")
-            except (ValueError, KeyError, TypeError) as e:
-                traceback.print_exc()
-                res.update(status="failed", note=f"it could not be saved ({type(e).__name__}: {str(e)[:160]})")
-                problems.note(f"saving {res['name']} crashed: {type(e).__name__}: {str(e)[:160]} (the traceback is "
-                              f"in this step's log)", problems.CRASH)
-        results.append(res)
-        log(f"add {res['name'] or r.get('slug')}: {res['status']}" + (f" ({res['note']})" if res["note"] else ""))
-    record()
-    return results
-
-
-# ── catalog, done ────────────────────────────────────────────────────────────
+# ── catalog, the run's summary ───────────────────────────────────────────────
 
 def catalog_payload(markets_path=MARKETS_FILE, closed_path=CLOSED_JSON, open_path=OPEN_JSON, added=None):
     """What visitors may write to; a section whose file is missing is left out (the API keeps the last one).
@@ -658,42 +406,12 @@ def run_summary(conn, closed_path=CLOSED_JSON, started_at=None, added=0, failed=
     return "; ".join(parts)
 
 
-def done_payload(conn, job_dir, mode, status, started_at, run_url=None, now=None, closed_path=CLOSED_JSON,
-                 outcomes=None, adds_only=False):
-    """POST /api/job/done's body from this run's files: the requests added (saved in the database, or there already) and
-    failed; the watched stories the add step was done with (send_watched); the run, its status at least partial
-    when the run had a problem (watchlist.problems: the steps' records in job_dir and outcomes, {step id: the
-    workflow's outcome}), and those problems after its summary. adds_only: a run that only added markets (the
-    workflow's add run): its summary says what it added, and nothing else."""
-    now = int(now if now is not None else now_epoch())
-    found = problems.collect(started_at, outcomes, job_dir)
-    status = problems.status(status, outcomes, found)
-    added = _read(os.path.join(job_dir, "add_results.json"))
-    results = added.get("results") or [] if _fresh(added, started_at) else []
-    watched = [str(x) for x in added.get("watched") or []] if _fresh(added, started_at) else []
-    reqs = []
-    for r in results:
-        if r["status"] in ("added", "failed"):
-            reqs.append({"condition_id": r["condition_id"], "status": r["status"], "name": r.get("name"),
-                         "note": r.get("note")})
-    n_added, n_failed = (sum(1 for r in reqs if r["status"] == s) for s in ("added", "failed"))
-    if adds_only:
-        summary = f"{n_added} market(s) added" + (f", {n_failed} failed" if n_failed else "")
-    else:
-        summary = run_summary(conn, closed_path, started_at, added=n_added, failed=n_failed)
-    return {"requests": reqs, "watched": watched,
-            "run": {"mode": mode, "status": status, "started_at": int(started_at or now), "finished_at": now,
-                    "summary": problems.summary_with(summary, found), "url": run_url},
-            "problems": found}
-
-
 CATALOG_KEEPS = "visitors' controls keep the last one"
 
 
-def catalog(c, sections=None, **paths):
+def catalog(c, **paths):
     """PUT /api/job/catalog; its markets left out (the API keeps the last ones) when the added ones cannot be
-    read. Nothing is sent when the API did not answer that read (its waits go to the report instead). sections:
-    the catalog's sections to send (default all; the API keeps the others)."""
+    read. Nothing is sent when the API did not answer that read (its waits go to the report instead)."""
     if c is None:
         log(NO_API)
         return None
@@ -708,10 +426,6 @@ def catalog(c, sections=None, **paths):
     body = catalog_payload(added=added, **paths)
     if added is None:
         body.pop("markets", None)
-    if sections is not None:
-        body = {k: v for k, v in body.items() if k in sections}
-        if not body:
-            return None
     try:
         got = c.request("PUT", "/api/job/catalog", body)
         log(f"catalog: {got}")
@@ -721,84 +435,13 @@ def catalog(c, sections=None, **paths):
         return None
 
 
-def push(c, conn, job_dir, mode, status, started_at, run_url=None, now=None, closed_path=CLOSED_JSON,
-         open_path=OPEN_JSON, markets_path=MARKETS_FILE, outcomes=None, adds_only=False):
-    """The catalog, then the run's report (its status and problems from this run's records and the workflow's
-    step outcomes, done_payload). Each call that fails is warned about and none fails the step, except a refused
-    token (a setup problem). adds_only (the workflow's add run, which restores no state, beside a run that may be
-    making the lists): the catalog's main-page markets only, so the lists another run publishes are never
-    replaced by older ones."""
-    if c is None:
-        log(NO_API)
-        return None
-    catalog(c, markets_path=markets_path, closed_path=closed_path, open_path=open_path,
-            sections=("markets",) if adds_only else None)
-    body = done_payload(conn, job_dir, mode, status, started_at, run_url, now, closed_path, outcomes=outcomes,
-                        adds_only=adds_only)
-    body.pop("problems")                             # in the summary; the job's verdict lists them on its page
-    if mode == "catchup":                            # the daily run's report stands
-        log(f"catch-up: the catalog sent, no run report; {body['run']['summary']}")
-    else:
-        try:
-            c.request("POST", "/api/job/done", body)
-            log(f"reported ({body['run']['status']}): {len(body['requests'])} request(s); {body['run']['summary']}")
-        except ApiError as e:
-            _api_problem(e, "the run's report was not sent", "the requests are reported again next run (harmless)")
-    return body
-
-
 # ── CLI ──────────────────────────────────────────────────────────────────────
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description="The daily job's side of the site's API.")
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description="The catalog: what visitors may add, mark or watch.")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    work_path = os.path.join(JOB_DIR, "work.json")
-    p = sub.add_parser("pull")
-    p.add_argument("--out", default=work_path)
-    p = sub.add_parser("add")
-    p.add_argument("--work", default=work_path)
-    p.add_argument("--dry-run", action="store_true", help="check each market on Polymarket only")
-    p.add_argument("--refresh", action="store_true",
-                   help="ask the API for the markets to add again first (the ones sent while the run went)")
-    p.add_argument("--watched", action="store_true",
-                   help="first send to the main page the markets of the site's watchlist that closed with a result "
-                        "(the daily run)")
-    p.add_argument("--db", default=None, help="the store --watched reads the open cards from")
     p = sub.add_parser("catalog")
     p.add_argument("--closed", default=CLOSED_JSON)
     p.add_argument("--open", default=OPEN_JSON)
-    p = sub.add_parser("push")
-    p.add_argument("--mode", choices=("full", "local", "catchup"), required=True,
-                   help="catchup: the catalog only (the API keeps runs of the other two)")
-    p.add_argument("--status", choices=("success", "partial", "failure"), required=True)
-    p.add_argument("--started-at", type=int, required=True)
-    p.add_argument("--run-url", default=None)
-    p.add_argument("--db", default=None)
-    p.add_argument("--outcome", action="append", default=[], metavar="STEP=OUTCOME",
-                   help="a step's outcome in the workflow, by its step id (watchlist.problems)")
-    p.add_argument("--adds-only", action="store_true",
-                   help="the workflow's add run: the catalog's main-page markets only")
-    args = ap.parse_args(argv)
-
-    if args.cmd == "pull":
-        pull(client(STEP_WAITS), args.out)
-    elif args.cmd == "add":
-        work = _read(args.work, {}) or {}
-        conn = (store.connect(args.db) if args.db else store.default_conn()) if args.watched else None
-        add(client(STEP_WAITS), work, os.path.join(JOB_DIR, "add_results.json"), dry_run=args.dry_run,
-            refresh=args.refresh, watched=args.watched, conn=conn)
-    elif args.cmd == "catalog":
-        catalog(client(), closed_path=args.closed, open_path=args.open)
-    else:
-        conn = store.connect(args.db) if args.db else store.default_conn()
-        push(client(STEP_WAITS), conn, JOB_DIR, args.mode, args.status, args.started_at, args.run_url,
-             outcomes=problems.parse_outcomes(args.outcome), adds_only=args.adds_only)
-    return 0
-
-
-# the job's step ids (watchlist.problems): pull is the work, push the report
-STEP_NAMES = {"pull": "work", "push": "report"}
-
-if __name__ == "__main__":
-    _cmd = next((a for a in sys.argv[1:] if not a.startswith("-")), "")
-    sys.exit(problems.guard(STEP_NAMES.get(_cmd, _cmd), main))
+    args = ap.parse_args()
+    catalog(client(), closed_path=args.closed, open_path=args.open)

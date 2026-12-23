@@ -28,9 +28,9 @@ Worker's D1 database, run in steps on Vercel from 04:00 Toronto time:
            kept in git.
   blobs    how the job saves a document there: gzip-compressed, in parts,
            through the API's job endpoints (worker/src/blobs.ts).
-  sync     the job's side of the site's API (worker/): the markets to add,
-           the watched markets that closed (sent to the main page), the
-           catalog, and the run's report.
+  sync     the job's side of the site's API (worker/): its client, the
+           watched markets that closed (sent to the main page) and the
+           catalog.
   publish  a list published to the site's data (site:<name>.json).
 
 Run modules from the repo root as `python3 -m watchlist.<module>`. Other
@@ -42,8 +42,7 @@ Layers, bottom up (each imports only the ones above it):
 
   common   paths, time parsing, logging. No network.
   filters  pure functions on Gamma objects: exclusions (games, prices,
-           weather), resolution, event grouping, main-market choice, the
-           open pool, series keys. No network.
+           weather), resolution, event grouping, the open pool. No network.
   store    sqlite: AI labels, the closed list's checks, the open list's
            pool, filings, readings, days and cards, meta.
   net      every Polymarket call the watchlist makes, behind one token
@@ -63,14 +62,12 @@ Public API (what the lists build on):
   common.local_day(epoch) / local_bounds(day) / local_iso(epoch)   Toronto days and stamps
   common.Budget(seconds)               .expired(reserve) / .left()
   filters.exclusion(market, event=None) -> (category, detail) | None
-  filters.winning_outcome(market)      -> (index, name) | None
+  filters.paid_out(market)             -> (index, name) | None
   filters.group_by_event(markets)      -> [{event_id, event, markets}]
-  filters.choose_main_market(markets)  -> (main, others, rule)
-  filters.pool_reason(m, event, now)   -> None | reason;  open_pool(events, now) -> (groups, counts)
-  filters.series_key(event) / title_key(title)
+  filters.pool_reason(m, event, now)   -> None | reason
   net.walk_open_events(min_volume=100_000)          -> [event]
   net.closed_markets(since, until=None, min_volume=100_000) -> [market] (closedTime in window)
-  net.fetch_event(id) / markets_by_condition(ids) / get_json(url, params) / install()
+  net.fetch_event(id) / get_json(url, params) / install()
   store.connect(path) / default_conn() and the get_/save_/set_ helpers per table.
 """
 

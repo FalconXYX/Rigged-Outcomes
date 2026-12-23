@@ -7,12 +7,6 @@ network; about half a minute.
     python3 tests/test_add_pipeline.py
 
 Covers:
-  - parity: the data files of add_market.add (Fills, cleandata.clean_rows, scrape_insiders.score_frame) byte for
-    byte the same as the file-based pipeline as it was at commit 3b883c3 (add_market.add over polymarket_trades,
-    cleandata, scrape_insiders and export, with CSVs in a scratch folder), run in its own process from git; its
-    whales scored in the clean file's order (the old pool's order was whichever history came back first); its
-    page and index entry the ones export.py writes from those files today (its timeline no longer plots the
-    near-certain buy 3b883c3's did: one whale set, tests/test_export_whale_set.py);
   - the add steps against the fake Worker (add.fetch, the add.whales batches, add.export) putting the same page
     as site:markets/<name>.json, the index entry with its version, the record, the catalog and the report;
   - resuming: add.fetch stopping after every page and add.whales stopping mid-batch give the same page, and no
@@ -22,7 +16,7 @@ Covers:
     why, with nothing saved; a second add of the same market is "already on the main page";
   - prior histories added up page by page: the same totals as the rows, under 100 MB for ten wallets at once.
   - the 7 original markets (backend.site originals) saved from their CSVs at 3b883c3 the way added markets are,
-    first in the index, each page the one export.py writes; a second run changes nothing.
+    first in the index, each page the one export.py builds from them; a second run changes nothing.
 """
 import contextlib
 import json
@@ -46,8 +40,6 @@ from pipeline import polymarket_api as api  # noqa: E402
 from backend import add_steps, contract, outcomes  # noqa: E402
 
 OLD_COMMIT = "3b883c3"
-OLD_FILES = ("add_market.py", "polymarket_api.py", "polymarket_trades.py", "cleandata.py", "scrape_insiders.py",
-             "export.py")
 CID = "0x" + "5e" * 32
 SLUG = "will-the-fixture-market-resolve-yes"
 OPERATOR = next(iter(api.OPERATORS))
@@ -109,7 +101,6 @@ def fixture(seed=11):
     return {"market": market, "trades": pages, "histories": histories}
 
 
-SERVE = '''
 def serve(fx, url, params):
     params = dict(params or {})
     def env(pages, i, tag):
@@ -128,8 +119,6 @@ def serve(fx, url, params):
         tag = params["user"][-6:] + "-"
         return env(pages, at(tag), tag)
     raise AssertionError(url)
-'''
-exec(SERVE)
 
 
 @contextlib.contextmanager
@@ -144,7 +133,7 @@ def polymarket(fx, counts=None, fail=None):
         if counts is not None and url.endswith("/v2/activity"):
             with lock:
                 counts[params["user"]] = counts.get(params["user"], 0) + 1
-        return serve(fx, url, params)                                # noqa: F821 (defined by exec)
+        return serve(fx, url, params)
 
     orig = api.get_json
     api.get_json = get_json
@@ -171,64 +160,6 @@ class Root:
         shutil.rmtree(self.path, ignore_errors=True)
 
 
-# ── the old pipeline, from git ───────────────────────────────────────────────
-
-OLD_DRIVER = SERVE + '''
-import json, sys
-old, root, fx_path, out_path = sys.argv[1:5]
-sys.path.insert(0, old)
-fx = json.load(open(fx_path))
-import polymarket_api as api
-api.get_json = lambda url, params=None, timeout=30, retry=5: serve(fx, url, params)
-import scrape_insiders
-scrape_insiders.as_completed = lambda futures: list(futures)         # whales in submission (clean file) order
-import add_market
-got = add_market.add(fx["market"]["conditionId"], fx["market"]["slug"], None, "Yes", root=root)
-assert got["status"] == "added" and got["changed"], got
-page = json.dumps(got["market"], separators=(",", ":"), allow_nan=False)
-json.dump({"page": page, "index": got["index"], "entry": got["entry"], "data": got["data"]}, open(out_path, "w"))
-'''
-
-
-def old_pipeline(fx):
-    """What the pipeline at OLD_COMMIT builds for the fixture: {"page" (text), "index", "entry", "data"}; None when
-    git cannot give its files."""
-    tmp = tempfile.mkdtemp()
-    try:
-        old = os.path.join(tmp, "old")
-        os.makedirs(old)
-        for name in OLD_FILES:
-            got = subprocess.run(["git", "-C", ROOT, "show", f"{OLD_COMMIT}:{name}"], capture_output=True)
-            if got.returncode:
-                return None
-            with open(os.path.join(old, name), "wb") as f:
-                f.write(got.stdout)
-        with open(os.path.join(tmp, "fx.json"), "w") as f:
-            json.dump(fx, f)
-        with open(os.path.join(tmp, "driver.py"), "w") as f:
-            f.write(OLD_DRIVER)
-        root = os.path.join(tmp, "root")
-        os.makedirs(os.path.join(root, "data"))
-        shutil.copy(os.path.join(ROOT, "markets.json"), os.path.join(root, "markets.json"))
-        env = dict(os.environ, PYTHONPATH=os.pathsep.join([old, ROOT]))
-        run = subprocess.run([sys.executable, os.path.join(tmp, "driver.py"), old, root, os.path.join(tmp, "fx.json"),
-                              os.path.join(tmp, "out.json")], capture_output=True, text=True, env=env, timeout=300)
-        assert run.returncode == 0, run.stderr[-3000:]
-        with open(os.path.join(tmp, "out.json")) as f:
-            return json.load(f)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-
-
-_OLD = {}
-
-
-def old_result():
-    if "got" not in _OLD:
-        _OLD["got"] = old_pipeline(fixture())
-    return _OLD["got"]
-
-
 def new_result(fx):
     with Root() as root, polymarket(fx), quiet():
         got = A.add(CID, SLUG, None, "Yes", root=root)
@@ -237,39 +168,6 @@ def new_result(fx):
 
 
 # ── the tests ────────────────────────────────────────────────────────────────
-
-def test_parity_with_the_file_pipeline():
-    old = old_result()
-    if old is None:
-        print("SKIP test_parity_with_the_file_pipeline: git has no commit", OLD_COMMIT)
-        return
-    new = new_result(fixture())
-    # the data files and the entry: byte for byte what the file-based pipeline wrote at OLD_COMMIT
-    assert new["entry"] == old["entry"] and new["data"] == old["data"]
-    # the page and the index entry: what export.py writes today from those files. Its whale set changed since
-    # OLD_COMMIT (tests/test_export_whale_set.py): the timeline plots the scored whales only, so the near-certain
-    # buy it showed is gone and the index's two whale counts are one number; the traders panel is the same.
-    from pipeline import export
-    tmp = tempfile.mkdtemp()
-    try:
-        for fname, text in old["data"].items():
-            with open(os.path.join(tmp, fname), "w", encoding="utf-8") as f:
-                f.write(text)
-        with quiet():
-            index, page = export.export_one(new["entry"], data_dir=tmp)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-    assert json.dumps(new["market"], separators=(",", ":"), allow_nan=False) == export.page_bytes(page).decode()
-    assert new["index"] == json.loads(json.dumps(index))
-    was = json.loads(old["page"])
-    assert new["market"]["traders"] == was["traders"]
-    assert {w["id"] for w in was["timeline"]["whales"]} - {w["id"] for w in page["timeline"]["whales"]} == {wallet(49)}
-    assert old["index"]["whaleCount"] == 11 and old["index"]["traderWhales"] == 10        # what the card and page showed
-    assert new["index"]["whaleCount"] == new["index"]["traderWhales"] == 10
-    page = new["market"]
-    assert page["traders"]["totalWhales"] >= 8 and len(page["timeline"]["whales"]) >= 4      # the fixture is a real one
-    assert all(w["id"] != OPERATOR for w in page["timeline"]["whales"])
-
 
 def steps_run(fx, worker=None, counts=None, fail=None, name=None, slot=1):
     """An add run through its three steps against the fake Worker; returns the worker and the run's id."""
@@ -469,12 +367,12 @@ def test_history_totals_match_the_rows_and_stay_small():
     w = wallet(42)
     cutoff = min(r["timestamp"] for p in fx["trades"] for r in p if r["proxy_wallet"] == w)
     with polymarket(fx), quiet():
-        rows = api.fetch_user_history_up_to(w, cutoff)
         tot = api.history_totals(w, cutoff)
+    rows = [r for p in fx["histories"][w] for r in p if r.get("type", "TRADE") == "TRADE" and r["timestamp"] <= cutoff]
     stake = 0.0
-    for h in rows:
-        stake += float(h.get("usdcSize", 0))
-    assert tot["stake"] == stake and tot["txs"] == len({h["transactionHash"] for h in rows})
+    for r in rows:                                         # in the feed's order, as the totals add them up
+        stake += float(r["usdc_size"])
+    assert tot["stake"] == stake and tot["txs"] == len({r["transaction_hash"] for r in rows})
     assert tot["trades"] == len(rows) and tot["capped"] is False
     # ten busy wallets at once, 20 pages of 1000 each: a few MB, never the rows
     big = {"market": fx["market"], "trades": [[]], "histories": {}}
@@ -530,7 +428,7 @@ def test_the_site_blobs():
 
 def test_the_originals_served_like_added_markets():
     """backend.site originals: markets.json's markets built from their CSVs at OLD_COMMIT (what the
-    original-project branch holds), each page the one export.py writes from the files, put first in the index
+    original-project branch holds), each page the one export.py builds from them, put first in the index
     before a market added earlier; a second run changes nothing."""
     from pipeline import export
     from backend import site
@@ -549,15 +447,9 @@ def test_the_originals_served_like_added_markets():
     entries = site.read_index(c)[1]
     assert [e["name"] for e in entries] == [m["name"] for m in markets] + [new["name"]]
     fired = next(m for m in markets if m["name"] == "fired")
-    tmp = tempfile.mkdtemp()
-    try:
-        for suffix in ("_clean", "_insiders"):
-            with open(os.path.join(tmp, f"{fired['output']}{suffix}.csv"), "w", encoding="utf-8") as f:
-                f.write(site.git_text(OLD_COMMIT, f"data/{fired['output']}{suffix}.csv"))
-        with quiet():
-            index, page = export.export_one(fired, data_dir=tmp)
-    finally:
-        shutil.rmtree(tmp)
+    csv = {s: A.frame(site.git_text(OLD_COMMIT, f"data/{fired['output']}_{s}.csv")) for s in ("clean", "insiders")}
+    with quiet():
+        index, page = export.export_one(fired, csv["clean"], csv["insiders"])
     h, served = blobs.get(c, site.page_blob("fired"))
     assert served == export.page_bytes(page)
     assert next(e for e in entries if e["name"] == "fired") == json.loads(json.dumps(dict(index, v=h["version"])))

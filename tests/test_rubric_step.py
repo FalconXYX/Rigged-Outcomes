@@ -6,7 +6,8 @@ tests/test_add_pipeline.py and the fake Decisions API of tests/test_rubric_scori
     python3 tests/test_rubric_step.py
 
 Covers:
-  - an add run with a Gemini key set: add.export spawns wallets.score, which walks the fills, reads every whale's
+  - an add run with a Gemini key set: add.export spawns wallets.score, which reads the fills add.fetch saved (the
+    trade feed walked once), reads every whale's
     history, scores every whale and publishes the page again: traders.rubric, a spectrum on every trader, the
     index entry's spectrum, the record and the rubric:<name> blob (answers, facts, page part); the page is the
     one add_market.build makes with that page part;
@@ -21,7 +22,9 @@ Covers:
   - a backfill job for a market already scored: the saved facts reused (no fill or history request), no
     Decisions request, the page left alone; after a question is reworded: only that question asked, the page
     published again with the new version;
-  - backend.site rebuilding a page (put_originals' and migrate's path) keeps the scores.
+  - backend.site rebuilding a page (put_originals' and migrate's path) keeps the scores;
+  - Polymarket down while the histories are read: no whale started after the first failure, and the Polymarket
+    error raised over an OutOfTime (the runtime's later, polymarket_down, not a partial).
 """
 import contextlib
 import json
@@ -167,6 +170,20 @@ def test_an_add_scores_its_whales():
     # a page built again by backend.site keeps the scores
     from backend import site
     assert site._scores(w.blobs, name) == store.read(w.blobs, name)[1]["page"]
+
+
+def test_an_adds_scoring_reads_the_fills_its_fetch_saved():
+    # add.fetch saves its fills for the insider score (rubric_fills), so the trade feed is walked once in the run
+    fx = P.fixture()
+    w, counts = F.FakeWorker(), {}
+    with world(fx, counts):
+        rid = add_run(w)
+        drive(w, rid)
+    assert w.runs[rid]["state"] == "done", [(j["id"], j["state"], j["error"]) for j in w.jobs.values()]
+    ref = w.results[(rid, "add:fetch")][1]["rubric_fills"]
+    assert ref["blob"].endswith(":rubric-fills") and counts["trades"] == len(fx["trades"]), counts
+    name = w.runs[rid]["meta"]["name"]
+    assert all(t.get("spectrum") for t in page(w, name)[1]["traders"]["traders"])
 
 
 def test_no_key_no_scoring():
@@ -373,8 +390,8 @@ def test_a_resumed_scoring_asks_before_the_facts():
 
 
 def test_out_for_the_day_waits_for_the_reset():
-    """Decisions' daily quota spent and every fallback model answering 429 "per day": the step comes back when the
-    quota resets (later, model_quota, the add lane not paused), then asks every whale and publishes."""
+    """Decisions' daily quota spent (429 "per day"): the step asks no fallback model and comes back when the quota
+    resets (later, model_quota, the add lane not paused), then asks every whale and publishes."""
     from backend import contract
     fx = P.fixture()
     w = F.FakeWorker()
@@ -383,27 +400,21 @@ def test_out_for_the_day_waits_for_the_reset():
         drive(w, rid)
     name = w.runs[rid]["meta"]["name"]
     n = len(page(w, name)[1]["traders"]["traders"])
-    models = spec.load_rubric()["scorer"]["interactions"]["models"]
     day = {"error": {"message": "You exceeded your current quota: requests, limit: 10000 per day"}}
-    saved_url = ai.URL
     with world(fx) as fk:
-        ai.URL = fk.url                                     # the fallback's requests reach the fake, never Google
-        try:
-            rid2 = score_run(w, name, 2)
-            w.runs[rid2]["deadline"] = w.now() + 36 * 3600   # an add run's deadline
-            fk.script += [(429, day)] * (1 + len(models))
-            F.serve(w, "add")
-            job = w.job("wallets.score", run=rid2)
-            later = w.completes[-1]
-            assert job["state"] == "queued" and job["laters"] == 1, job
-            assert later["outcome"] == "later" and later["reason"] == "model_quota" and later["pause_lane_until"] is None
-            assert job["run_after"] == contract.next_quota_reset(w.now()) and len(fk.bodies) == 1 + len(models)
-            assert "rubric" not in page(w, name)[1]["traders"]
-            fk.bodies.clear()
-            job["run_after"] = 0                            # the reset
-            drive(w, rid2)
-        finally:
-            ai.URL = saved_url
+        rid2 = score_run(w, name, 2)
+        w.runs[rid2]["deadline"] = w.now() + 36 * 3600   # an add run's deadline
+        fk.script += [(429, day)]
+        F.serve(w, "add")
+        job = w.job("wallets.score", run=rid2)
+        later = w.completes[-1]
+        assert job["state"] == "queued" and job["laters"] == 1, job
+        assert later["outcome"] == "later" and later["reason"] == "model_quota" and later["pause_lane_until"] is None
+        assert job["run_after"] == contract.next_quota_reset(w.now()) and len(fk.bodies) == 1
+        assert "rubric" not in page(w, name)[1]["traders"]
+        fk.bodies.clear()
+        job["run_after"] = 0                            # the reset
+        drive(w, rid2)
     assert w.runs[rid2]["state"] == "done" and len(fk.bodies) == n
     assert all(t.get("spectrum") for t in page(w, name)[1]["traders"]["traders"])
 
@@ -448,6 +459,41 @@ def test_the_cli_scores_and_publishes():
     assert all(t.get("spectrum") for t in pg["traders"]["traders"]) and pg["traders"]["rubric"]
     rb = store.read(w.blobs, name)[1]
     assert rb["facts"] == doc and len(rb["answers"]) == len(doc["whales"]) * len(spec.load_rubric()["questions"])
+
+
+def test_polymarket_down_during_the_histories_gives_up_at_once():
+    """Polymarket down (a 503 after its retries) for every whale, and one whale out of time meanwhile: no whale is
+    started after the first failure, and the step raises the Polymarket error (the runtime's later,
+    polymarket_down), not OutOfTime (a partial claimed again at once)."""
+    import time
+    import types
+    from backend import outcomes, runtime
+    whales = [{"wallet": f"0x{i:040x}", "first_buy_ts": 1_780_000_000} for i in range(12)]
+    started, failed, lock = set(), threading.Event(), threading.Lock()
+
+    def get_json(url, params=None, timeout=30, retry=api.RETRY):
+        with lock:
+            started.add(params["user"])
+        if params["user"] == whales[0]["wallet"]:          # its back-off does not fit once the others have failed
+            failed.wait(5)
+            time.sleep(0.2)
+            raise outcomes.OutOfTime("a wait of 16 s does not fit")
+        failed.set()
+        raise api.PolymarketAPIError("gave up after 5 attempts: HTTP 503", status=503)
+
+    ctx = types.SimpleNamespace(give_way=lambda every_s=None: False, checkpoint=lambda **kw: None,
+                                units=lambda n: None)
+    saved = api.get_json, steps.POLYMARKET_RATE
+    api.get_json, steps.POLYMARKET_RATE = get_json, 0
+    got = None
+    try:
+        steps._histories(ctx, types.SimpleNamespace(condition_id=P.CID), whales, {}, {})
+    except Exception as e:
+        got = e
+    finally:
+        api.get_json, steps.POLYMARKET_RATE = saved
+    assert isinstance(got, api.PolymarketAPIError) and runtime._polymarket_down(got), repr(got)
+    assert 2 <= len(started) <= steps.WHALE_THREADS, len(started)       # only the whales already in flight
 
 
 if __name__ == "__main__":

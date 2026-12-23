@@ -109,8 +109,6 @@ Public API:
   label_markets(markets, conn=None, events=None, refresh=False, client=None,
                 batch_size=BATCH_SIZE, workers=WORKERS, budget=None, today=None)
       -> {market_id: label}
-  label_pool(groups, **kw)          label_markets for filters.open_pool groups
-  apply_exclusions(groups, labels)  -> (kept_groups, [(market, label)])
   is_excluded(label) / EXCLUDED_TYPES / TYPES / REVEAL_KINDS / LABEL_REVEAL_KINDS
   Client(models=MODELS).generate(prompt, schema=None) -> (text, model, payload)
   Client(...).probe(model=None) -> {"model", "result", "status", "seconds", "retry_after", "why"}
@@ -119,11 +117,8 @@ Public API:
   quote_long_enough / mentions_date / fallback_clause / date_only_in_fallback /
   rules_text / rules_sha1 / output_text / parse_json / build_prompt
 
-CLI (the demo, output 6):
-  python3 -m watchlist.ai --demo [--budget-seconds 480] [--recheck 30]
-  builds today's open pool, labels every market (resumable: cached labels
-  are reused), re-asks 30 of them with fresh calls and writes
-  data/watchlist/demo/ai_labels.json.
+CLI:
+  python3 -m watchlist.ai --slug SLUG [--refresh]   labels one market and prints the label
 """
 import hashlib
 import json
@@ -140,7 +135,7 @@ from datetime import datetime, timedelta, timezone
 import requests
 
 from watchlist import filters, store
-from watchlist.common import (DEMO_DIR, ROOT, Budget, clamp_timeout, iso, local_day, log, now_epoch, step_sleep,
+from watchlist.common import (ROOT, clamp_timeout, iso, local_day, log, now_epoch, step_sleep,
                               submit, to_epoch)
 
 URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
@@ -180,7 +175,6 @@ MAX_BATCH_CHARS = 24_000    # rules text per call (median rules ~900 chars, max 
 WORKERS = 2
 
 ENV_FILE = os.path.join(os.path.dirname(ROOT), ".env")
-DEMO_PATH = os.path.join(DEMO_DIR, "ai_labels.json")
 
 RESPONSE_SCHEMA = {
     "type": "object",
@@ -1032,7 +1026,7 @@ def _run_batch(client, conn, batch, today, save):
         answer was not JSON): the whole batch is asked again;
       - the answer left some ids out: those ids are asked again together.
     Whatever is still unanswered after that is returned as failed: not
-    cached, and so kept by apply_exclusions and asked again on the next run.
+    cached, and so asked again on the next run.
     A refused key (HTTP 401/403) raises. Returns ({market_id: label},
     [failed ids], [errors])."""
     got, errors, failed = {}, [], []
@@ -1077,8 +1071,7 @@ def label_markets(markets, conn=None, events=None, refresh=False, client=None, b
     """{market_id: label} for Gamma market dicts. Cached labels (same id,
     same rules) are reused unless refresh=True; the rest are asked in
     batches of `batch_size`, `workers` calls at a time, and cached as they
-    arrive (save=False asks without touching the cache: the consistency
-    check). events: optional {market_id: event} for markets nested in an
+    arrive (save=False asks without touching the cache). events: optional {market_id: event} for markets nested in an
     /events object (default: the market's events[0]). budget: a
     common.Budget; no new batch starts once it has expired. today:
     "YYYY-MM-DD" (default: the current UTC day), written into the prompt
@@ -1131,214 +1124,9 @@ def label_markets(markets, conn=None, events=None, refresh=False, client=None, b
     return out
 
 
-def label_pool(groups, **kw):
-    """label_markets for filters.open_pool groups (their markets are nested
-    in /events objects, so each one's event is passed along)."""
-    markets, events = [], {}
-    for g in groups:
-        for m in g["markets"]:
-            markets.append(m)
-            events[str(m.get("id"))] = g["event"]
-    return label_markets(markets, events=events, **kw)
-
-
-def apply_exclusions(groups, labels):
-    """(kept_groups, excluded) after the AI exclusions: kept_groups are the
-    groups with their excluded markets removed (an event left with none is
-    dropped); excluded = [(market, label)]. A market without a label is
-    kept: a failed call must not remove a market."""
-    kept_groups, excluded = [], []
-    for g in groups:
-        kept = []
-        for m in g["markets"]:
-            lab = labels.get(str(m.get("id")))
-            if is_excluded(lab):
-                excluded.append((m, lab))
-            else:
-                kept.append(m)
-        if kept:
-            kept_groups.append({**g, "markets": kept})
-    return kept_groups, excluded
-
-
-# ── demo (output 6) ──────────────────────────────────────────────────────────
-
-def _agreement(first, second):
-    """Run-to-run agreement of two {market_id: label} maps on their common ids."""
-    ids = sorted(set(first) & set(second))
-    rows, n = [], len(ids)
-    agree = Counter()
-    for i in ids:
-        a, b = first[i], second[i]
-        same = {"type": a["type"] == b["type"], "reveal_kind": a["reveal_kind"] == b["reveal_kind"],
-                "reveal_date": a["reveal_date"] == b["reveal_date"], "excluded": a["excluded"] == b["excluded"],
-                "quote": normalise(a["quote"]) == normalise(b["quote"])}
-        same["type_and_date"] = same["type"] and same["reveal_date"]
-        for k, v in same.items():
-            agree[k] += int(v)
-        if not (same["type"] and same["reveal_kind"] and same["reveal_date"]):
-            rows.append({"market_id": i, "first": {k: a[k] for k in ("type", "reveal_kind", "reveal_date", "quote")},
-                         "second": {k: b[k] for k in ("type", "reveal_kind", "reveal_date", "quote")}})
-    pct = {k: round(100.0 * v / n, 1) if n else None for k, v in agree.items()}
-    return {"n": n, "agree": dict(agree), "agree_pct": pct, "disagreements": rows}
-
-
-def demo(budget_seconds=480, recheck=30, batch_size=BATCH_SIZE, workers=WORKERS, refresh=False, seed=None,
-         conn=None, out_path=DEMO_PATH):
-    """Output 6: label today's open pool and check run-to-run consistency.
-    Resumable: labels are cached, so a run cut short by the budget is
-    finished by the next one; the recheck answers are kept in the store's
-    meta table for the day so a rerun does not ask them again."""
-    from watchlist import net  # here, not at import: the labeller itself needs no Polymarket access
-
-    t0 = time.monotonic()
-    budget = Budget(budget_seconds)
-    conn = conn or store.default_conn()
-    now = now_epoch()
-    today = datetime.fromtimestamp(now, tz=timezone.utc).strftime("%Y-%m-%d")
-
-    log("open events …")
-    events = net.walk_open_events()
-    groups, counts = filters.open_pool(events, now=now)
-    markets, ev_of = [], {}
-    for g in groups:
-        for m in g["markets"]:
-            markets.append(m)
-            ev_of[str(m.get("id"))] = g["event"]
-    log(f"  {len(events)} events, pool {len(groups)} events / {len(markets)} markets")
-
-    client = Client()
-    labels = label_pool(groups, conn=conn, refresh=refresh, client=client, batch_size=batch_size, workers=workers,
-                        budget=budget, today=today)
-    first_report = client.report()
-
-    # consistency: the same 30 markets again, fresh calls (cache bypassed,
-    # nothing saved), re-batched in a different order than the first run
-    check = None
-    meta_key = f"ai_recheck:{today}:{PROMPT_VERSION}"
-    stored = store.get_meta(conn, meta_key)
-    check_client = Client()
-    if recheck and len(labels) >= recheck:
-        rng = random.Random(seed if seed is not None else today)
-        if stored and all(i in labels for i in stored.get("ids", [])) and len(stored.get("ids", [])) == recheck:
-            ids = stored["ids"]
-            answers = stored["answers"]
-            second = {}
-            for i in ids:
-                if i in answers:
-                    it = _item(next(m for m in markets if str(m.get("id")) == i), ev_of.get(i))
-                    second[i] = _label(it, answers[i]["answer"], answers[i]["model"], False, today=today)
-            check_seconds = stored.get("seconds")
-            check_calls = stored.get("client")
-        elif not budget.expired(reserve=30):
-            ids = rng.sample(sorted(labels), recheck)
-            sample = [m for m in markets if str(m.get("id")) in set(ids)]
-            rng.shuffle(sample)
-            t1 = time.monotonic()
-            second = label_markets(sample, conn=conn, events=ev_of, refresh=True, client=check_client,
-                                   batch_size=batch_size, workers=workers, today=today, save=False)
-            check_seconds = round(time.monotonic() - t1, 1)
-            check_calls = check_client.report()
-            # keep the raw answers so a rerun today reuses them
-            store.set_meta(conn, meta_key, {
-                "ids": ids, "seconds": check_seconds, "client": check_calls,
-                "answers": {i: {"answer": lab["answer"], "model": lab["model"]} for i, lab in second.items()}})
-        else:
-            ids, second, check_seconds, check_calls = [], {}, None, None
-        if ids:
-            check = _agreement({i: labels[i] for i in ids if i in labels}, second)
-            check.update({"sample_ids": ids, "seconds": check_seconds, "client": check_calls,
-                          "method": "the same markets asked again in fresh calls (cache bypassed, answers not "
-                                    "saved), shuffled into different batches than the first run; same model "
-                                    "chain, prompt and temperature"})
-
-    # pool before / after the AI exclusions
-    kept_groups, excluded = apply_exclusions(groups, labels)
-    ai_excluded = Counter(lab["type"] for _, lab in excluded)
-    unlabelled = sum(1 for m in markets if str(m.get("id")) not in labels)
-
-    rows = []
-    for g in groups:
-        for m in g["markets"]:
-            mid = str(m.get("id"))
-            lab = labels.get(mid)
-            row = {"market_id": mid, "event_id": g["event_id"], "event_title": g["event"].get("title"),
-                   "question": m.get("question"), "slug": m.get("slug"), "end_date": m.get("endDate"),
-                   "volume": round(filters.volume(m)), "top_price": max(filters.outcome_prices(m)),
-                   "rules_sha1": rules_sha1(rules_text(m))}
-            if lab is None:
-                row["label"] = None
-            else:
-                row.update({k: lab[k] for k in ("type", "reveal_kind", "reveal_date", "quote", "type_ok", "quote_ok",
-                                                "valid", "excluded", "date_source", "problems", "model", "cached")})
-                row["labelled_at"] = lab.get("labelled_at")
-            rows.append(row)
-
-    labelled = [r for r in rows if r.get("type")]
-    report = {
-        "generated_at": iso(now),
-        "today": today,
-        "prompt_version": PROMPT_VERSION,
-        "model_chain": list(MODELS),
-        "settings": {"batch_size": batch_size, "workers": workers, "timeout_s": TIMEOUT, "temperature": TEMPERATURE,
-                     "min_interval_s": MIN_INTERVAL, "excluded_types": sorted(EXCLUDED_TYPES),
-                     "reveal_kinds": list(LABEL_REVEAL_KINDS),
-                     "quote_minimum": f">= {MIN_QUOTE_WORDS} words or >= {MIN_QUOTE_CHARS} characters"},
-        "pool": {
-            "open_events_walked": len(events),
-            "pool_reasons": dict(counts.most_common()),
-            "before_ai": {"events": len(groups), "markets": len(markets)},
-            "after_ai": {"events": len(kept_groups), "markets": sum(len(g["markets"]) for g in kept_groups)},
-            "ai_excluded": dict(ai_excluded),
-            "unlabelled_kept": unlabelled,
-        },
-        "summary": {
-            "labelled": len(labelled),
-            "by_type": dict(Counter(r["type"] for r in labelled).most_common()),
-            "by_reveal_kind": dict(Counter(r["reveal_kind"] for r in labelled).most_common()),
-            "date_source": dict(Counter(r["date_source"] for r in labelled if r["date_source"]).most_common()),
-            "quote_not_in_rules": sum(1 for r in labelled if not r["quote_ok"]),
-            "type_not_in_list": sum(1 for r in labelled if not r["type_ok"]),
-            "answered_by_model": dict(Counter(r["model"] for r in labelled).most_common()),
-            "from_cache_this_run": sum(1 for r in labelled if r["cached"]),
-        },
-        "run": {"labelling_client": first_report, "seconds_total": round(time.monotonic() - t0, 1),
-                "calls_this_run": first_report["requests"] + (check_client.stats["requests"]),
-                "note": "requests = HTTP attempts (retries included); labels already cached cost no call"},
-        "consistency": check,
-        "ai_excluded_markets": [r for r in rows if r.get("excluded")],
-        "labels": rows,
-    }
-    runs = store.get_meta(conn, f"ai_demo_runs:{today}", []) or []
-    runs.append({"at": iso(now), "prompt_version": PROMPT_VERSION, "seconds": report["run"]["seconds_total"],
-                 "requests": report["run"]["calls_this_run"], "retries": first_report["retries"],
-                 "labelled_new": len(labelled) - report["summary"]["from_cache_this_run"]})
-    store.set_meta(conn, f"ai_demo_runs:{today}", runs)
-    cur = [r for r in runs if r.get("prompt_version") == PROMPT_VERSION]
-    report["run"]["runs_today"] = runs
-    report["run"]["requests_today"] = sum(r["requests"] for r in runs)
-    report["run"]["this_prompt_version"] = {
-        "runs": len(cur), "requests": sum(r["requests"] for r in cur), "seconds": round(sum(r["seconds"] for r in cur), 1),
-        "labelled": sum(r["labelled_new"] for r in cur),
-        "note": "what the current labels cost, over every run with this prompt version (later runs reuse the cache)"}
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
-    with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(report, f, indent=1, ensure_ascii=False)
-    log(f"wrote {out_path}: {len(labelled)}/{len(rows)} labelled, AI excluded {dict(ai_excluded)}, "
-        f"{report['run']['calls_this_run']} request(s), {report['run']['seconds_total']} s")
-    if check:
-        log(f"  consistency on {check['n']}: {check['agree_pct']}")
-    return report
-
-
 if __name__ == "__main__":
     import argparse
-    ap = argparse.ArgumentParser(description="AI labels for open markets (demo output 6).")
-    ap.add_argument("--demo", action="store_true", help="label today's open pool and write ai_labels.json")
-    ap.add_argument("--budget-seconds", type=float, default=480)
-    ap.add_argument("--recheck", type=int, default=30, help="markets to ask twice for the consistency check")
-    ap.add_argument("--batch-size", type=int, default=BATCH_SIZE)
-    ap.add_argument("--workers", type=int, default=WORKERS)
+    ap = argparse.ArgumentParser(description="AI labels for open markets.")
     ap.add_argument("--refresh", action="store_true", help="ignore cached labels")
     ap.add_argument("--slug", help="label one market by slug and print the label")
     args = ap.parse_args()
@@ -1346,8 +1134,5 @@ if __name__ == "__main__":
         from pipeline import polymarket_api
         m = polymarket_api.fetch_market(args.slug)
         print(json.dumps(label_markets([m], refresh=args.refresh), indent=1, ensure_ascii=False))
-    elif args.demo:
-        demo(budget_seconds=args.budget_seconds, recheck=args.recheck, batch_size=args.batch_size,
-             workers=args.workers, refresh=args.refresh)
     else:
         ap.print_help()

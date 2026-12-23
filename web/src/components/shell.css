@@ -359,43 +359,6 @@
   color: var(--border-strong);
 }
 
-/* ── .chip: alias of .tag.sentence for one round (DESIGN.md §4) ────── */
-
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 7px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xs);
-  background: transparent;
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  line-height: 1.4;
-  color: var(--text-2);
-  white-space: nowrap;
-  text-decoration: none;
-}
-
-.chip.raised {
-  background: transparent;
-}
-
-.chip b {
-  font-weight: 600;
-  color: var(--text);
-}
-
-.chip svg {
-  flex: none;
-  color: var(--text-3);
-}
-
-/* Keyed chip: .chip.tinted + inline --key keys the icon only. */
-.chip.tinted svg {
-  color: var(--key);
-}
-
 /* "● Resolved · Yes" (ResolvedChip in Home.tsx): a key dot in Polymarket's
    Yes/No colors (teal / red) before label text. No box, no fill. */
 .resolved {

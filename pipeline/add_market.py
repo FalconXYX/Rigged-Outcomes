@@ -27,9 +27,7 @@ is on the main page with no site rebuild. markets.json is never changed.
    the whales (each history added up page by page), and export.export_one
    builds its index.json entry and its page (over MAX_PAGE_BYTES fails).
    The clean and insiders CSVs' text is returned with the page (together
-   over MAX_DATA_BYTES fails). The page is byte for byte the one the
-   file-based pipeline (polymarket_trades, cleandata, scrape_insiders and
-   export over data/*.csv) builds.
+   over MAX_DATA_BYTES fails).
 5. A failure says why in one line (exit 2).
 
 --dry-run does step 1 and the naming only. The command needs the API
@@ -48,6 +46,8 @@ import sys
 import traceback
 from datetime import datetime, timezone
 
+from pipeline.polymarket_api import bare_slug  # noqa: F401  (callers read it as add_market.bare_slug)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the repo root (markets.json, data/)
 MAX_FILLS = 400_000                                     # about twice US x Iran's, inside the 2 GB step (its clean: 377 MB)
 MAX_PAGE_BYTES = 10_000_000                             # the exported page, as the site loads it
@@ -64,11 +64,6 @@ class AddError(Exception):
 def pascal(name):
     """The output name for a page name: "gemini-carbon" -> "GeminiCarbon"."""
     return "".join(p[:1].upper() + p[1:] for p in str(name).split("-") if p)
-
-
-def bare_slug(slug):
-    """The market part of a slug (markets.json may hold "event/market#id"), as polymarket_api reads it."""
-    return str(slug or "").split("#", 1)[0].split("?", 1)[0].rstrip("/").split("/")[-1].strip()
 
 
 def _cut(name, n):
@@ -155,8 +150,8 @@ def _iso(ts, cache):
 class Fills:
     """A market's fills as they come off /v2/trades: each one's numbers exactly as polymarket_trades.format_row
     rounds them, and its wallet, side, outcome and win status as one small index, so USxIran's 218,000 fills
-    take about 8 MB where the feed's rows took 650. rows() gives them back as the raw CSV's rows, oldest first in
-    the order polymarket_trades.to_trade_rows sorts them (ties in the feed's order), for cleandata.clean_rows.
+    take about 8 MB where the feed's rows took 650. rows() gives them back as the raw CSV's rows, oldest first
+    (ties in the feed's order), for cleandata.clean_rows.
     dump() and load() carry them from one step to the next."""
 
     def __init__(self, market):
@@ -170,8 +165,7 @@ class Fills:
         return len(self.ts)
 
     def add_page(self, rows):
-        """A page of /v2/trades rows (polymarket_api.v2_pages); the CLOB operator's rows are left out, as
-        polymarket_api.fetch_trades leaves them."""
+        """A page of /v2/trades rows (polymarket_api.v2_pages); the CLOB operator's rows are left out."""
         from pipeline import polymarket_api
         from pipeline import polymarket_trades
         for r in rows:
@@ -222,7 +216,7 @@ class Fills:
 
 
 def trade_params(condition_id):
-    """/v2/trades' query for every fill of a market, maker and taker rows (polymarket_api.fetch_trades')."""
+    """/v2/trades' query for every fill of a market, maker and taker rows."""
     from pipeline import polymarket_api
     return {"condition": str(condition_id), "taker_only": "false", "limit": polymarket_api.PAGE_SIZE}
 
@@ -230,7 +224,7 @@ def trade_params(condition_id):
 # ── clean, score, export, in memory ──────────────────────────────────────────
 
 def clean_text(fills):
-    """(the clean CSV's text, positions) of the fills: byte for byte what cleandata.main writes from the raw CSV."""
+    """(the clean CSV's text, positions) of the fills."""
     from pipeline import cleandata
     clean, _ = cleandata.clean_rows(fills.rows())
     if not clean:
@@ -239,13 +233,13 @@ def clean_text(fills):
 
 
 def frame(text):
-    """A CSV's text as pandas reads the file (the frame the file-based pipeline's next step reads)."""
+    """A CSV's text as pandas reads the file."""
     import pandas as pd
     return pd.read_csv(io.StringIO(text))
 
 
 def insiders_text(df):
-    """The insiders frame as scrape_insiders.score_market writes its file."""
+    """The insiders frame as its CSV's text."""
     buf = io.StringIO()
     df.to_csv(buf, index=False)
     return buf.getvalue()

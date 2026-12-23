@@ -175,7 +175,7 @@ export const CONTRACT = {
     "open_step_readings": 1,
     "open_out_readings": 1,
     "open_read_workers": 3,
-    "add_whale_batch": 15,
+    "add_whale_batch": 40,
     "add_max_whales": 700,
     "add_whales_reserve": 100,
     "add_threads": 10
@@ -215,11 +215,8 @@ export const CONTRACT = {
 // ---------- named views of CONTRACT ----------
 
 export type RunKind = (typeof CONTRACT.run_kinds)[number];
-export type RunState = (typeof CONTRACT.run_states)[number];
 export type Lane = (typeof CONTRACT.lanes)[number];
-export type JobState = (typeof CONTRACT.job_states)[number];
 export type Outcome = (typeof CONTRACT.outcomes)[number];
-export type LaterReason = (typeof CONTRACT.later_reasons)[number];
 export type JobKind = keyof typeof CONTRACT.job_kinds;
 export type BudgetLevel = (typeof CONTRACT.budget.levels)[number];
 
@@ -251,13 +248,6 @@ export function toronto(epoch: number): { day: string; minutes: number } {
 
 /** "HH:MM" as minutes since midnight. */
 export const hhmm = (s: string): number => Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5));
-
-/** The day before a "YYYY-MM-DD" day (calendar arithmetic, no time zone involved). */
-export function dayBefore(day: string): string {
-  const d = new Date(`${day}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() - 1);
-  return d.toISOString().slice(0, 10);
-}
 
 /**
  * Epoch seconds of a Toronto wall-clock time ("HH:MM") on a Toronto day, daylight saving included: the offset is

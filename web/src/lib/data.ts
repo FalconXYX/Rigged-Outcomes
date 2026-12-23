@@ -1,15 +1,13 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { ClosedData, MarketData, MarketIndex, MarketIndexEntry, OpenData } from "../types";
-import { API_BASE } from "./api";
+import { API_BASE, readKey, writeKey } from "./api";
 
 // Where the site's data comes from (docs/BACKEND.md). Every market, the 7 original ones and those added with
 // "Add to main page" (the index and each market's page), and the Watchlist's two lists, the Worker serves from
 // its database (/api/data/...). The last good copy of the index and of each list is kept in this browser, and
-// shown while the API is down or over its free daily limit.
+// shown while the API is down or over its free daily limit (the index's also while the live one loads).
 
-// Relative to index.html, which works from any GitHub Pages sub-path.
-const BASE = import.meta.env.BASE_URL;
-/** The Worker's published files ("" in a build with no API: no markets, and the lists from the site's own data/). */
+/** The Worker's published files ("" in a build with no API: no markets and no lists). */
 const LIVE = API_BASE ? `${API_BASE}/api/data/` : "";
 
 /** a published file the Worker doesn't answer within this long reads as unanswered (its kept copy stands in) */
@@ -44,27 +42,10 @@ async function liveFetch(url: string, cache: RequestCache, signal?: AbortSignal)
   }
 }
 
-/* ── The last good copies (localStorage; storage that is off keeps none) ── */
+/* ── The last good copies (localStorage; storage that is off or full keeps this tab's) ── */
 
 type Key = "index" | "closed" | "open";
 const KEPT: Record<Key, string> = { index: "ro-live-index", closed: "ro-list-closed", open: "ro-list-open" };
-
-function kept(key: Key): string | null {
-  try {
-    return window.localStorage.getItem(KEPT[key]);
-  } catch {
-    return null;
-  }
-}
-
-function keep(key: Key, text: string | null) {
-  try {
-    if (text == null) window.localStorage.removeItem(KEPT[key]);
-    else window.localStorage.setItem(KEPT[key], text);
-  } catch {
-    /* storage off or full: the next visit asks the API again */
-  }
-}
 
 /**
  * A file the Worker publishes, as text: fetched and kept as the last good copy; with no answer (the API down,
@@ -75,14 +56,14 @@ async function liveText(key: Key, ok: (d: unknown) => boolean, cache: RequestCac
   try {
     const text = await liveFetch(`${LIVE}${key}.json`, cache, signal);
     if (!ok(JSON.parse(text))) throw new Error(`not the ${key} file`);
-    keep(key, text);
+    writeKey(KEPT[key], text);
     return text;
   } catch (e) {
     if (e instanceof Missing) {
-      keep(key, null);
+      writeKey(KEPT[key], null);
       return null;
     }
-    const copy = kept(key);
+    const copy = readKey(KEPT[key]);
     if (copy === null && key === "index") throw e;
     return copy;
   }
@@ -115,21 +96,14 @@ async function readIndex(cache: RequestCache, signal?: AbortSignal): Promise<Loa
   return { sig: text ?? "", data: index };
 }
 
-/** A list: from the Worker (null while none is published), or in a build with no API the site's own copy. */
+/** A list from the Worker (null while none is published, or in a build with no API). */
 async function readList<T extends { days?: unknown }>(key: "closed" | "open", cache: RequestCache): Promise<Loaded<T | null>> {
-  let text: string | null = null;
-  if (LIVE) text = await liveText(key, hasDays, cache);
-  else
-    try {
-      text = await fetchText(`${BASE}data/${key}.json`, { cache });
-    } catch {
-      /* none (or the dev server's HTML fallback, below) */
-    }
+  const text = LIVE ? await liveText(key, hasDays, cache) : null;
   let data: T | null = null;
   try {
     data = text ? listOrNull(JSON.parse(text) as T) : null;
   } catch {
-    /* the dev server's HTML fallback for a missing file */
+    /* a kept copy that no longer reads: none */
   }
   return { sig: text ?? "", data };
 }
@@ -144,11 +118,15 @@ const READ: Record<Key, (cache: RequestCache) => Promise<Loaded<unknown>>> = {
 
 /** for this long after this visitor's add, the index is read past every cache */
 const FRESH_FOR_MS = 30 * 60_000;
+/** ... and for the first part of it, asked for every QUICK_MS (below) */
+const QUICK_FOR_MS = 5 * 60_000;
 let freshUntil = 0;
+let quickUntil = 0;
 
-/** This visitor just added a market to the main page: the index is read past every cache for a while. */
+/** This visitor just added a market to the main page: the index is read past every cache, and often, for a while. */
 export function addedHere() {
   freshUntil = Date.now() + FRESH_FOR_MS;
+  quickUntil = Date.now() + QUICK_FOR_MS;
 }
 
 const modeFor = (key: Key): RequestCache => (key === "index" && Date.now() < freshUntil ? "reload" : "no-cache");
@@ -235,10 +213,11 @@ export function useAsync<T>(fn: () => Promise<T>, key: string): Async<T> {
 // view, it is read again every REFRESH_MS and when the page comes back into view (a cheap 304 while it is
 // unchanged); a newer copy takes the old one's place in every view. Every read is a request to the Worker, whose
 // free plan allows 100,000 a day for the site and the backend together, so a tab left open asks rarely: the
-// index every FAST_MS only for a while after this visitor's own add.
+// index every QUICK_MS, then every FAST_MS, only for a while after this visitor's own add.
 
 const REFRESH_MS = 5 * 60_000;
 const FAST_MS = 30_000;
+const QUICK_MS = 10_000;
 /** a page coming back into view asks again only when the last ask is older than this */
 const AGAIN_MS = 60_000;
 
@@ -280,8 +259,9 @@ let timer: number | null = null;
 const watched = () => [...newer.entries()].filter(([, n]) => n.subs.size).map(([key]) => key);
 const tick = (every: number) => {
   if (document.hidden) return;
+  const fast = Date.now() < quickUntil ? QUICK_MS : FAST_MS;
   for (const key of watched()) {
-    const wait = key === "index" && Date.now() < freshUntil ? Math.min(every, FAST_MS - 1000) : every;
+    const wait = key === "index" && Date.now() < freshUntil ? Math.min(every, fast - 1000) : every;
     if (Date.now() - newerOf(key).at >= wait) void refresh(key);
   }
 };
@@ -306,12 +286,31 @@ function follow(key: Key, f: () => void): () => void {
   };
 }
 
-/** `load` (the first read of `key`), then each newer copy of it while the view is open. */
+/** The index kept in this browser as it was when this page loaded (null: none, or one that no longer reads). */
+let keptIndex: MarketIndex | null | undefined;
+function keptIndexAtStart(): MarketIndex | null {
+  if (keptIndex === undefined) {
+    try {
+      const d: unknown = JSON.parse(readKey(KEPT.index) ?? "null");
+      keptIndex = hasMarkets(d) ? d : null;
+    } catch {
+      keptIndex = null;
+    }
+  }
+  return keptIndex;
+}
+
+/**
+ * `load` (the first read of `key`), then each newer copy of it while the view is open. While the index's first
+ * read is on its way, the copy kept in this browser shows; the live one takes its place when it comes.
+ */
 function useNewer<T>(key: Key, load: () => Promise<T>): Async<T> {
   const loaded = useAsync(load, key);
   const subscribe = useCallback((f: () => void) => follow(key, f), [key]);
   const value = useSyncExternalStore(subscribe, () => newer.get(key)?.value ?? null) as { data: T } | null;
-  return value === null ? loaded : { status: "ready", data: value.data };
+  if (value !== null) return { status: "ready", data: value.data };
+  const kept = loaded.status === "loading" && key === "index" && LIVE ? keptIndexAtStart() : null;
+  return kept ? { status: "ready", data: kept as T } : loaded;
 }
 
 /** The index (the original markets and the added ones), kept up to date while it shows. */

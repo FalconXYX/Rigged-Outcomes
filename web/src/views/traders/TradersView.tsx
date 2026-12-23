@@ -36,10 +36,7 @@ export function TradersView({ market }: { market: MarketData }) {
             <circle cx="20" cy="20" r="2.5" className="tr-empty-dot" />
           </svg>
           <h2>No trader analysis for this market yet</h2>
-          <p>
-            The whale-history scrape hasn’t been run for “{smartQuotes(market.title, { nested: true })}”, so there are no wallets to
-            score. The bet timeline for this market is still available.
-          </p>
+          <p>No wallet bet enough on the winning side to count as a whale, so there are no traders to score.</p>
         </div>
       </div>
     );

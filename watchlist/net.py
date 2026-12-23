@@ -20,8 +20,8 @@ does not sleep through an outage but raises backend.outcomes.Later
 later instead of holding a Vercel call while Polymarket is down.
 
 Every request goes through get_json() here. install() additionally routes
-polymarket_api.get_json through the buckets, so the legacy fetchers this
-package reuses (polymarket_api.fetch_trades -> v2_walk) are limited too.
+polymarket_api.get_json through the buckets, so the pipeline fetchers this
+package reuses (polymarket_api.fetch_market and friends) are limited too.
 (Offline tests that fake polymarket_api.get_json patch install() too, or
 install() would capture the fake.)
 
@@ -167,8 +167,8 @@ def get_json(url, params=None, timeout=30, retry=polymarket_api.RETRY):
 
 
 def install():
-    """Route polymarket_api.get_json (and so fetch_trades / v2_walk /
-    fetch_market) through the buckets. Idempotent."""
+    """Route polymarket_api.get_json (and so v2_pages / fetch_market) through
+    the buckets. Idempotent."""
     if "orig" in _INSTALLED:
         return
     orig = polymarket_api.get_json
@@ -179,11 +179,6 @@ def install():
 
     _INSTALLED["orig"] = orig
     polymarket_api.get_json = limited
-
-
-def bucket_stats():
-    """{family: {"requests", "waited_s"}} since import (for run summaries)."""
-    return {k: {"requests": b.taken, "waited_s": round(b.waited, 1)} for k, b in buckets().items() if b.taken}
 
 
 # A whole walk asked again after each of these waits when Polymarket still fails it once get_json's own retries
@@ -337,18 +332,3 @@ def closed_markets(since, until=None, min_volume=100_000, include_tags=True, on_
 def fetch_event(event_id):
     """One Gamma event (with all its markets) by id."""
     return get_json(f"{GAMMA_API}/events/{event_id}")
-
-
-def markets_by_condition(condition_ids, closed="any"):
-    """Gamma market objects for condition ids (50 per request). closed:
-    "any" (default: open and closed; the list hides closed markets unless
-    asked), True or False."""
-    out, ids = [], [c for c in condition_ids if c]
-    flag = closed if isinstance(closed, str) else ("true" if closed else "false")
-    for i in range(0, len(ids), 50):
-        params = [("condition_ids", c) for c in ids[i:i + 50]] + [("limit", 100), ("closed", flag)]
-        page = get_json(f"{GAMMA_API}/markets", params)
-        if not isinstance(page, list):
-            raise PolymarketAPIError(f"/markets?condition_ids: unexpected response shape: {str(page)[:200]}")
-        out.extend(page)
-    return out

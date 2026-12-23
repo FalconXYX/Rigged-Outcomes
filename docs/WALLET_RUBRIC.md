@@ -100,18 +100,18 @@ python3 -m backend.rubric compare --all           # against today's yes/no flag
 | `interactions` (fallback) | regular Gemini via `watchlist/ai.py`, strict JSON | 8 wallets | 15 a minute |
 
 - **Spacing:** `rpm` and `tpm` in `[scorer.decisions]`, measured from each answer's token count.
-- **Errors:** 429 and 5xx are retried with back-off. A refused key, a gone model, today's quota or `daily_cap` switch the rest of the run to the fallback. A 400 or a blocked input leaves only that wallet unscored.
+- **Errors:** 429 and 5xx are retried with back-off. A refused key, a gone model, today's quota or `daily_cap` switch the rest of a local run to the fallback; `wallets.score` has none. A 400 or a blocked input leaves only that wallet unscored.
 - **Question formats (checked against the live API, 2026-11-20):** `score` sends `criteria` as a list; `noul` as `{true_description, false_description}`; `choice` as `{option id: text}`. One function holds them: `scorers.decisions_question`.
 
 ---
 
 ## On the backend
 
-- **`wallets.score`** (`backend/rubric/steps.py`): `add.export` spawns it once a market is on the main page. It walks the market's fills, reads each whale's history, scores, then publishes the page again with the scores. Each phase checkpoints, so a cut-off call loses at most one whale.
+- **`wallets.score`** (`backend/rubric/steps.py`): `add.export` spawns it once a market is on the main page. It reads the fills its add saved (or walks the market's fills), reads each whale's history, scores, then publishes the page again with the scores. Each phase checkpoints, so a cut-off call loses at most one whale.
 - **When it runs:** where the step function's settings have `WALLET_SCORES=on` and `GEMINI_API_KEY` (Vercel), and `[backend] score_on_add = true`. A local stack or a test never spends the quota.
 - **In the background:** a new add or the daily walk goes first; the step gives way at its next checkpoint and resumes from what it saved.
 - **Going live:** deploy the Worker first (it must know the `wallets.score` kind and the `rubric:*` blobs), then the step function, then set `WALLET_SCORES=on`.
-- **Busy model:** the step comes back in 5–10 minutes and asks only the whales still missing. Both scorers out for the day (today's quota or `daily_cap`): it comes back when the quota resets (`model_quota`; other adds go on meanwhile) and asks the rest. A refused key: it publishes what it has.
+- **Busy model:** the step comes back in 5–10 minutes and asks only the whales still missing. Decisions out for the day (today's quota or `daily_cap`): it comes back when the quota resets (`model_quota`; other adds go on meanwhile) and asks the rest. A refused key: it publishes what it has.
 - **`rubric:<name>`** (D1): the answers, the facts and the page part. Every page `backend.site` builds again keeps the scores.
 - **Backfill:** a `wallets.score` job with input `{"name": "<market>"}` re-scores one market. It reuses the saved facts, so a rubric change costs only the questions it touched. From a laptop: `python3 -m backend.rubric publish --market NAME` puts local scores on the live site.
 

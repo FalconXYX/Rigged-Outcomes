@@ -362,6 +362,31 @@ def test_a_failed_batch_fails_the_add():
     assert w.done[-1]["requests"][0]["status"] == "failed" and w.done[-1]["requests"][0]["note"] == add_steps.STOPPED
 
 
+def test_polymarket_down_during_a_batch_backs_off_at_once():
+    fx = fixture()
+    started, lock = set(), threading.Lock()
+
+    def fail(url, params):                                     # Polymarket down for every whale (after its retries)
+        if url.endswith("/v2/activity"):
+            with lock:
+                started.add(params["user"])
+            raise api.PolymarketAPIError("gave up after 5 attempts: HTTP 503", status=503)
+
+    w = F.FakeWorker()
+    w.add_run("add", f"{CID}:1", input={"condition_id": CID, "slug": SLUG, "winner": "Yes"})
+    saved = add_steps.LISTS["add_threads"]
+    add_steps.LISTS["add_threads"] = 2                         # the fixture's 10 whales, 2 at a time
+    try:
+        with polymarket(fx, fail=fail), quiet():
+            F.serve(w, "add")
+    finally:
+        add_steps.LISTS["add_threads"] = saved
+    whales = [c for c in w.completes if "|add.whales|" in c["job_id"]]
+    assert [(c["outcome"], c["reason"]) for c in whales] == [("later", "polymarket_down")], whales
+    assert len(started) <= 2, len(started)                     # only the whales already in flight
+    assert whales[0]["usage"]["units"] == 0                     # no whale ran: none of the day's allowance spent
+
+
 def test_history_totals_match_the_rows_and_stay_small():
     fx = fixture()
     w = wallet(42)

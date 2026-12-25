@@ -41,7 +41,7 @@ flowchart LR
 | Host | What it does | How it deploys |
 |---|---|---|
 | GitHub Pages | The static site (`web/`), built with the Worker's address and the Turnstile site key | Itself, on a push to `main` or by hand (`.github/workflows/deploy.yml`) |
-| Cloudflare Worker, D1, Cron | The API, the job queue, the every-minute schedule in Toronto time, all storage, and serving `/api/data/` | By hand: `cd worker && npx wrangler deploy`, after `npx wrangler d1 migrations apply rigged-outcomes --remote` for a new migration. A change to both sides deploys the Worker before the push |
+| Cloudflare Worker, D1, Cron | The API, the job queue, the every-minute schedule in Toronto time, all storage, and serving `/api/data/` | Itself, on a push to `main` that changes `worker/` (Cloudflare Workers Builds). A new migration is applied by hand before that push: `cd worker && npx wrangler d1 migrations apply rigged-outcomes --remote` |
 | Vercel (Python) | Every job's work, in calls under 300 s, one job at a time in each lane (`main`, `news`, `model`, `add`) | Itself, on a push to `main` only (`vercel.json`) |
 
 ## Add to Main Page

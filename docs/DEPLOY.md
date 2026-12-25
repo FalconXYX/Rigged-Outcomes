@@ -74,14 +74,14 @@ Run these from the repository root:
 
 ## After a code change
 
-Pushing `main` rebuilds the site and deploys the Python job on Vercel by itself. Only `worker/` is deployed by hand:
+Pushing `main` rebuilds the site and deploys the Python job on Vercel by itself, and the Worker too when the push changes `worker/` (Cloudflare Workers Builds runs `npx wrangler deploy` in `worker/`). Only a new D1 migration is applied by hand:
 
 | You changed | Run |
 |---|---|
 | `web/` | Push `main` |
-| `worker/` | `cd worker && npx wrangler deploy`. If there's a new file in `worker/migrations/`, run `npx wrangler d1 migrations apply rigged-outcomes --remote` first |
+| `worker/` | Push `main`. If there's a new file in `worker/migrations/`, run `cd worker && npx wrangler d1 migrations apply rigged-outcomes --remote` before the push |
 | The Python job: `api/`, `backend/`, `watchlist/`, `pipeline/` | Push `main` |
-| Both `worker/` and the Python job | The Worker first, then push `main` |
+| Both `worker/` and the Python job | Push `main`, after any new migration |
 
 Before pushing, run the tests: `for t in tests/test_*.py; do python3 "$t" || break; done`, `cd worker && npm test`, and the end-to-end scenarios the change can reach ([BACKEND.md](BACKEND.md#run-and-test-it-locally)).
 

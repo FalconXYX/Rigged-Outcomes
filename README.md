@@ -53,7 +53,7 @@ node tests/end-to-end/scenarios/smoke.mjs                # one add through the w
 
 **Optional features** need `GEMINI_API_KEY`, in the environment or in `.env` in the folder above the repo: the [Watchlist](#watchlist) and the [insider score](#insider-score).
 
-Every push to `main` publishes the site to GitHub Pages (`.github/workflows/deploy.yml`) and deploys the step function on Vercel; the Worker is deployed by hand ([`docs/DEPLOY.md`](docs/DEPLOY.md)).
+Every push to `main` publishes the site to GitHub Pages (`.github/workflows/deploy.yml`) and deploys the step function on Vercel, and the Worker too when it changes `worker/`. A new D1 migration is applied by hand before that push ([`docs/DEPLOY.md`](docs/DEPLOY.md)).
 
 ---
 

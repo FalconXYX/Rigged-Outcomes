@@ -14,6 +14,8 @@ pipeline as add_market.add, cut where a Vercel call can stop and carry on.
                WHALE_NEED_S left; the day's whale allowance (budget.add_whales_left) used up waits for the next
                04:00 in Toronto. An add of more than add_whales_reserve whales leaves that many of the day's
                allowance to the small ones, so one large add never holds up the rest until the next day.
+               Polymarket down for a whale (after its own retries): the rest are not started, and the step goes
+               out as later (polymarket_down) once the whales in flight end.
   add.export   Scores the whales, builds the page with export.py, puts site:markets/<name>.json, market:<name>
                and site:index.json (backend.site.put_market), the catalog, and reports the request added. Then it
                spawns wallets.score for the market (backend/rubric/steps.py: the wallet rubric's insider score)
@@ -182,6 +184,7 @@ def whales(ctx):
     from concurrent.futures import ThreadPoolExecutor
 
     from pipeline import polymarket_api
+    from backend.runtime import _polymarket_down
 
     batch = [(str(w), int(t)) for w, t in (ctx.job.get("input") or {}).get("whales") or []]
     done = set((ctx.cursor or {}).get("done") or [])
@@ -195,11 +198,19 @@ def whales(ctx):
         raise outcomes.Later(next_daily(ctx.now()), "budget")
     take = todo if allowed is None else todo[:int(allowed)]
     lock = threading.Lock()
+    down = threading.Event()
 
     def one(i):
+        if down.is_set():
+            return
         outcomes.check(WHALE_NEED_S)
         wallet, cutoff = batch[i]
-        totals = polymarket_api.history_totals(wallet, cutoff)
+        try:
+            totals = polymarket_api.history_totals(wallet, cutoff)
+        except Exception as e:
+            if _polymarket_down(e):
+                down.set()
+            raise
         with lock:
             done.add(i)
             ctx.checkpoint(cursor={"done": sorted(done)}, results=[(whale_key(wallet, cutoff), totals)])
@@ -218,8 +229,8 @@ def whales(ctx):
             if isinstance(e, kind):
                 raise e
     real = [e for e in errors if not isinstance(e, outcomes.OutOfTime)]
-    if real:
-        raise real[0]
+    if real:                       # Polymarket down wins over a wallet's own error: a later, not a spent attempt
+        raise next((e for e in real if _polymarket_down(e)), real[0])
     if len(done) == len(batch):
         return ctx.done()
     if not errors and len(take) < len(todo):

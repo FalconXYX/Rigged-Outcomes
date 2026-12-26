@@ -1,17 +1,40 @@
-import { useRef, type CSSProperties, type FormEvent } from "react";
-import { Button, Tooltip } from "@primer/react";
-import { PauseIcon, PlayIcon } from "@primer/octicons-react";
+import { useLayoutEffect, useRef, type CSSProperties, type FormEvent, type RefObject } from "react";
+import { IconButton } from "@primer/react";
+import { XIcon } from "@primer/octicons-react";
 import { Segmented } from "../../components/ui";
 import { fmtT } from "../../lib/format";
+import { PauseGlyph, PlayGlyph } from "./marks";
+import { Overview, type OverviewProps } from "./Overview";
 import { SCRUB_STEPS, SPEEDS, useReplayFrames, useReplaySnapshot, type ReplayEngine, type Speed } from "./replay";
 
 /**
- * Transport for the market replay: play / pause, speed, a scrubber across the
- * visible domain, the playhead clock and a way out. The scrubber and clock
- * follow the playhead through DOM writes (no React render per frame).
+ * The row under the chart, as a video player has it: Play, then the strip of the whole span. While the market plays,
+ * the scrubber, the clock, the speeds and the way out stand in the strip's place. `right` is the chart's right edge.
  */
-export function ReplayBar({ engine }: { engine: ReplayEngine }) {
+export function ReplayBar({ engine, right, ...strip }: OverviewProps & { engine: ReplayEngine; right: number }) {
   const r = useReplaySnapshot(engine);
+  const on = r.active && !r.drawing;
+  const play = useRef<HTMLButtonElement>(null);
+  return (
+    <div className="tl-transport">
+      <IconButton
+        ref={play}
+        icon={on && r.playing ? PauseGlyph : PlayGlyph}
+        size="large"
+        className="ro-btn tl-play"
+        aria-label={on && r.playing ? "Pause replay" : "Play the market"}
+        tooltipDirection="n"
+        onClick={() => engine.toggle()}
+      />
+      {on ? <Player engine={engine} style={{ left: strip.left, width: right - strip.left }} back={play} /> : <Overview {...strip} />}
+    </div>
+  );
+}
+
+/** The scrubber and the clock follow the playhead through DOM writes (no React render per frame). */
+function Player({ engine, style, back }: { engine: ReplayEngine; style: CSSProperties; back: RefObject<HTMLButtonElement | null> }) {
+  const r = useReplaySnapshot(engine);
+  const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const time = useRef<HTMLSpanElement>(null);
 
@@ -30,28 +53,21 @@ export function ReplayBar({ engine }: { engine: ReplayEngine }) {
     [engine],
   );
 
+  // it goes at the end of the replay too: focus in it returns to Play
+  useLayoutEffect(() => {
+    const el = box.current;
+    return () => {
+      if (el?.contains(document.activeElement)) back.current?.focus();
+    };
+  }, [back]);
+
   const onScrub = (e: FormEvent<HTMLInputElement>) => {
     const [d0, d1] = engine.domain;
     engine.seek(d0 + (Number(e.currentTarget.value) / SCRUB_STEPS) * (d1 - d0), true);
   };
 
   return (
-    <div className={`tl-transport${r.active ? " on" : ""}${r.playing ? " playing" : ""}`} role="group" aria-label="Market replay">
-      <Tooltip text="Space plays and pauses" type="description">
-        <Button
-          variant={r.playing ? "primary" : "default"}
-          size="small"
-          className="tl-play"
-          leadingVisual={r.playing ? PauseIcon : PlayIcon}
-          onClick={() => engine.toggle()}
-          aria-label={r.playing ? "Pause replay" : "Play replay"}
-        >
-          {r.playing ? "Pause" : "Play"}
-        </Button>
-      </Tooltip>
-      <div className="tl-speed">
-        <Segmented<Speed> value={r.speed} options={SPEEDS} onChange={(s) => engine.setSpeed(s)} label="Replay speed" />
-      </div>
+    <div ref={box} className="tl-player" style={style} role="group" aria-label="Market replay">
       <input
         ref={input}
         type="range"
@@ -66,12 +82,9 @@ export function ReplayBar({ engine }: { engine: ReplayEngine }) {
         style={{ "--p": `${(engine.progress * 100).toFixed(2)}%` } as CSSProperties}
       />
       {/* No live region: the slider speaks its own time, and the chart's arrow-key nudge announces it. */}
-      <span ref={time} className="tl-transport-time tabular">
-        {fmtT(engine.t)}
-      </span>
-      <Button variant="invisible" size="small" className="tl-transport-reset" onClick={() => engine.reset()} disabled={!r.active}>
-        Reset
-      </Button>
+      <span ref={time} className="tl-clock tabular" />
+      <Segmented<Speed> value={r.speed} options={SPEEDS} onChange={(s) => engine.setSpeed(s)} label="Replay speed" />
+      <IconButton icon={XIcon} variant="invisible" size="small" aria-label="Close replay" tooltipDirection="w" onClick={() => engine.reset()} />
     </div>
   );
 }

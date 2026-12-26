@@ -1,18 +1,32 @@
 import { useState, type CSSProperties } from "react";
-import { Details as Disclosure, SkeletonBox } from "@primer/react";
-import { ChevronDownIcon, EyeIcon } from "@primer/octicons-react";
+import { SkeletonBox } from "@primer/react";
+import { EyeIcon } from "@primer/octicons-react";
 import type { OpenCard, OpenData } from "../../types";
-import { calDate, fmtDate, fmtDay, fmtDayAt, fmtInt, fmtStamp, httpsOnly, plural, polymarketMarket, torontoDay } from "../../lib/format";
+import { calDate, fmtDate, fmtDay, fmtDayAt, fmtInt, fmtStamp, fmtUSD, httpsOnly, plural, polymarketMarket, torontoDay } from "../../lib/format";
 import { closeSheet, useQuery } from "../../lib/router";
 import { useExit } from "../../lib/motion";
-import { COLS, MoreButton, NewsList, Panel, PolymarketLink, ms, openPanel, panelId, useMinute } from "./shared";
+import {
+  COLS,
+  HowPicked,
+  LEFT_OUT,
+  MoreButton,
+  NewsList,
+  Panel,
+  PolymarketLink,
+  ms,
+  openPanel,
+  panelId,
+  useCardHover,
+  useMinute,
+  type Columns,
+} from "./shared";
 import { CardWatch, WatchControl } from "./controls";
 import "./open-now.css";
 
 // "Open now": markets still open where a few people will know the answer
 // before the public, and this week's news shows them moving toward it
 // (watchlist/opennow.py writes open.json, served by the API). The latest list's
-// cards (at most 3), in the closed cards' grid, each under an blue rule:
+// cards (at most 3), in the closed cards' grid, each under a blue rule:
 // Polymarket's question, the headline that put it on the list as a quote (a
 // dated card with no headline shows its date there instead: when the answer
 // comes out and why it is already decided), who knows first, and at the foot
@@ -159,8 +173,10 @@ function knowers(s: string): string | null {
 
 const close = (k: string) => closeSheet(k, { open: null });
 
-/** `enter`: the card's place in the row, when it fades up on arriving after the skeletons. */
-function Card({ c, day, open, enter }: { c: OpenCard; day: string; open: boolean; enter?: number }) {
+/** `lit`: the hover's marks (useCardHover). `enter`: the card's place in the row, when it fades up on arriving after the skeletons. */
+type CardProps = { c: OpenCard; day: string; open: boolean; lit: object; enter?: number };
+
+function Card({ c, day, open, lit, enter }: CardProps) {
   const k = openKey(c);
   const names = knowers(c.who_knows);
   return (
@@ -168,10 +184,11 @@ function Card({ c, day, open, enter }: { c: OpenCard; day: string; open: boolean
       className={enter === undefined ? "card cl-card op-card" : "card cl-card op-card ro-enter"}
       style={enter === undefined ? undefined : ({ "--ro-i": enter } as CSSProperties)}
       data-open={open || undefined}
+      {...lit}
       // while shut it opens from anywhere on it, unless the click ended a text selection
       onClick={() => !open && !window.getSelection()?.toString() && openPanel(k)}
     >
-      <h3 className="cl-card-title">{c.question}</h3>
+      <h3 className={open ? "cl-card-title" : "cl-card-title ro-card-title"}>{c.question}</h3>
       <Quote c={c} day={day} />
       <p className="op-who">
         {names ? (
@@ -192,12 +209,12 @@ function Card({ c, day, open, enter }: { c: OpenCard; day: string; open: boolean
 }
 
 /** A card and, while open or collapsing shut, its panel. */
-function Entry({ c, day, open, enter }: { c: OpenCard; day: string; open: boolean; enter?: number }) {
-  const { shown, closing } = useExit(open);
+function Entry(card: CardProps) {
+  const { shown, closing } = useExit(card.open);
   return (
     <>
-      <Card c={c} day={day} open={open} enter={enter} />
-      {shown && <Details c={c} day={day} closing={closing} />}
+      <Card {...card} />
+      {shown && <Details c={card.c} day={card.day} closing={closing} />}
     </>
   );
 }
@@ -284,27 +301,21 @@ function Details({ c, day, closing }: { c: OpenCard; day: string; closing: boole
   );
 }
 
-function HowPicked({ data }: { data: OpenData }) {
-  const r = data.rules;
-  return (
-    <Disclosure className="ro-details cl-more cl-dayinfo">
-      <Disclosure.Summary>
-        How these were picked
-        <ChevronDownIcon size={16} className="cl-chev" />
-      </Disclosure.Summary>
-      <p>
-        Polymarket markets with at least ${fmtInt(r.min_volume)} traded whose answer a few people learn before the public
-        (no games, prices, weather, elections, public counts, mention markets or scheduled releases). A market qualifies
-        when a news agency, a national outlet or two outlets within three days report those people taking a concrete
-        step toward the answer in the last {plural(r.live_days, "day")}, such as talks or a search for a candidate, as
-        read by a model that never sees prices or trading. The best {fmtInt(Math.min(r.per_day, COLS))} are shown, one
-        card per story, and one place can
-        go to an answer decided in advance that comes out within {plural(r.dated_days, "day")}. A market leaves the list
-        once its answer is public, which includes the game, film, show, album or book it is about coming out.
-      </p>
-    </Disclosure>
-  );
-}
+const howPicked = (r: OpenData["rules"]): Columns => [
+  ["What goes in", [fmtUSD(r.min_volume), "or more traded"], ["A few people", "learn the answer first"], LEFT_OUT],
+  [
+    "What gets a place",
+    [fmtInt(Math.min(r.per_day, COLS)), "due soonest, one per story"],
+    [plural(r.dated_days, "day"), "or less to go comes first"],
+    ["News", "of a step toward the answer moves a market up"],
+  ],
+  [
+    "How it is read",
+    [plural(r.live_days, "day"), "of news, read by an AI"],
+    ["Never", "prices or trades"],
+    ["Off the list", "once the answer is public"],
+  ],
+];
 
 /** A card's shape while the list loads: its four rows at their usual heights, so nothing below moves when it lands. */
 function SkeletonCard() {
@@ -326,6 +337,7 @@ function SkeletonCard() {
  */
 export function OpenNow({ data }: { data: OpenData | null | undefined }) {
   const query = useQuery();
+  const hover = useCardHover();
   useMinute();
   // cards that arrive after the skeletons fade up; a list already kept in the browser shows at once
   const [waited] = useState(data === undefined);
@@ -362,7 +374,7 @@ export function OpenNow({ data }: { data: OpenData | null | undefined }) {
               <li>Updated {fmtStamp(stale ? (lastRun ?? day.run_at) : day.run_at)}</li>
             </ul>
           ) : (
-            <div className="label cl-meta op-skel-meta" aria-hidden>
+            <div className="label cl-meta cl-skel-meta" aria-hidden>
               <SkeletonBox delay="short" height="100%" />
             </div>
           )}
@@ -371,10 +383,10 @@ export function OpenNow({ data }: { data: OpenData | null | undefined }) {
       </header>
 
       {day ? (
-        <div className="cl-cards" data-cards={n}>
+        <div className="cl-cards" data-cards={n} {...hover.list}>
           {cards.map((c, i) => {
-            const open = query.open === openKey(c);
-            return <Entry key={c.id} c={c} day={day.day} open={open} enter={waited ? i : undefined} />;
+            const k = openKey(c);
+            return <Entry key={c.id} c={c} day={day.day} open={query.open === k} lit={hover.card(k)} enter={waited ? i : undefined} />;
           })}
         </div>
       ) : (
@@ -385,7 +397,7 @@ export function OpenNow({ data }: { data: OpenData | null | undefined }) {
         </div>
       )}
 
-      {data && <HowPicked data={data} />}
+      {data && <HowPicked columns={howPicked(data.rules)} />}
     </section>
   );
 }

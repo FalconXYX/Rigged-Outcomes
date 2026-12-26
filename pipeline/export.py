@@ -462,29 +462,38 @@ def _bin_index(t, start, end, n):
 def build_preview(timeline, traders):
     start, end = timeline["span"]["start"], timeline["span"]["end"]
 
-    # Odds: median per equal-width time bin
+    # Odds: median per equal-width time bin, between the page's own first and last odds
+    points = [[t, p] for t, p in zip(timeline["odds"]["t"], timeline["odds"]["pct"]) if p is not None]
     bins = [[] for _ in range(PREVIEW_ODDS_BINS)]
-    for t, p in zip(timeline["odds"]["t"], timeline["odds"]["pct"]):
-        if p is not None:
-            bins[_bin_index(t, start, end, PREVIEW_ODDS_BINS)].append((t, p))
+    for t, p in points:
+        bins[_bin_index(t, start, end, PREVIEW_ODDS_BINS)].append((t, p))
     odds = []
     for b in bins:
         if b:
             ts = [x[0] for x in b]
             odds.append([int(np.median(ts)), r(float(np.median([x[1] for x in b])), 1)])
+    if odds:
+        odds[0], odds[-1] = points[0], points[-1]
 
     # Crowd: hourly volume summed per bin
     crowd = [0.0] * PREVIEW_CROWD_BINS
     for t, v in zip(timeline["crowdHourly"]["t"], timeline["crowdHourly"]["vol"]):
         crowd[_bin_index(t, start, end, PREVIEW_CROWD_BINS)] += v or 0.0
     width = (end - start) / PREVIEW_CROWD_BINS if end > start else 0
-    crowd = [[int(start + i * width), r(v, 0)] for i, v in enumerate(crowd)]
+    crowd = [[int(start + i * width), r(v)] for i, v in enumerate(crowd)]
 
-    # Whales: the biggest positions plus every highlighted user
+    # How many flags each account has, the most of its rows (the Timeline tab counts them the same way)
+    flags = {}
+    for tr in traders["traders"] if traders else []:
+        wallet = str(tr["id"]).lower()
+        flags[wallet] = max(flags.get(wallet, 0), tr["isFirstX"] + tr["isPercent"])
+
+    # Whales: the biggest positions plus every highlighted user, each with the odds it paid (%, as the page has them)
     whales = sorted(timeline["whales"], key=lambda w: w["display"] or 0, reverse=True)
     keep = whales[:PREVIEW_WHALES] + [w for w in whales[PREVIEW_WHALES:] if w["label"]]
     keep.sort(key=lambda w: w["display"] or 0)  # small first, big drawn on top
-    whale_pts = [{"t": w["t"], "v": w["display"], "hi": bool(w["label"])} for w in keep]
+    whale_pts = [{"t": w["t"], "v": w["display"], "hi": bool(w["label"]), "odds": w["odds"] * 100,
+                  "flag": flags.get(str(w["id"]).lower(), 0)} for w in keep]
 
     flag_mix = None
     if traders:
@@ -636,6 +645,7 @@ def export_one(m, clean, insiders=None, spectrum=None):
         "name": m["name"],
         "title": str(title),
         "slug": m["slug"],
+        "topic": m.get("topic"),
         "correctOutcome": m.get("correct_outcome"),
         "start": timeline["span"]["start"],
         "end": timeline["span"]["end"],

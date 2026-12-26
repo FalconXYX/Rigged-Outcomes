@@ -97,7 +97,7 @@ def fixture(seed=11):
         histories[w] = [hist[j:j + 1000] for j in range(0, len(hist), 1000)] or [[]]
     market = {"conditionId": CID, "question": "Will the fixture market resolve Yes?", "closed": True,
               "umaResolutionStatus": "resolved", "outcomes": '["Yes", "No"]', "outcomePrices": '["1", "0"]',
-              "slug": SLUG}
+              "slug": SLUG, "tags": [{"id": "2", "label": "Politics", "slug": "politics"}]}
     return {"market": market, "trades": pages, "histories": histories}
 
 
@@ -201,7 +201,7 @@ def test_the_steps_put_the_same_page():
     from backend import site
     from watchlist import blobs
     _, index = site.read_index(w.blobs)
-    assert index == [dict(new["index"], v=h["version"])]
+    assert index == [dict(new["index"], v=h["version"])] and index[0]["topic"] == "politics"
     rh, record = blobs.get_json(w.blobs, f"market:{name}")
     assert record == {"entry": new["entry"], "index": new["index"], "data": new["data"]}
     assert rh["meta"]["condition_id"] == CID and rh["meta"]["v"] == h["version"]

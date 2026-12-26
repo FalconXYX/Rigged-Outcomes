@@ -3,24 +3,25 @@ import { IconButton, Link } from "@primer/react";
 import { LinkExternalIcon, XIcon } from "@primer/octicons-react";
 import type { Whale } from "../../types";
 import { TipRow } from "../../components/ui";
-import { fmtInt, fmtT, fmtUSD, polymarketProfile, shortAddr } from "../../lib/format";
+import { WhoIcon } from "../../components/who";
+import { fmtInt, fmtOdds, fmtT, fmtUSD, polymarketProfile, shortAddr } from "../../lib/format";
 import { prefersReducedMotion } from "../../lib/useSize";
 import { useExit } from "../../lib/motion";
 
-export const whaleColor = (w: Whale) => (w.label ? "var(--c-highlight)" : "var(--c-whale)");
-export const fmtOdds = (v: number) => (v == null || !isFinite(v) ? "—" : v.toFixed(2));
+/** A bet's mark in its dot's colour: a whale, or the hat and glasses when its account has a flag or two. */
+const BetMark = ({ flags }: { flags: number }) => <WhoIcon who={flags ? "spy" : "whale"} color={flags === 1 ? "var(--look-flag)" : undefined} />;
 
 /** Hover tooltip body for one whale position (same fields as the Dash hover). */
-export function WhaleTip({ w, hint = "click to pin" }: { w: Whale; hint?: string }) {
+export function WhaleTip({ w, flags, hint = "click to pin" }: { w: Whale; flags: number; hint?: string }) {
   return (
     <>
       <div className="tip-title tl-tip-title">
-        <span className="key-dot" style={{ "--key": whaleColor(w) } as CSSProperties} aria-hidden />
+        <BetMark flags={flags} />
         {/* mono: the UI font's contextual alternates would draw "0x" as "0×" */}
         {w.label ? <span>{w.label}</span> : <span className="mono tl-tip-addr">{shortAddr(w.id)}</span>}
       </div>
       <TipRow value={fmtUSD(w.dollar)} label="Bet" />
-      <TipRow value={fmtOdds(w.odds)} label="Odds" />
+      <TipRow value={fmtOdds(w.odds * 100)} label="Odds" />
       <TipRow value={fmtUSD(w.profit)} label="Net profit" />
       <TipRow value={w.outcome} label="Outcome" />
       {w.hedged && <TipRow value={`${fmtInt(w.contracts)} contracts`} label="fully hedged" />}
@@ -39,12 +40,14 @@ export function WhaleTip({ w, hint = "click to pin" }: { w: Whale; hint?: string
  */
 export function PinnedWhale({
   w,
+  flags,
   onClose,
   style,
   docked = false,
   ref,
 }: {
   w: Whale;
+  flags: number;
   onClose: () => void;
   style?: CSSProperties;
   docked?: boolean;
@@ -104,7 +107,7 @@ export function PinnedWhale({
       onClick={(e) => e.stopPropagation()}
     >
       <div className="tl-pin-head">
-        <span className="key-dot" style={{ "--key": whaleColor(w) } as CSSProperties} aria-hidden />
+        <BetMark flags={flags} />
         {/* mono for the short address: the UI font's alternates would draw "0x" as "0×" */}
         <div className="tl-pin-name">{w.label ?? <span className="mono">{shortAddr(w.id)}</span>}</div>
         <IconButton variant="invisible" size="small" className="tl-pin-close" icon={XIcon} onClick={() => setOpen(false)} aria-label="Close details" description="Esc" />
@@ -118,7 +121,7 @@ export function PinnedWhale({
         </div>
         <div>
           <dt>Odds</dt>
-          <dd className="tabular">{fmtOdds(w.odds)}</dd>
+          <dd className="tabular">{fmtOdds(w.odds * 100)}</dd>
         </div>
         <div>
           <dt>Net profit</dt>

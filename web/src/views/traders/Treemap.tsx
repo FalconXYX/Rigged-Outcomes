@@ -1,7 +1,8 @@
 import * as d3 from "d3";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
-import type { RubricDisplay, Trader, TradersData } from "../../types";
+import type { Trader, TradersData } from "../../types";
 import { TipRow, Tooltip } from "../../components/ui";
+import { Glyph } from "../../components/who";
 import { fmtInt, fmtPct, fmtUSD, fmtUSDCompact } from "../../lib/format";
 import { cssVar, duration, ease } from "../../lib/motion";
 import { useSize } from "../../lib/useSize";
@@ -26,11 +27,15 @@ import "./treemap.css";
 const HEADER = 20; // category header band height
 const GAP = 2; // surface gap between tiles
 const TILE_RX = 2; // tile corners: the system's 2px, not pills
+/** Ordinary whales fill the biggest tiles, so theirs are a step quieter and the flagged ones lead. */
+const QUIET: Record<string, string> = { normal: "var(--look-tile-2)", typical: "var(--look-tile-1)", notable: "var(--look-tile-2)" };
+const tileColor = (g: Group) => QUIET[g.id] ?? g.color;
 /** Least wallet-area depth a header band may leave its category (below this the band moves aside or goes). */
 const MIN_LEAF = 16;
-/** Header key dot diameter, and the gap between it and the header text. */
-const DOT = 8;
-const DOT_GAP = 5;
+/** A header's icon: its diameter, and the gap on either side of it. */
+const ICON = 14;
+const ICON_GAP = 3;
+/** The least room a header keeps after its text. */
 const HDR_PAD = 7;
 
 interface Rect {
@@ -65,8 +70,6 @@ interface Props {
   data: TradersData;
   tree: TreemapRoot;
   grouping: Grouping;
-  /** The Insider score tab's rubric; without one the chart shows risk categories. */
-  rubric?: RubricDisplay;
   /** Tooltip body and pinned card for a wallet. */
   card: ChartCard;
   focus: Focus;
@@ -77,14 +80,14 @@ interface Props {
   zoomCat: string | null;
   onZoom: (c: string | null) => void;
   walletRows: Map<string, number[]>;
-  /** Tallest the chart may be (px); it is never shorter than 360. */
-  maxHeight?: number;
+  /** Tallest the chart may be (px); it is never shorter than 260. */
+  maxHeight: number;
 }
 
 const childrenOf = (n: TreemapNode) => (n.kind === "root" || n.kind === "category" ? (n.children as TreemapNode[]) : undefined);
 
 /**
- * Largest-first, except each category's "N more wallets" remainder, which goes
+ * Largest-first, except each category's "N more accounts" remainder, which goes
  * last: named wallets lead the reading (and Tab) order, and walletTile lays
  * the remainder out after them, at its full, honest area.
  */
@@ -117,7 +120,7 @@ function walletTile(node: RNode, x0: number, y0: number, x1: number, y1: number)
   const asp = (a: number, b: number) => (a > 0 && b > 0 ? Math.max(a / b, b / a) : Infinity);
   const across = Math.max(asp(w * f, h), asp(w * (1 - f), h)); // named left, remainder right
   const down = Math.max(asp(w, h * f), asp(w, h * (1 - f))); // named top, remainder below
-  if (Math.min(across, down) > 3 && f > 0.5) {
+  if (Math.min(across, down) > 4 && f > 0.5) {
     // A remainder this small can't dominate: squarify it in plain value order (no sliver row).
     // (A large remainder keeps its own slab below, or the value order would put it first.)
     const byValue = [...kids].sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
@@ -148,32 +151,32 @@ const squarify = (W: number, H: number) =>
 interface HeaderLabel {
   /** Category name (bold), or null for the percentage alone. */
   name: string | null;
-  /** Share of the total stake, or null for the key dot alone. */
+  /** Share of the total stake, or null for the name or the icon alone. */
   pct: string | null;
   /** Category volume, right-aligned. */
   money: string | null;
-  /** Width of key dot + name + pct (without money). */
-  width: number;
 }
 
-/**
- * The richest header that fits `maxW`, keeping the $ for as long as possible:
- * full name + % + $ → short name + % + $ → short name + % → % → key dot.
- */
-/** Width of key dot + name + percentage as drawn in a header. */
+/** Width a header needs for its icon, name and percentage, with the room around them. */
 function labelWidth(name: string | null, pct: string | null, fs: number) {
   return (
-    DOT +
-    (name || pct ? DOT_GAP : 0) +
+    ICON_GAP +
+    ICON +
+    ICON_GAP +
     (name ? textWidth(name, font(600, fs)) : 0) +
     (name && pct ? 5 : 0) +
-    (pct ? textWidth(pct, font(500, fs)) : 0)
+    (pct ? textWidth(pct, font(500, fs)) : 0) +
+    (name || pct ? HDR_PAD : 0)
   );
 }
 
 const pctText = (cat: TreemapCategory) => `${cat.pctOfTotal.toFixed(1)}%`;
 
-function headerLabel(cat: TreemapCategory, maxW: number, fs: number, withMoney = true): HeaderLabel | null {
+/**
+ * The richest header that fits `w`. The $ goes first, then the %, the name last, since two categories share a colour:
+ * full name + % + $ → short name + % + $ → short name + % → short name → % → icon.
+ */
+function headerLabel(cat: TreemapCategory, w: number, fs: number, withMoney = true): HeaderLabel | null {
   const pct = pctText(cat);
   const money = fmtUSDCompact(cat.value);
   const moneyW = 14 + textWidth(money, font(500, fs));
@@ -181,13 +184,13 @@ function headerLabel(cat: TreemapCategory, maxW: number, fs: number, withMoney =
     [cat.name, pct, true],
     [cat.short, pct, true],
     [cat.short, pct, false],
+    [cat.short, null, false],
     [null, pct, false],
     [null, null, false],
   ];
   for (const [name, p, m] of ladder) {
     if (m && !withMoney) continue;
-    const width = labelWidth(name, p, fs);
-    if (width + (m ? moneyW : 0) + 1 <= maxW) return { name, pct: p, money: m ? money : null, width };
+    if (labelWidth(name, p, fs) + (m ? moneyW : 0) + 1 <= w) return { name, pct: p, money: m ? money : null };
   }
   return null;
 }
@@ -195,20 +198,21 @@ function headerLabel(cat: TreemapCategory, maxW: number, fs: number, withMoney =
 /** Pick each category's header band from its (header-less) block. */
 function headerMode(cat: TreemapCategory, w: number, h: number, fs: number): HeaderMode {
   const topLeaf = h - HEADER - GAP;
-  const topOK = topLeaf >= MIN_LEAF && w >= DOT + HDR_PAD * 2;
+  const topOK = topLeaf >= MIN_LEAF && w >= labelWidth(null, null, fs);
   const topShare = topOK ? topLeaf / h : 0;
   if (topShare >= 0.6) return { mode: "top" };
   // Short block: a band at the left keeps the wallets the block's full height.
   let side: number | null = null;
-  if (h >= 14) {
+  if (h >= ICON) {
     const pct = pctText(cat);
     const options: [string | null, string | null][] = [
       [cat.short, pct],
+      [cat.short, null],
       [null, pct],
       [null, null],
     ];
     for (const [name, p] of options) {
-      const bandW = Math.ceil(labelWidth(name, p, fs) + HDR_PAD * 2 + 1);
+      const bandW = Math.ceil(labelWidth(name, p, fs) + 1);
       if (w - bandW - GAP >= Math.max(32, w * 0.4)) {
         side = bandW;
         break;
@@ -442,11 +446,11 @@ function leafLabel(p: Placed, fs: number): LeafLabel | null {
       [L1(addr), L1(share)],
     ];
   } else {
-    const n = `${leaf.count} more wallet${leaf.count === 1 ? "" : "s"}`;
+    const n = `${leaf.count} more account${leaf.count === 1 ? "" : "s"}`;
     candidates = [
       [L1(leaf.label)],
       [L1(n), L2(money)],
-      [L1(`${leaf.count} more`), L1(leaf.count === 1 ? "wallet" : "wallets"), L2(money)],
+      [L1(`${leaf.count} more`), L1(leaf.count === 1 ? "account" : "accounts"), L2(money)],
       [L1(`+${fmtInt(leaf.count)}`), L2(money)],
       [L1(`+${fmtInt(leaf.count)}`)],
     ];
@@ -460,7 +464,7 @@ function leafLabel(p: Placed, fs: number): LeafLabel | null {
 
 /* ── Component ─────────────────────────────────────────────────────── */
 
-export function Treemap({ data, tree, grouping, card, focus, onFocus, onLeave, pin, onPin, zoomCat, onZoom, walletRows, maxHeight = 640 }: Props) {
+export function Treemap({ data, tree, grouping, card, focus, onFocus, onLeave, pin, onPin, zoomCat, onZoom, walletRows, maxHeight }: Props) {
   const [wrapRef, { width: W }] = useSize<HTMLDivElement>();
   const svgRef = useRef<SVGSVGElement>(null);
   const pal = usePalette();
@@ -474,7 +478,7 @@ export function Treemap({ data, tree, grouping, card, focus, onFocus, onLeave, p
     for (const g of grouping.groups) {
       const band = pal.color(tint(g.color, hdrMix));
       out[g.id] = {
-        solid: inkOn(pal.color(g.color), pal),
+        solid: inkOn(pal.color(tileColor(g)), pal),
         rest: inkOn(pal.color(tint(g.color, mix)), pal),
         hdr: inkOn(band, pal),
         hdrSub: subInkOn(band, pal),
@@ -489,7 +493,7 @@ export function Treemap({ data, tree, grouping, card, focus, onFocus, onLeave, p
   // the tiles. Survives blur so Shift+Tab back lands where the visitor left.
   const [rovingKey, setRovingKey] = useState<string | null>(null);
 
-  const H = W > 0 ? Math.round(Math.max(360, Math.min(W, maxHeight))) : 0;
+  const H = W > 0 ? Math.round(Math.max(260, Math.min(W, maxHeight))) : 0; // on a short window the score tab's three charts still fit
   const fs = useMemo(() => parseFloat(cssVar("--ro-chart-text")) || 12, []);
 
   const traderAt = useCallback((row: number): Trader | undefined => data.traders[row], [data]);
@@ -611,7 +615,7 @@ export function Treemap({ data, tree, grouping, card, focus, onFocus, onLeave, p
       onPin(null);
       return;
     }
-    if (p.kind === "header" || p.kind === "rest") setTip(null);
+    setTip(null);
     activate(p);
   };
 
@@ -665,7 +669,7 @@ export function Treemap({ data, tree, grouping, card, focus, onFocus, onLeave, p
           </div>
           <TipRow value={fmtUSD(c.value)} label="Volume" />
           <TipRow value={fmtPct(c.pctOfTotal)} label="of total whale stake" />
-          <TipRow value={fmtInt(c.count)} label={c.count === 1 ? "wallet" : "wallets"} />
+          <TipRow value={fmtInt(c.count)} label={c.count === 1 ? "account" : "accounts"} />
           <div className="tip-sub">{zoomCat === c.category ? "Click to zoom out" : "Click to zoom in"}</div>
         </>
       );
@@ -675,7 +679,7 @@ export function Treemap({ data, tree, grouping, card, focus, onFocus, onLeave, p
       return (
         <>
           <div className="tip-title tr-tip-title">
-            {fmtInt(leaf.count)} more wallet{leaf.count === 1 ? "" : "s"}
+            {fmtInt(leaf.count)} more account{leaf.count === 1 ? "" : "s"}
           </div>
           <div className="tr-tip-cat">
             <GroupKey group={groupFor(leaf.category)} />
@@ -747,19 +751,20 @@ export function Treemap({ data, tree, grouping, card, focus, onFocus, onLeave, p
 
     if (p.kind === "header") {
       const c = node as TreemapCategory;
-      const lab = !animating && !zoomCat && h >= 14 ? headerLabel(c, w - HDR_PAD * 2, fs, p.band !== "side") : null;
+      const lab = !animating && !zoomCat && h >= ICON ? headerLabel(c, w, fs, p.band !== "side") : null;
       const cy = y0 + h / 2;
-      const kx = x0 + HDR_PAD + DOT / 2;
+      const r = ICON / 2;
+      const says = tileName([lab?.name, lab?.pct, lab?.money], [lab?.name ? "" : c.name, lab?.pct ? "" : pctText(c), lab?.money ? "" : fmtUSD(c.value)]);
       return (
-        <g key={key} {...common} aria-label={`${tileName([lab?.name, lab?.pct, lab?.money], [lab?.name ? "" : c.label, lab?.money ? "" : fmtUSD(c.value)])}. ${zoomCat === cat ? "Zoom out" : "Zoom in"}`}>
+        <g key={key} {...common} aria-label={`${says}. ${zoomCat === cat ? "Zoom out" : "Zoom in"}`}>
           <rect x={x0} y={y0} width={w} height={h} rx={Math.min(TILE_RX, h / 2, w / 2)} style={{ fill: tint(group.color, hdrMix) }} />
           {lab && (
             <g className="hdr-label">
-              {/* Group key: identity comes from the dot, the text stays ink. */}
-              <circle cx={kx} cy={cy} r={DOT / 2} className="hdr-key" style={{ fill: group.color }} />
-              {group.core && <circle cx={kx} cy={cy} r={DOT * 0.18} className="hdr-key-core" />}
+              {/* Identity comes from the icon and its colour, the text stays ink. */}
+              <circle cx={x0 + ICON_GAP + r} cy={cy} r={r} style={{ fill: group.color }} />
+              <Glyph who={group.flagged ? "spy" : "whale"} x={x0 + ICON_GAP + r} y={cy} r={r} />
               {(lab.name || lab.pct) && (
-                <text x={x0 + HDR_PAD + DOT + DOT_GAP} y={cy} dy="0.35em" style={{ fontSize: fs }}>
+                <text x={x0 + ICON_GAP + ICON + ICON_GAP} y={cy} dy="0.35em" style={{ fontSize: fs }}>
                   {lab.name && (
                     <tspan className="hdr-l" style={{ fill: ink.hdr }}>
                       {lab.name}
@@ -788,7 +793,7 @@ export function Treemap({ data, tree, grouping, card, focus, onFocus, onLeave, p
     const leaf = node as TreemapLeaf;
     const rest = leaf.kind === "rest";
     // The remainder is many wallets, not one: a hatched wash, never a solid wallet fill.
-    const fill = rest ? `url(#${hatchId(cat)})` : group.color;
+    const fill = rest ? `url(#${hatchId(cat)})` : tileColor(group);
     const leafInk = rest ? ink.rest : ink.solid;
     const lab = !animating ? leafLabel(p, fs) : null;
     const rx = Math.min(TILE_RX, Math.min(w, h) / 3);
@@ -800,8 +805,8 @@ export function Treemap({ data, tree, grouping, card, focus, onFocus, onLeave, p
         {...common}
         aria-label={
           leaf.kind === "wallet"
-            ? `${tileName(shown, [`wallet ${leaf.id}`, fmtUSD(leaf.value), [`${fmtPct(leaf.pctOfTotal)} of total`, fmtPct(leaf.pctOfTotal)]])}. Pin details`
-            : tileName(shown, [[`${leaf.count} more wallets`, " more"], fmtUSD(leaf.value)])
+            ? `${tileName(shown, [`account ${leaf.id}`, fmtUSD(leaf.value), [`${fmtPct(leaf.pctOfTotal)} of total`, fmtPct(leaf.pctOfTotal)]])}. Pin details`
+            : tileName(shown, [[`${leaf.count} more account${leaf.count === 1 ? "" : "s"}`, " more"], fmtUSD(leaf.value)])
         }
       >
         <rect x={x0} y={y0} width={w} height={h} rx={rx} style={{ fill }} />
@@ -812,7 +817,8 @@ export function Treemap({ data, tree, grouping, card, focus, onFocus, onLeave, p
               for (let j = 0; j < i; j++) y += lab.lines[j + 1].size * (lab.lines[j + 1].cls === "l1" ? 1.25 : 1.3);
               return (
                 <tspan key={i} className={l.cls} x={x0 + PAD} y={y} style={{ fontSize: l.size }}>
-                  {l.text}
+                  {/* the space keeps two lines from reading as one word; each line has its own x, so nothing moves */}
+                  {l.text}{" "}
                 </tspan>
               );
             })}
@@ -822,15 +828,18 @@ export function Treemap({ data, tree, grouping, card, focus, onFocus, onLeave, p
     );
   };
 
-  // Outline overlays (drawn last so neighbours never cover them).
-  const outline = (key: string | null, cls: string) => {
+  // The ring on a tile (drawn last so neighbours never cover it), with a hairline of the page inside it, as a dot's has.
+  const outline = (key: string | null) => {
     const p = key ? display.get(key) : undefined;
     if (!p || p.opacity < 0.5) return null;
     const { x0, y0, x1, y1 } = p.rect;
-    const w = x1 - x0;
-    const h = y1 - y0;
-    if (w < 2 || h < 2) return null;
-    return <rect key={cls} className={cls} x={x0 + 1} y={y0 + 1} width={w - 2} height={h - 2} rx={Math.min(TILE_RX, w / 2, h / 2)} />;
+    const inset = (by: number) => ({ x: x0 + by, y: y0 + by, width: Math.max(0, x1 - x0 - 2 * by), height: Math.max(0, y1 - y0 - 2 * by), rx: TILE_RX });
+    return (
+      <>
+        <rect className="tile-gap" {...inset(2.5)} />
+        <rect className="tile-outline" {...inset(1)} />
+      </>
+    );
   };
 
   const tipKey = tip?.key ?? null;
@@ -880,15 +889,15 @@ export function Treemap({ data, tree, grouping, card, focus, onFocus, onLeave, p
               <rect width={W} height={H} className="tr-bg" />
               <g
                 role="group"
-                aria-label={`Whale positions by ${grouping.noun}. Arrow keys move between tiles; Enter pins a wallet or zooms a ${grouping.noun}.`}
+                aria-label={`Whale positions by ${grouping.noun}. Arrow keys move between tiles; Enter pins an account or zooms a ${grouping.noun}.`}
               >
                 {items.map((p) => tileEl(p))}
               </g>
               {overlayItems && <g style={{ opacity: frame?.overlayOpacity ?? 0 }}>{overlayItems.map((p) => tileEl(p, "o:"))}</g>}
-              {!animating && outline(outlineKey !== pinnedKey ? outlineKey : null, "tile-outline")}
+              {!animating && outline(outlineKey !== pinnedKey ? outlineKey : null)}
               {/* Keyboard focus on a header or "N more" tile has no hover outline of its own: draw one. */}
-              {!animating && kbKey !== outlineKey && kbKey !== pinnedKey && outline(kbKey, "tile-outline kb")}
-              {!animating && outline(pinnedKey, "tile-outline pinned")}
+              {!animating && kbKey !== outlineKey && kbKey !== pinnedKey && outline(kbKey)}
+              {!animating && outline(pinnedKey)}
             </svg>
             <Tooltip x={lastTip.current.x} y={lastTip.current.y} visible={tipShown} containerWidth={W} containerHeight={H}>
               {lastTip.current.body}

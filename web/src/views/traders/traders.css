@@ -1,8 +1,6 @@
 /* ── Flagged traders and Insider score frame ────────────────────────
-   Neutral surfaces on Primer tokens. The one hue in chrome is --c-critical:
-   the flagged stat keys and the callout's rule. Chart marks keep the
-   category palette. The charts' own rules live in constellation.css,
-   treemap.css, spectrum.css and cards.css. */
+   The charts' own rules live in constellation.css, treemap.css, spectrum.css and cards.css, the explainer's in
+   score.css. */
 
 .traders {
   display: grid;
@@ -10,77 +8,12 @@
   min-width: 0;
 }
 
-/* ── Narrative: a ruled text block, not a card ──────────────────────── */
-
-.tr-narrative {
-  display: grid;
-  gap: var(--base-size-8);
-  padding-top: var(--base-size-12);
-  border-top: var(--borderWidth-thin) solid var(--borderColor-muted);
-}
-
-/* Wide enough that the key sentence runs two lines on a laptop, not three. */
-.tr-narrative p {
-  max-width: 120ch;
-  text-wrap: pretty;
-}
-
-.tr-lead {
-  font: var(--text-title-shorthand-medium);
-  color: var(--fgColor-default);
-}
-
-/* The key sentence: the one place the critical hue rules a block (.rule-key). */
-.tr-callout {
-  font-size: var(--text-body-size-medium);
-  font-weight: var(--base-text-weight-medium);
-  line-height: var(--text-body-lineHeight-medium);
-  color: var(--fgColor-default);
-}
-
-.tr-callout strong {
-  font-weight: var(--base-text-weight-semibold);
-}
-
-/* The flag rule, then the key both charts share under its label. */
-.tr-keyrow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--base-size-8) var(--base-size-16);
-}
-
-.tr-def {
-  font-size: var(--text-body-size-small);
-  font-weight: var(--base-text-weight-medium);
-  line-height: var(--text-body-lineHeight-small);
-  color: var(--fgColor-muted);
-}
-
-.tr-legend-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--base-size-4) var(--base-size-8);
-  min-width: 0;
-}
-
-.tr-legend-label {
-  font-size: var(--text-body-size-small);
-  font-weight: var(--base-text-weight-medium);
-  color: var(--fgColor-muted);
-}
-
-.tr-legend-count {
-  font-size: var(--text-body-size-small);
-  font-weight: var(--base-text-weight-medium);
-  color: var(--fgColor-muted);
-}
-
-.tr-key {
-  flex: none;
-  display: block;
+/* on a small laptop the key is as tight as on a phone, so at 1280 it still shares the finding's row */
+@media (max-width: 1365.98px) {
+  .traders .ro-toolbar .ro-key-btn {
+    gap: var(--base-size-4);
+    padding-inline: var(--base-size-8);
+  }
 }
 
 /* ── Chart cards ───────────────────────────────────────────────────── */
@@ -121,64 +54,57 @@
   min-width: 0;
 }
 
+/* The title and one short reading line on one row. */
 .tr-card-head {
-  display: grid;
-  gap: var(--base-size-4);
-  min-width: 0;
-}
-
-/* The heading with the gesture hint (or, once zoomed, the crumbs) on one row; the row holds a small
-   button's height, so the chart below doesn't move when the crumbs appear. */
-.tr-card-title {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: 0 var(--base-size-16);
   min-height: var(--control-small-size);
   min-width: 0;
 }
 
+/* a small phone: closer, so the two still share the row at 375 */
+@media (max-width: 389.98px) {
+  .tr-card-head {
+    column-gap: var(--base-size-8);
+  }
+}
+
 .tr-card-head h2 {
-  min-width: 0;
   font: var(--text-title-shorthand-small);
   white-space: nowrap;
-  color: var(--fgColor-default);
 }
 
-/* The one-line key: what position, size, area and colour mean. */
-.tr-card-desc {
-  font-size: var(--text-body-size-small);
-  line-height: var(--text-body-lineHeight-small);
+.tr-card-head p {
+  font: var(--text-body-shorthand-small);
   color: var(--fgColor-muted);
+  white-space: nowrap;
 }
 
-.tr-hint {
-  font-size: var(--text-body-size-small);
-  font-weight: var(--base-text-weight-medium);
-  color: var(--fgColor-muted);
-}
-
-.tr-hint-coarse {
-  display: none;
-}
-
-@media (pointer: coarse) {
-  .tr-hint-fine {
-    display: none;
+/* Stacked, each chart is alone in its row and has no frame. */
+@media (max-width: 1011.98px) {
+  .traders .tr-card {
+    padding: 0;
+    border: 0;
   }
-  .tr-hint-coarse {
-    display: inline;
+
+  .tr-card + .tr-card {
+    margin-top: var(--base-size-8);
   }
 }
 
-/* ── Treemap crumbs (on the title row once zoomed) ─────────────────── */
+/* ── Treemap crumbs (in the reading line's place once zoomed) ──────── */
 
+/* moved out by its button's own padding, so "All whales" starts where the reading line did */
 .tr-crumbs-row {
   display: flex;
+  flex: 1;
   align-items: center;
+  justify-content: space-between;
   gap: var(--base-size-12);
   min-width: 0;
+  margin-left: calc(-1 * (var(--control-small-paddingInline-condensed) + var(--borderWidth-thin)));
 }
 
 .tr-crumbs {
@@ -221,6 +147,28 @@
   font-weight: var(--base-text-weight-medium);
   color: var(--fgColor-muted);
   white-space: nowrap;
+}
+
+/* The group's name always shows whole: where the row is short its figures are the dollars alone, and where it is
+   shortest the card's title steps aside. */
+.tr-brief {
+  display: none;
+}
+
+@media (max-width: 767.98px), (min-width: 1012px) and (max-width: 1279.98px) {
+  .tr-exact {
+    display: none;
+  }
+
+  .tr-brief {
+    display: inline;
+  }
+}
+
+@media (max-width: 767.98px), (min-width: 1012px) and (max-width: 1099.98px) {
+  .tr-card-head:has(.tr-crumbs-row) h2 {
+    display: none;
+  }
 }
 
 /* ── Shared SVG chrome ─────────────────────────────────────────────── */

@@ -1,39 +1,24 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
-import { Tooltip } from "@primer/react";
-import type { MarketData, RubricDisplay, TradersData } from "../../types";
-import { DataTable, StatTile } from "../../components/ui";
-import { fmtInt, fmtPct, fmtUSD, smartQuotes } from "../../lib/format";
-import { TOP_N, rowsByWallet } from "./model";
-import {
-  buildGroupTreemap,
-  computeGroupSummary,
-  countByGroup,
-  groupOf,
-  restRowsByGroup,
-  sameFocus,
-  type ChartCard,
-  type Focus,
-  type FocusSource,
-  type Grouping,
-  type Pin,
-} from "./groups";
-import { andList, bandGrouping, countedQuestions, flaggedBands, hasSpectrum, orList, rangeText, spectrumData, spectrumGuide } from "./spectrum";
-import { useViewportHeight } from "../../lib/useSize";
-import { ZOOM_MOD, useEscape } from "./paint";
-import { GroupKey, PinCard, WalletTipBody, scoreText } from "./ScoreCard";
-import { Constellation } from "./Constellation";
+import { useMemo, useRef, type CSSProperties } from "react";
+import type { MarketData, RubricBand, RubricDisplay, TraderCategory, TradersData } from "../../types";
+import { DataTable, Explainer, Finding, keyStyle } from "../../components/ui";
+import { fmtInt, fmtPct, fmtUSD } from "../../lib/format";
+import { useRoom, useViewportHeight } from "../../lib/useSize";
+import { useMedia } from "../timeline/hooks";
+import { whaleKeys } from "../travel";
+import { computeGroupSummary, groupOf, type ChartCard } from "./groups";
+import { bandColor, bandGrouping, countedQuestions, flaggedFrom, hasSpectrum, spectrumData, spectrumGuide, startingBands } from "./spectrum";
+import { PinCard, WalletTipBody, scoreText } from "./ScoreCard";
+import { CategoryKey } from "./TraderCard";
+import { CARDS_CHROME, Charts, GroupsKey, useLinkedCharts } from "./Charts";
 import { SpectrumStrip } from "./SpectrumStrip";
-import { Treemap } from "./Treemap";
-import { TreemapCrumbs } from "./TradersView";
 import "./traders.css";
 import "./score.css";
 
 /**
  * The Insider score tab: every scored whale placed by the wallet rubric's
- * score. The spectrum strip, the score constellation (rings at the band
- * cut-offs), the band treemap, the score card and, at the foot, the rubric's
- * own paragraph on how the score is made; every label, band, colour, question
- * and word of that paragraph comes from the page's `traders.rubric`.
+ * score. What it found, the score strip, the score constellation (rings at the
+ * band cut-offs), the band treemap and, at the foot, how the score is made;
+ * every label, band, colour and question comes from the page's `traders.rubric`.
  */
 export function ScoreView({ market }: { market: MarketData }) {
   const t = market.traders;
@@ -42,21 +27,15 @@ export function ScoreView({ market }: { market: MarketData }) {
   return <ScoreBody key={market.name} data={t} />;
 }
 
-/** The one chrome hue on this view: flagged keys and the pull-quote rule. */
-const CRITICAL = "var(--c-critical)";
-const keyed = (color: string) => ({ "--key": color }) as CSSProperties;
-
-/** Same chart sizing as the Flagged traders tab. */
-const CHROME_H = 412;
-const CHART_MIN = 360;
-const CHART_MAX = 560;
+/** px, at least and at most, of the strip and of the cards' charts, which share what the first screen leaves them. */
+const STRIP = [122, 215];
+const CHARTS = [260, 560];
 
 function ScoreBody({ data }: { data: TradersData & { rubric: RubricDisplay } }) {
   const rubric = data.rubric;
   const view = useMemo(() => spectrumData(data), [data]);
   const grouping = useMemo(() => bandGrouping(rubric, view.traders), [rubric, view]);
   const summary = useMemo(() => computeGroupSummary(view, grouping), [view, grouping]);
-  const counts = useMemo(() => countByGroup(grouping), [grouping]);
   const guide = useMemo(() => spectrumGuide(rubric), [rubric]);
   const card = useMemo<ChartCard>(
     () => ({
@@ -65,50 +44,17 @@ function ScoreBody({ data }: { data: TradersData & { rubric: RubricDisplay } }) 
     }),
     [rubric],
   );
-  const words = useMemo(() => spectrumWords(rubric), [rubric]);
+  const linked = useLinkedCharts(view, grouping);
+  const keys = useMemo(() => whaleKeys(view.traders, (t) => t.position), [view]);
+  const from = flaggedFrom(rubric);
 
-  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
-  const [focus, setFocus] = useState<Focus>(null);
-  const [pin, setPin] = useState<Pin | null>(null);
-  const [zoomCat, setZoomCat] = useState<string | null>(null);
-  const viewportH = useViewportHeight();
+  const wide = useMedia("(min-width: 1012px)"); // the cards stand side by side, and the scale's row holds the band names
+  const strip = useRef<HTMLDivElement>(null);
+  const room = useRoom(strip, 16 + CARDS_CHROME, STRIP[0] + CHARTS[0], STRIP[1] + CHARTS[1]);
+  const stripHeight = Math.min(STRIP[1], Math.round(room * 0.32));
+  const stacked = Math.min(CHARTS[1], Math.max(360, useViewportHeight() - 354)); // one card on a screen, as on Flagged traders
 
-  const tree = useMemo(() => buildGroupTreemap(view, grouping, hidden), [view, grouping, hidden]);
-  const restRows = useMemo(() => restRowsByGroup(tree), [tree]);
-  const walletRows = useMemo(() => rowsByWallet(view), [view]);
-
-  const updateFocus = useCallback((f: Focus) => setFocus((prev) => (sameFocus(prev, f) ? prev : f)), []);
-  const leaveFrom = useCallback((src: FocusSource) => setFocus((prev) => (prev?.source === src ? null : prev)), []);
-  const leaveConstellation = useCallback(() => leaveFrom("constellation"), [leaveFrom]);
-  const leaveTreemap = useCallback(() => leaveFrom("treemap"), [leaveFrom]);
-  const leaveLegend = useCallback(() => leaveFrom("legend"), [leaveFrom]);
-  const leaveSpectrum = useCallback(() => leaveFrom("spectrum"), [leaveFrom]);
-
-  useEscape(useCallback(() => setPin(null), []));
-
-  // A pinned card is a popover: a click anywhere outside it and the chart
-  // canvases closes it. "click", not "pointerdown", so a touch that scrolls
-  // the page leaves a docked card open.
-  useEffect(() => {
-    if (!pin) return;
-    const onClick = (e: MouseEvent) => {
-      const el = e.target instanceof Element ? e.target : null;
-      if (el?.closest(".tr-pin, .ro-pop, .tr-svg, .tr-zoom")) return;
-      setPin(null);
-    };
-    document.addEventListener("click", onClick);
-    return () => document.removeEventListener("click", onClick);
-  }, [pin]);
-
-  const toggle = (c: string) =>
-    setHidden((prev) => {
-      const next = new Set(prev);
-      if (next.has(c)) next.delete(c);
-      else next.add(c);
-      return next;
-    });
-
-  // The three charts for screen readers: every scored wallet as a row, highest score first.
+  // The three charts for screen readers: every scored account as a row, highest score first.
   const dataTable = useMemo(() => {
     const total = summary.totalVolume;
     const rows = view.traders
@@ -120,264 +66,127 @@ function ScoreBody({ data }: { data: TradersData & { rubric: RubricDisplay } }) 
       }));
     return (
       <DataTable
-        caption={`Whale wallets, highest ${rubric.name} first (${fmtInt(rows.length)})`}
-        columns={["Wallet", "Band", `${rubric.name} out of ${rubric.scale[1]}`, "Position", "Share of whale stake"]}
+        caption={`Whale accounts, highest ${rubric.name} first (${fmtInt(rows.length)})`}
+        columns={["Account", "Band", `${rubric.name} out of ${rubric.scale[1]}`, "Position", "Share of whale stake"]}
         rows={rows}
       />
     );
   }, [view, grouping, summary, rubric]);
 
-  const zoomed = zoomCat ? tree.children.find((c) => c.category === zoomCat) : undefined;
-  const zoomGroup = zoomCat ? grouping.byId.get(zoomCat) : undefined;
-  const chartH = Math.round(Math.min(CHART_MAX, Math.max(CHART_MIN, viewportH - CHROME_H)));
-
   return (
     <div className="traders">
-      <div className="stat-strip">
-        <StatTile label="Whale volume" value={fmtUSD(summary.totalVolume)} hint="Sum of every scored whale's position in this market" />
-        <StatTile label="Flagged volume" value={fmtUSD(summary.suspiciousVolume)} color={CRITICAL} hint={`Volume held by wallets rated ${words.flagged}`} />
-        <StatTile
-          label={words.cut ? `Capital scored ${words.cut}` : "Flagged capital"}
-          value={fmtPct(summary.pctSuspicious)}
-          color={CRITICAL}
-          emphasis
-          hint={`Share of whale capital held by wallets rated ${words.flagged} (flagged volume ÷ whale volume)`}
+      <div className="ro-toolbar">
+        <Finding
+          flagged={summary.flaggedAccounts}
+          total={summary.totalWhales}
+          pct={summary.pctSuspicious}
+          usd={summary.suspiciousVolume}
+          says={{ one: `scores ${from} or more`, many: `score ${from} or more`, not: `scores under ${from}` }}
         />
-        <StatTile label="Whales" value={fmtInt(summary.totalWhales)} />
-        <StatTile
-          label={words.cut ? `Scored ${words.cut}` : "Flagged accounts"}
-          value={fmtInt(summary.flaggedAccounts)}
-          color={CRITICAL}
-          hint={`Wallets rated ${words.flagged}`}
-        />
+        {!wide && <GroupsKey grouping={grouping} linked={linked} />}
       </div>
-
-      <section className="tr-narrative" aria-label="Summary">
-        {summary.flaggedAccounts === 0 ? (
-          <p className="tr-lead">
-            {summary.totalWhales === 1 ? (
-              <>The only whale here isn’t rated {words.flagged}.</>
-            ) : (
-              <>
-                None of the <span className="tabular">{fmtInt(summary.totalWhales)}</span> whales here is rated {words.flagged}.
-              </>
-            )}
-          </p>
-        ) : summary.pctSuspicious < 10 ? (
-          <p className="tr-lead">
-            <span className="tabular">{fmtPct(summary.pctSuspicious)}</span> of whale capital (
-            <span className="tabular">{fmtUSD(summary.suspiciousVolume)}</span>) sits with wallets rated {words.flagged}.
-          </p>
-        ) : (
-          <>
-            <p className="tr-lead">A large share of the whale capital sits with flagged wallets.</p>
-            <p className="tr-callout rule-key" style={keyed(CRITICAL)}>
-              <strong className="tabular">{fmtPct(summary.pctSuspicious)}</strong> of whale capital (
-              <strong className="tabular">{fmtUSD(summary.suspiciousVolume)}</strong>) is held by{" "}
-              <span className="tabular">{fmtInt(summary.flaggedAccounts)}</span> wallet{summary.flaggedAccounts === 1 ? "" : "s"} rated{" "}
-              {words.flagged}
-              {words.range ? <span className="tabular"> ({words.range})</span> : null}.
-            </p>
-          </>
-        )}
-        {/* The rule in one line, beside the band key the three charts share. */}
-        <div className="tr-keyrow">
-          <p className="tr-def">
-            {words.scale} from {words.questions}. Flagged: {words.range ? <span className="tabular">{words.range}</span> : words.flagged}.
-          </p>
-          <BandLegend
-            grouping={grouping}
-            counts={counts}
-            hidden={hidden}
-            onToggle={toggle}
-            onHover={(c) => (c ? updateFocus({ kind: "category", category: c, source: "legend" }) : leaveLegend())}
-          />
-        </div>
-      </section>
-
-      <section className="card card-pad tr-card" aria-labelledby="tr-spectrum-title">
-        <header className="tr-card-head">
-          <div className="tr-card-title">
-            <h2 id="tr-spectrum-title">{rubric.name}</h2>
-            <p className="tr-hint">
-              <span className="tr-hint-fine">Hover a wallet to find it in both charts · click to pin</span>
-              <span className="tr-hint-coarse">Tap a wallet to pin</span>
-            </p>
-          </div>
-          <p className="tr-card-desc">
-            Across is the score, <span className="tabular">{words.span}</span> · size is position · colour is {grouping.noun}
-          </p>
-        </header>
+      <div ref={strip}>
         <SpectrumStrip
           data={view}
           rubric={rubric}
           grouping={grouping}
-          hidden={hidden}
-          focus={focus}
-          onFocus={updateFocus}
-          onLeave={leaveSpectrum}
-          pin={pin}
-          onPin={setPin}
-          restRows={restRows}
-          walletRows={walletRows}
+          hidden={linked.hidden}
+          focus={linked.focus}
+          onFocus={linked.onFocus}
+          onLeave={linked.onLeave.spectrum}
+          pin={linked.pin}
+          onPin={linked.onPin}
+          restRows={linked.restRows}
+          walletRows={linked.walletRows}
+          keys={keys}
+          height={wide ? stripHeight : undefined}
+          onToggle={linked.onToggle}
+          onPoint={linked.onPoint}
         />
-      </section>
-
-      <div className="tr-charts">
-        <section className="card card-pad tr-card" aria-labelledby="tr-constellation-title">
-          <header className="tr-card-head">
-            <div className="tr-card-title">
-              <h2 id="tr-constellation-title">Score constellation</h2>
-              <p className="tr-hint">
-                <span className="tr-hint-fine">{ZOOM_MOD} + scroll to zoom · drag to pan · click to pin</span>
-                <span className="tr-hint-coarse">Pinch to zoom · tap to pin</span>
-              </p>
-            </div>
-            <p className="tr-card-desc">Nearer the core scores higher · size is position · rings are {grouping.noun} cut-offs</p>
-          </header>
-          <Constellation
-            data={view}
-            grouping={grouping}
-            guide={guide}
-            rubric={rubric}
-            card={card}
-            hidden={hidden}
-            focus={focus}
-            onFocus={updateFocus}
-            onLeave={leaveConstellation}
-            pin={pin}
-            onPin={setPin}
-            restRows={restRows}
-            walletRows={walletRows}
-            totalVolume={summary.totalVolume}
-            maxHeight={chartH}
-          />
-        </section>
-
-        <section className="card card-pad tr-card" aria-labelledby="tr-treemap-title">
-          <header className="tr-card-head">
-            <div className="tr-card-title">
-              <h2 id="tr-treemap-title">Capital by band</h2>
-              {/* Zoomed into a band, the hint gives way to the breadcrumb back out. */}
-              {zoomCat && zoomed && zoomGroup ? (
-                <TreemapCrumbs group={zoomGroup} value={zoomed.value} pct={zoomed.pctOfTotal} onBack={() => setZoomCat(null)} />
-              ) : (
-                <p className="tr-hint">
-                  <span className="tr-hint-fine">Click a {grouping.noun} to zoom · click a wallet to pin</span>
-                  <span className="tr-hint-coarse">Tap a {grouping.noun} to zoom · tap a wallet to pin</span>
-                </p>
-              )}
-            </div>
-            <p className="tr-card-desc">
-              Area is position · colour is {grouping.noun} · the top <span className="tabular">{TOP_N}</span> per {grouping.noun} named
-            </p>
-          </header>
-          <Treemap
-            data={view}
-            tree={tree}
-            grouping={grouping}
-            rubric={rubric}
-            card={card}
-            focus={focus}
-            onFocus={updateFocus}
-            onLeave={leaveTreemap}
-            pin={pin}
-            onPin={setPin}
-            zoomCat={zoomCat}
-            onZoom={setZoomCat}
-            walletRows={walletRows}
-            maxHeight={chartH}
-          />
-        </section>
       </div>
-
+      <Charts
+        data={view}
+        grouping={grouping}
+        guide={guide}
+        rubric={rubric}
+        card={card}
+        linked={linked}
+        totalVolume={summary.totalVolume}
+        constellation={["Score constellation", "Nearer the core scores higher"]}
+        treemap={["Capital by band", "Area is the size of the bet"]}
+        height={wide ? room - stripHeight : stacked}
+      />
       {dataTable}
-      {rubric.about ? <AboutScore about={rubric.about} /> : null}
+      {rubric.about && <About rubric={rubric} title={rubric.about.heading} />}
     </div>
   );
 }
 
-/** One-letter words ("a", "A", "I") held to the next word by a no-break space, so no line ends on one. */
-const holdShortWords = (s: string) => s.replace(/(^|\s)([aAI]) (?=\S)/g, "$1$2 ");
-
-/** The rubric's [about] paragraph: a ruled block at the foot of the tab, titled like the chart cards. */
-function AboutScore({ about }: { about: NonNullable<RubricDisplay["about"]> }) {
+/** How the score is made, last on the tab: what raises it, what it means, where an account starts. */
+function About({ rubric, title }: { rubric: RubricDisplay; title: string }) {
+  const asked = countedQuestions(rubric);
+  const starts = startingBands(rubric);
   return (
-    <section className="tr-about" aria-labelledby={about.heading ? "tr-about-title" : undefined}>
-      {about.heading ? <h2 id="tr-about-title">{smartQuotes(about.heading)}</h2> : null}
-      <p>{holdShortWords(smartQuotes(about.text))}</p>
-    </section>
+    <Explainer title={title} className="tr-about">
+      <p>Gemini, an AI, reads each whale’s record for signs of insider trading and answers these questions.</p>
+      <div className="tr-about-cols">
+        <section>
+          <h3>What raises the score</h3>
+          <ul className="tr-weights">
+            {asked.map((q, i) => (
+              <li key={q.id}>
+                <span className="tr-weight-name">{q.label}</span>
+                <span className="tr-weight-bar" style={{ width: `${(q.weight / asked[0].weight) * 100}%`, "--i": i } as CSSProperties} />
+                <span className="tr-weight-n tabular">{fmtPct(q.weight * 100, 0)}</span>
+                {q.levels && (
+                  <span className="tr-weight-ends">
+                    {q.levels[0]} <span role="img" aria-label="to">→</span> {q.levels[q.levels.length - 1].replace(" the news", " it")}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+        <section>
+          <h3>What a score means</h3>
+          <ul className="tr-scale">
+            {rubric.bands.map((b) => (
+              <li key={b.id} style={keyStyle(bandColor(b))}>
+                <span className="tabular">
+                  {b.min}–{b.max}
+                </span>
+                <b>{b.label}</b>
+              </li>
+            ))}
+          </ul>
+        </section>
+        {starts && (
+          <section>
+            <h3>Where an account starts</h3>
+            <ul className="tr-starts">
+              <Start mark="normal" label="No flag" band={rubric.bands[0]} />
+              <Start mark="newAccount" label="One flag" names="New account or Concentration" band={starts[0]} />
+              <Start mark="critical" label="Both flags" names="Critical" band={starts[1]} />
+            </ul>
+            <p>A flag counts here once the account’s full history confirms it.</p>
+          </section>
+        )}
+      </div>
+    </Explainer>
   );
 }
 
-/** The tab's wording, every word of it from the rubric. */
-function spectrumWords(rubric: RubricDisplay) {
-  const [lo, hi] = rubric.scale;
-  const f = flaggedBands(rubric);
-  const counted = countedQuestions(rubric).map((q) => q.label);
-  return {
-    /** "Suspicious or Highly suspicious" */
-    flagged: orList(f.labels),
-    /** "Insider score 60–100", when the flagged bands are the top of the scale */
-    range: f.from != null ? rangeText(rubric, f.from, f.to) : null,
-    /** "60+", the same cut-off for the stat tiles ("Scored 60+"), so they never share the Flagged traders tab's labels */
-    cut: f.from != null ? `${f.from}+` : null,
-    /** "Insider score 0–100" */
-    scale: rangeText(rubric, lo, hi),
-    span: `${lo}–${hi}`,
-    /** "Overall, Timing, Account, Conviction and Pattern" (heaviest first) */
-    questions: andList(counted),
-  };
-}
-
-/** Band toggles under their label: the key dot, the band name and a count; hovering lights every chart. */
-function BandLegend({
-  grouping,
-  counts,
-  hidden,
-  onToggle,
-  onHover,
-}: {
-  grouping: Grouping;
-  counts: Map<string, number>;
-  hidden: ReadonlySet<string>;
-  onToggle: (c: string) => void;
-  onHover: (c: string | null) => void;
-}) {
-  const present = grouping.groups.filter((g) => (counts.get(g.id) ?? 0) > 0);
+function Start({ mark, label, names, band }: { mark: TraderCategory; label: string; names?: string; band: RubricBand }) {
   return (
-    <div className="tr-legend-group">
-      <span className="tr-legend-label" id="tr-legend-label">
-        Wallets per {grouping.noun}
+    <li>
+      <CategoryKey category={mark} />
+      <span>
+        {label}
+        {names && <small>{names}</small>}
       </span>
-      <ul className="legend tr-legend" aria-labelledby="tr-legend-label">
-        {present.map((g) => {
-          const off = hidden.has(g.id);
-          return (
-            <li key={g.id}>
-              <Tooltip text={off ? `Show ${g.label}` : `Hide ${g.label}`} type="description">
-                <button
-                  type="button"
-                  className={`legend-item keyed${off ? " off" : ""}`}
-                  aria-pressed={!off}
-                  onClick={() => {
-                    onToggle(g.id);
-                    onHover(off ? g.id : null);
-                  }}
-                  onPointerEnter={() => !off && onHover(g.id)}
-                  onPointerLeave={() => onHover(null)}
-                  onFocus={() => !off && onHover(g.id)}
-                  onBlur={() => onHover(null)}
-                >
-                  <GroupKey group={g} />
-                  {g.short}
-                  <span className="tr-legend-count tabular">{fmtInt(counts.get(g.id) ?? 0)}</span>
-                </button>
-              </Tooltip>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
+      <span className="tr-starts-at" style={keyStyle(bandColor(band))}>
+        <span className="tabular">{band.min}</span> <b>{band.label}</b>
+      </span>
+    </li>
   );
 }

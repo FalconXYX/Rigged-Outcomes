@@ -2,11 +2,12 @@
 
 /* A floating .ro-pop (look in base.css, motion in motion.css) over the chart, like the pinned whale card. */
 .tr-pin {
-  --ro-key-core: var(--overlay-bgColor);
+  --tr-pin-bg: var(--overlay-bgColor);
   position: absolute;
   top: 0;
   left: 0;
   z-index: 30;
+  scroll-margin-bottom: var(--base-size-16); /* brought into view, it keeps clear of the window's edge */
   width: 22rem; /* the full address fits one mono line */
   max-width: calc(100% - var(--base-size-16));
   padding: var(--base-size-12) var(--base-size-16) var(--base-size-16);
@@ -15,23 +16,18 @@
   color: var(--fgColor-muted);
 }
 
-/* The keys' surface-coloured core matches the overlay they sit on. */
-.tooltip {
-  --ro-key-core: var(--overlay-bgColor);
-}
-
 .tr-pin:focus {
   outline: none;
 }
 
 /* Narrow charts: in flow under the chart, a bordered box instead of a shadowed float. */
 .tr-pin.docked {
-  --ro-key-core: var(--bgColor-default);
+  --tr-pin-bg: var(--bgColor-default);
   position: relative;
   width: auto;
   max-width: none;
   margin-top: var(--base-size-12);
-  background: var(--bgColor-default);
+  background: var(--tr-pin-bg);
   border: var(--borderWidth-thin) solid var(--borderColor-default);
   border-radius: var(--borderRadius-medium);
   box-shadow: none;
@@ -124,16 +120,9 @@ a.tr-pin-link {
 
 /* ── Score card ────────────────────────────────────────────────────── */
 
-/* Wider than the Flagged traders card, and scrolls inside a short chart. */
-.tr-pin.wide {
+/* Wider than the Flagged traders card. */
+.tr-pin.wide:not(.docked) {
   width: 360px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.tr-pin.docked.wide {
-  width: auto;
-  max-height: none;
 }
 
 .tr-score {
@@ -187,33 +176,32 @@ a.tr-pin-link {
   width: var(--borderWidth-thick);
   margin-left: calc(-1 * var(--borderWidth-thin));
   background: var(--fgColor-default);
-  box-shadow: 0 0 0 var(--borderWidth-thick) var(--ro-key-core);
+  box-shadow: 0 0 0 var(--borderWidth-thick) var(--tr-pin-bg);
 }
 
-/* One row per question: label, its level probabilities as a stacked bar, and the likeliest level.
-   The rows share the columns (subgrid), so the bars line up. */
+/* A question and its likeliest answer on one line; under a scored one, how likely each answer is as one stacked bar. */
 .tr-qs {
-  display: grid;
-  grid-template-columns: max-content minmax(48px, 1fr) max-content;
-  column-gap: var(--base-size-12);
   border-top: var(--borderWidth-thin) solid var(--borderColor-muted);
 }
 
 .tr-q {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: subgrid;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
+  gap: 2px var(--base-size-12);
   padding: var(--base-size-4) 0;
+}
+
+/* Yes/no and choice answers, ruled: they count for nothing in the score. */
+.tr-q-line {
+  align-items: baseline;
   border-bottom: var(--borderWidth-thin) solid var(--borderColor-muted);
 }
 
-/* Yes/no and choice answers: label left, answer right, across the row. */
-.tr-q.tr-q-line {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--base-size-12);
+.tr-q:not(.tr-q-line) + .tr-q-line {
+  margin-top: var(--base-size-8);
+  border-top: var(--borderWidth-thin) solid var(--borderColor-muted);
 }
 
 .tr-q-label {
@@ -241,6 +229,7 @@ a.tr-pin-link {
 
 .tr-q-bar {
   display: flex;
+  flex: 0 0 100%;
   gap: var(--borderWidth-thin);
   height: 6px;
   background: var(--bgColor-neutral-muted);

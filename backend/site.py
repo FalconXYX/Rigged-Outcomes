@@ -16,6 +16,7 @@ against the page (export.card_problems) and refuses one that disagrees, so a car
 doesn't. The record's meta carries the fingerprint of the code that built the page (fingerprint(): PAGE_CODE's
 source); repair, which the daily run calls first (watchlist.steps.daily_begin), builds again every market saved
 under another fingerprint or none, or whose card disagrees with its page, so a deploy needs no migrate by hand.
+A market saved without a topic (watchlist.filters.topic; null is one that fits none) gets it there, from Polymarket.
 The index is built here and saved with compare-and-swap (expect the version read), read again and rebuilt when
 another save came first, so two adds never lose each other. Entries stay oldest added first; the originals carry
 added_at 1 to 7 (markets.json's order), so they come first.
@@ -45,6 +46,7 @@ import subprocess
 import sys
 import time
 
+from backend import outcomes
 from backend.contract import toronto_iso
 
 INDEX = "site:index.json"
@@ -56,10 +58,14 @@ PUBLIC_API = "https://rigged-outcomes-api.parthkj6.workers.dev"     # the Worker
 # What turns a market's record into its page and its card: export.py builds both; scrape_insiders.py holds the whale
 # set export.py plots and counts (whale_set, whale_threshold, winner_mask); add_market.py reads the record's CSVs
 # into the frames export.py gets (build, frame). The code that made those CSVs (the trade feed, cleandata.py, the
-# scoring) is left out: a rebuild reads the CSVs as saved and could not apply a change there anyway.
+# scoring) is left out: a rebuild reads the CSVs as saved and could not apply a change there anyway. So are the
+# score's words (rubric/wallet_rubric.toml, read by backend.rubric.store.page_part): a change of those alone shows on a
+# page the next time something else builds it again.
 PAGE_CODE = ("pipeline/export.py", "pipeline/scrape_insiders.py", "pipeline/add_market.py")
 REPAIR_NEED_S = 60      # repair starts a market only with this long left (read, built, saved: the largest, usiran,
                         # is 10 MB of CSVs, built in under a second on a Mac)
+TOPIC_S = 10            # the longest repair waits for Polymarket to give a market's topic, retries included
+NO_TOPIC = "it has no topic yet"
 
 
 class NameTaken(Exception):
@@ -150,7 +156,8 @@ def _upsert(entry):
 
 
 def added_entries(c):
-    """The entries ({name, slug, output, correct_outcome}) of the markets added before, from the market:* heads."""
+    """The entries ({name, slug, output, correct_outcome, topic}) of the markets added before, from the market:*
+    heads."""
     from watchlist import blobs
     return [h["meta"]["entry"] for h in blobs.heads(c, "market:")
             if isinstance(h.get("meta"), dict) and isinstance(h["meta"].get("entry"), dict)]
@@ -407,8 +414,8 @@ def to_repair(c, left=None):
     there are). A market is built again when it has no card or no page, when its card or its record names another
     version of its page than the live one, or when its card says what its page doesn't (export.card_problems, the
     page read from the database), these first; then when its record carries no fingerprint or another one than
-    fingerprint(). Oldest added first within each. A page is read only while left() (None: no limit) is at least
-    REPAIR_NEED_S."""
+    fingerprint(), or its entry no topic. Oldest added first within each. A page is read only while left() (None: no
+    limit) is at least REPAIR_NEED_S."""
     from pipeline import export
     from watchlist import blobs
     code = fingerprint()
@@ -440,23 +447,43 @@ def to_repair(c, left=None):
         elif meta.get("fingerprint") != code:
             old.append((h, f"saved by other code ({meta['fingerprint']})" if meta.get("fingerprint") else
                         "saved by code from before fingerprints"))
+        elif "topic" not in (meta.get("entry") or {}):
+            old.append((h, NO_TOPIC))
     return wrong + old, unread, len(heads)
+
+
+def _topic(slug):
+    """The market's topic by Polymarket's tags (watchlist.filters.topic), None when none fits or Polymarket no longer
+    has the market. Raises when Polymarket doesn't answer within TOPIC_S, so an outage leaves the repair its time."""
+    from pipeline import polymarket_api
+    from watchlist import filters
+    step = outcomes.DEADLINE.set(time.monotonic() + outcomes.clamp(TOPIC_S))
+    try:
+        return filters.topic(polymarket_api.fetch_market(slug))
+    except ValueError:                                      # polymarket_api.fetch_market: not on Gamma any more
+        return None
+    finally:
+        outcomes.DEADLINE.reset(step)
 
 
 def repair(c, now=None, by="vercel", left=None):
     """Build again what to_repair finds, in its order, each with _build_again, while left() (the seconds the caller
     still has; None: no limit) is at least REPAIR_NEED_S: a short step stops between two markets, and the next run
-    finds the rest the same way. Returns {"markets": how many, "rebuilt": [names], "failed": {name: why},
+    finds the rest the same way. An entry with no topic gets it first, asked of Polymarket once and saved with the
+    page. Once Polymarket doesn't answer, this run asks no more: the pages are built without, and the next run finds
+    those markets again. Returns {"markets": how many, "rebuilt": [names], "failed": {name: why},
     "left": [names left for want of time]}. A market that can't be built again keeps the card and page it had.
     Raises sync.ApiError when the API refuses the token or is down (the markets before it are served)."""
     from watchlist import blobs
     todo, unread, n = to_repair(c, left)
-    rebuilt, failed, waiting = [], {}, list(unread)
+    rebuilt, failed, waiting, asking = [], {}, list(unread), True
     for i, (h, why) in enumerate(todo):
         name = h["name"].split(":", 1)[1]
         if left is not None and left() < REPAIR_NEED_S:
             waiting += [x["name"].split(":", 1)[1] for x, _ in todo[i:]]
             break
+        if why == NO_TOPIC and not asking:
+            continue                                       # nothing else is wrong with it
         print(f"  {name}: {why}; building it again", flush=True)
         try:
             got, doc = blobs.get_json(c, h["name"])
@@ -466,7 +493,18 @@ def repair(c, now=None, by="vercel", left=None):
             continue
         if got is None:
             continue                                       # taken off the main page meanwhile
-        saved, note = _build_again(c, got, doc if isinstance(doc, dict) else {}, now, by)
+        doc = doc if isinstance(doc, dict) else {}
+        entry = doc.get("entry") or (got.get("meta") or {}).get("entry")
+        if asking and isinstance(entry, dict) and "topic" not in entry:
+            try:
+                doc["entry"] = dict(entry, topic=_topic(entry.get("slug")))
+            except Exception as e:                         # the page never waits for its topic
+                asking = False
+                print(f"  ! {name}: Polymarket did not give its topic ({type(e).__name__}: {str(e)[:160]}); the next "
+                      f"run asks again", flush=True)
+                if why == NO_TOPIC:
+                    continue
+        saved, note = _build_again(c, got, doc, now, by)
         if saved and note is None:
             rebuilt.append(name)
             print(f"  {name}: page, record and index entry saved", flush=True)

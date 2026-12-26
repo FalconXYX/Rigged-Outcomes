@@ -160,7 +160,7 @@ def _read(path, default=None):
 
 
 def _added_entries(c):
-    """The entries ({name, slug, output, correct_outcome}) of the markets added before, from the database's
+    """The entries ({name, slug, output, correct_outcome, topic}) of the markets added before, from the database's
     market:* heads. Raises ApiError."""
     from watchlist import blobs
     return [h["meta"]["entry"] for h in blobs.heads(c, ADDED_PREFIX)

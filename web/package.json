@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "a11y": "node scripts/a11y.mjs",
-    "test": "node --test test/retry.mjs test/motion.mjs test/hero.mjs"
+    "test": "node --test test/*.mjs"
   },
   "dependencies": {
     "@fontsource-variable/montserrat": "^5.3.0",

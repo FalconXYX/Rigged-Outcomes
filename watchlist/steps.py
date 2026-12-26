@@ -9,8 +9,9 @@ partial (its cursor), and the job is claimed again.
 
   daily.begin     the state pruned and saved; the run's work and time
                   (result daily:work); then the main page's markets built
-                  again where other code built their page or their card
-                  disagrees with it (backend.site.repair, within REPAIR_S)
+                  again where other code built their page, their card
+                  disagrees with it or they have no topic yet
+                  (backend.site.repair, within REPAIR_S)
   watch.check     each watched card's markets on Polymarket, once a day: one
                   that closed with a result goes to the main page
                   (POST /api/job/requests; the Worker starts its add run)
@@ -102,8 +103,8 @@ GATE_WAIT_MAX_S = {"open.read": 2 * 3600}
 GATE_LABEL = {"open.name": "Open now's names", "open.read": "Open now's step readings",
               "open.out": "Open now's \"already out\" checks"}
 # the most daily.begin spends building the main page's markets again (repair_pages): the lists start at most this
-# much later, and only on a day with pages to build again (a deploy that changed the page code); what is left waits
-# for the next run
+# much later, and only on a day with pages to build again (a deploy that changed the page code, a market with no topic
+# yet); what is left waits for the next run
 REPAIR_S = 150
 
 
@@ -682,8 +683,8 @@ def daily_begin(ctx):
 
 
 def repair_pages(ctx):
-    """The main page's markets built again where other code built their page, or their card disagrees with it
-    (backend.site.repair), for REPAIR_S of the step at most. Each market it could not build again is a line of the
+    """The main page's markets built again where other code built their page, their card disagrees with it or they
+    have no topic yet (backend.site.repair), for REPAIR_S of the step at most. Each market it could not build again is a line of the
     run's report; nothing here fails the step, so the lists never wait on it longer. Returns repair's answer (None
     when it failed)."""
     from backend import site

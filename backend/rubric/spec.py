@@ -123,7 +123,7 @@ def _num(v):
 
 
 def _join(items, word):
-    """"A", "A and B", "A, B and C" (word "and" or "or"), as the site joins lists (spectrum.ts andList, orList)."""
+    """"A", "A and B", "A, B and C" (word "and" or "or")."""
     items = list(items)
     return f"{', '.join(items[:-1])} {word} {items[-1]}" if len(items) > 1 else "".join(items)
 
@@ -141,8 +141,8 @@ def about_names(rubric):
     """{name: text} that [about]'s heading and text may cite as {name}, every one read from the rubric, so the
     paragraph follows the file: name, scale_min, scale_max; questions (the weighted questions' labels, heaviest
     first); per band band_<id> (its label), band_<id>_min, band_<id>_max; flagged (the flagged bands' labels,
-    "A or B"), flagged_min (only when the flagged bands run to the top, as the site gives a range: spectrum.ts
-    flaggedBands); per tier tier_<id>_floor, tier_<id>_ceiling, tier_<id>_band (the band its floor is in),
+    "A or B"), flagged_min (only when the flagged bands run to the top, as the site's finding counts from it:
+    spectrum.ts flaggedFrom); per tier tier_<id>_floor, tier_<id>_ceiling, tier_<id>_band (the band its floor is in),
     tier_<id>_lead (its heaviest question), tier_<id>_<fact>_min / _max (its facts' bounds); and the fact
     definitions (wallet_facts.DEFINITIONS)."""
     scale = rubric.get("scale")

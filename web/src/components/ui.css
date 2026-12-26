@@ -1,93 +1,4 @@
-/* ── Stat strip ────────────────────────────────────────────────────── */
-
-/* One ruled row of cells: hairlines drawn by the gap over a border-coloured background. 2 columns on phones
-   (an odd last cell spans the row), --cols (default 5) from 768px. */
-.stat-strip {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--borderWidth-thin);
-  background: var(--borderColor-default);
-  border: var(--borderWidth-thin) solid var(--borderColor-default);
-  border-radius: var(--borderRadius-medium);
-  overflow: clip;
-}
-
-.stat-strip > :last-child:nth-child(odd) {
-  grid-column: 1 / -1;
-}
-
-@media (min-width: 768px) {
-  .stat-strip {
-    grid-template-columns: repeat(var(--cols, 5), minmax(0, 1fr));
-  }
-  .stat-strip > :last-child:nth-child(odd) {
-    grid-column: auto;
-  }
-}
-
-.stat {
-  position: relative;
-  background: var(--bgColor-default);
-  padding: var(--base-size-8) var(--base-size-12);
-  min-width: 0;
-}
-
-/* Labels wrap rather than cut (a11y #1); the key sits on the first line. */
-.stat-label {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--base-size-8);
-  min-width: 0;
-  font-size: var(--text-body-size-small);
-  font-weight: 500;
-  line-height: var(--text-body-lineHeight-small);
-  color: var(--fgColor-muted);
-}
-
-.stat-key {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  height: 1lh;
-}
-
-.stat-key .key-dot {
-  vertical-align: baseline;
-}
-
-.stat-label-text {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-/* Optional 12px line icon before the label, drawn in the key. */
-.stat-icon {
-  color: var(--key, var(--fgColor-muted));
-}
-
-.stat-icon svg {
-  display: block;
-  width: 12px;
-  height: 12px;
-}
-
-.stat-value {
-  margin-top: var(--base-size-4);
-  font-size: var(--text-title-size-medium);
-  font-weight: 500;
-  line-height: var(--text-title-lineHeight-medium);
-  font-variant-numeric: tabular-nums;
-  color: var(--fgColor-default);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.stat.emph .stat-value {
-  font-weight: 600;
-}
-
-/* ── Segmented, Switch, Select (Primer) ────────────────────────────── */
+/* ── Segmented, Select (Primer) ────────────────────────────────────── */
 
 /* Forced colours would drop the selected segment's ::before knob, so the control keeps its own colours (a11y #38). */
 @media (forced-colors: active) {
@@ -100,154 +11,582 @@
   white-space: nowrap;
 }
 
-.ro-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--base-size-8);
-  white-space: nowrap;
-}
-
-.ro-switch-label {
-  font-size: var(--text-body-size-small);
-  font-weight: 500;
-  line-height: var(--text-body-lineHeight-small);
-  color: var(--fgColor-muted);
-  cursor: pointer;
-  user-select: none;
-}
-
 .ro-select {
   display: inline-flex;
   min-width: 0;
 }
 
-/* ── Key button ────────────────────────────────────────────────────── */
+/* ── Buttons ───────────────────────────────────────────────────────── */
 
-/* A default Primer button in its card's key (--key-ink, --key-fill; the accent when unset): outlined on the
-   page at rest, filled on hover, press and while open. Disabled keeps Primer's grey (its own tokens). */
+/* Classes for a Primer Button or IconButton. .ro-btn is the small one of every page: neutral and bordered at rest.
+   .ro-btn-key is outlined in blue; with both, a sort or filter is in use. Each is filled under the pointer, on a press
+   and while its pop-up is open. Disabled keeps Primer's grey. */
+.ro-btn,
 .ro-btn-key {
-  --button-default-fgColor-rest: var(--key-ink, var(--fgColor-accent));
+  --button-default-bgColor-hover: var(--button-default-bgColor-rest);
+  --button-default-borderColor-hover: var(--button-default-borderColor-rest);
+  --button-default-bgColor-active: var(--button-default-bgColor-rest);
+  --button-default-borderColor-active: var(--button-default-borderColor-rest);
+}
+
+.ro-btn-key {
+  --button-default-fgColor-rest: var(--fgColor-accent);
   --button-default-bgColor-rest: var(--bgColor-default);
-  --button-default-borderColor-rest: var(--key-ink, var(--fgColor-accent));
-  --button-default-bgColor-hover: var(--key-fill, var(--bgColor-accent-emphasis));
-  --button-default-borderColor-hover: var(--key-fill, var(--bgColor-accent-emphasis));
-  --button-default-bgColor-active: var(--key-fill, var(--bgColor-accent-emphasis));
-  --button-default-borderColor-active: var(--key-fill, var(--bgColor-accent-emphasis));
+  --button-default-borderColor-rest: var(--fgColor-accent);
 }
 
-.ro-btn-key:is(:hover, :active, [aria-expanded="true"]) {
+:is(.ro-btn, .ro-btn-key):is(:active, [aria-expanded="true"]) {
   --button-default-fgColor-rest: var(--fgColor-onEmphasis);
+  --button-default-bgColor-rest: var(--bgColor-accent-emphasis);
+  --button-default-borderColor-rest: var(--bgColor-accent-emphasis);
+  --buttonCounter-default-bgColor-rest: var(--buttonCounter-primary-bgColor-rest);
 }
 
-.ro-btn-key :is([data-component="leadingVisual"], [data-component="trailingVisual"]) {
+/* a finger leaves no fill behind */
+@media (hover: hover) {
+  :is(.ro-btn, .ro-btn-key):hover {
+    --button-default-fgColor-rest: var(--fgColor-onEmphasis);
+    --button-default-bgColor-rest: var(--bgColor-accent-emphasis);
+    --button-default-borderColor-rest: var(--bgColor-accent-emphasis);
+    --buttonCounter-default-bgColor-rest: var(--buttonCounter-primary-bgColor-rest);
+  }
+}
+
+:is(.ro-btn, .ro-btn-key) :is([data-component="leadingVisual"], [data-component="trailingVisual"], [data-component="ButtonCounter"]) {
   color: inherit;
 }
 
-/* Primer's ring sits on the border, the same hue as a keyed one: this one sits outside it. (0,2,1) beats
+/* a small icon alone is in ink, like the words it stands for; a large one (▶) turns from grey only when filled */
+.ro-btn[data-component="IconButton"]:is([data-size="small"], :hover, :active, [aria-expanded="true"]) {
+  color: var(--button-default-fgColor-rest);
+}
+
+/* Primer's ring sits on the border, the same hue as a filled one: this one sits outside it. (0,2,1) beats
    Primer's (0,2,0) in any load order. */
-:is(button, a).ro-btn-key:focus-visible {
+:is(button, a):is(.ro-btn, .ro-btn-key):focus-visible {
   outline-offset: 2px;
 }
 
-/* ── Toolbar (sort / filter behind one button) ─────────────────────── */
-
-/* The bar collapses as one box (.ro-expand); its padding and rule sit on the inner box so it closes to zero. */
-.toolbar-bar {
-  grid-column: 1 / -1;
+/* A word without a border ("Details", "Stop watching", "Use replay time") says by its colour that it can be pressed. */
+.app [data-component="Button"][data-variant="invisible"] {
+  --button-default-fgColor-rest: var(--fgColor-accent);
+  --button-invisible-iconColor-rest: var(--fgColor-accent);
+  --button-invisible-iconColor-hover: var(--fgColor-accent);
 }
 
-.toolbar-inner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--base-size-12) var(--base-size-16);
-  padding: var(--base-size-12) var(--base-size-16);
-  border: var(--borderWidth-thin) solid var(--borderColor-muted);
-  border-radius: var(--borderRadius-medium);
-  background: var(--bgColor-muted);
-}
+/* ── Key: one joined strip ─────────────────────────────────────────── */
 
-.toolbar-group {
-  display: flex;
-  align-items: center;
-  gap: var(--base-size-8);
-  min-width: 0;
-}
-
-.toolbar-label {
-  font-size: var(--text-body-size-small);
-  font-weight: 500;
-  line-height: var(--text-body-lineHeight-small);
-  color: var(--fgColor-muted);
-}
-
-.toolbar-clear {
-  margin-left: auto;
-}
-
-/* ── Legend ────────────────────────────────────────────────────────── */
-
-.legend {
-  list-style: none;
+.ro-key {
+  display: inline-flex;
+  flex: none;
+  height: var(--control-small-size);
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--base-size-4);
+  list-style: none;
+  border: var(--borderWidth-thin) solid var(--button-default-borderColor-rest);
+  border-radius: var(--borderRadius-medium);
+  background: var(--button-default-bgColor-rest);
 }
 
-.legend-item {
+.ro-key li {
+  display: flex;
+}
+
+.ro-key li + li {
+  border-left: var(--borderWidth-thin) solid var(--button-default-borderColor-rest);
+}
+
+.ro-key-btn {
   display: inline-flex;
   align-items: center;
   gap: var(--base-size-8);
-  padding: 0 var(--base-size-8);
-  border: var(--borderWidth-thin) solid transparent;
-  border-radius: var(--borderRadius-medium);
+  padding: 0 var(--base-size-12);
+  border: 0;
   background: transparent;
-  font-size: var(--text-body-size-small);
-  font-weight: 500;
-  line-height: var(--text-body-lineHeight-small);
-  color: var(--fgColor-muted);
+  font: var(--text-body-shorthand-small);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-default);
+  white-space: nowrap;
+  cursor: pointer;
+  transition-property: background-color, box-shadow, color;
+  transition-duration: var(--ro-duration-hover);
+  transition-timing-function: var(--motion-easing-hover);
+  -webkit-tap-highlight-color: transparent;
 }
 
-/* Toggle: chart chrome with a hairline; the coloured mark carries identity. */
-button.legend-item {
-  min-height: var(--base-size-24);
+.ro-key-btn > * {
+  transition: scale var(--ro-duration-press) var(--motion-easing-hover);
+}
+
+.ro-key-btn:active:not([aria-disabled="true"]) > * {
+  scale: var(--ro-press-scale);
+}
+
+.ro-key li:first-child .ro-key-btn {
+  border-radius: calc(var(--borderRadius-medium) - var(--borderWidth-thin)) 0 0 calc(var(--borderRadius-medium) - var(--borderWidth-thin));
+}
+
+.ro-key li:last-child .ro-key-btn {
+  border-radius: 0 calc(var(--borderRadius-medium) - var(--borderWidth-thin)) calc(var(--borderRadius-medium) - var(--borderWidth-thin)) 0;
+}
+
+@media (hover: hover) {
+  .ro-key-btn:hover {
+    background: var(--button-default-bgColor-active);
+  }
+  /* pointed at, a series has its colour along its key's foot */
+  .ro-key .ro-key-btn:hover:not([aria-pressed="false"]) {
+    box-shadow: inset 0 calc(-1 * var(--borderWidth-thick)) 0 var(--key);
+  }
+}
+
+.ro-key-btn:focus-visible {
+  outline-offset: -2px;
+}
+
+.ro-key-btn svg {
+  flex: none;
+  transition: opacity var(--ro-duration-hover) var(--motion-easing-hover);
+}
+
+.ro-key-count {
+  color: var(--fgColor-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ro-key-also {
+  display: inline-flex;
+  align-items: center;
+  gap: inherit;
+}
+
+/* two marks of one thing overlap by 4 px */
+.ro-key-also svg + svg {
+  margin-left: calc(-1 * var(--base-size-12));
+}
+
+/* hidden: struck name, mark at 35% */
+.ro-key-btn[aria-pressed="false"] {
+  color: var(--fgColor-muted);
+  text-decoration: line-through;
+}
+
+.ro-key-btn[aria-pressed="false"] svg {
+  opacity: 0.35;
+}
+
+/* home's: 40 px cells, 20 px marks */
+.ro-key-large {
+  height: var(--control-large-size);
+}
+
+.ro-key-large .ro-key-btn {
+  padding: 0 var(--base-size-16);
+  font-size: var(--text-body-size-medium);
+}
+
+.ro-key-large svg {
+  width: auto;
+  height: var(--base-size-20);
+}
+
+/* The strip takes a row of its own, and more when the names need them, so none is cut. The cells fill each row; the
+   lines between rows are the cells' own. */
+@media (max-width: 767.98px) {
+  .ro-key-rest {
+    display: none;
+  }
+
+  .ro-key {
+    display: flex;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    height: auto;
+    overflow: hidden;
+  }
+
+  .ro-key li {
+    flex: 1 0 auto;
+    height: var(--control-small-size);
+    margin: 0 0 -1px -1px;
+    border: 0 solid var(--button-default-borderColor-rest);
+    border-width: 0 0 var(--borderWidth-thin) var(--borderWidth-thin);
+  }
+
+  .ro-key .ro-key-btn {
+    flex: 1;
+    justify-content: center;
+    gap: var(--base-size-4);
+    padding: 0 var(--base-size-8);
+    border-radius: 0;
+  }
+
+  .ro-key-also svg + svg {
+    margin-left: calc(-1 * var(--base-size-8));
+  }
+
+  .ro-key-large li {
+    height: calc(var(--control-large-size) - var(--borderWidth-thin));
+  }
+
+  .ro-key-large .ro-key-btn {
+    gap: var(--base-size-6);
+    font-size: var(--text-body-size-small);
+  }
+
+  .ro-key-large svg {
+    max-width: var(--base-size-24);
+    height: var(--base-size-16);
+  }
+}
+
+/* ── Toolbar: one row of 28 px controls, what doesn't fit takes the next ── */
+
+.ro-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--base-size-16);
+  min-height: var(--control-small-size);
+}
+
+/* its buttons, at the right edge */
+.ro-toolbar-end {
+  display: inline-flex;
+  gap: var(--base-size-8);
+  margin-left: auto;
+}
+
+/* ── Pop-up (its motion is in motion.css) ──────────────────────────── */
+
+.ro-popup-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+/* under the sticky header, over everything else on the page */
+.ro-popup {
+  position: absolute;
+  top: calc(100% + var(--base-size-4));
+  right: calc(-1 * var(--ro-popup-shift, 0px));
+  z-index: calc(var(--zIndex-sticky) - 1);
+  width: 320px;
+  border: var(--borderWidth-thin) solid var(--look-pop-edge);
+  border-radius: var(--borderRadius-medium);
+  background: var(--overlay-bgColor);
+  box-shadow: var(--shadow-floating-medium);
+  color: var(--fgColor-default);
+  font: var(--text-body-shorthand-medium);
+  white-space: normal;
+  cursor: auto;
+  transform-origin: calc(100% - var(--ro-popup-from, var(--base-size-32))) calc(-1 * var(--base-size-16));
+}
+
+.ro-popup.is-wide {
+  width: 480px;
+}
+
+/* Primer's own boxes have the same corners: Add a market, and the tabs' More on a narrow phone */
+.app :is(.ro-overlay, [data-component="ActionMenu.Overlay"]) {
+  border-radius: var(--borderRadius-medium);
+}
+
+.ro-popup:focus {
+  outline: none;
+}
+
+.ro-popup-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--control-xlarge-size);
+  padding: 0 var(--base-size-8) 0 var(--base-size-16);
+  border-radius: inherit;
+  background: inherit;
+}
+
+.ro-popup-head h2 {
+  font: var(--text-title-shorthand-small);
+}
+
+/* a name at the left, its control at the right */
+.ro-popup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--base-size-16);
+  min-height: var(--control-large-size);
+  padding-inline: var(--base-size-16);
+}
+
+.ro-popup-row:last-child {
+  margin-bottom: var(--base-size-8);
+}
+
+/* a switch shows its own state, so its On and Off go */
+.ro-popup-row [class*="StatusText"] {
+  display: none;
+}
+
+@media (max-width: 767.98px) {
+  .ro-popup,
+  .ro-popup.is-wide {
+    position: fixed;
+    inset: auto 0 var(--ro-keyboard-inset, 0px);
+    width: auto;
+    max-height: min(60dvh, calc(100dvh - var(--ro-header-h) - var(--ro-keyboard-inset, 0px)));
+    padding-bottom: env(safe-area-inset-bottom);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-width: var(--borderWidth-thin) 0 0;
+    border-radius: var(--borderRadius-medium) var(--borderRadius-medium) 0 0;
+  }
+
+  .ro-popup-row {
+    min-height: var(--control-minTarget-coarse);
+  }
+}
+
+/* iOS sends a click only from what looks clickable: with this, a tap beside the box closes it */
+@media (hover: none) {
+  body:has(.ro-popup:not(.is-closing)) {
+    cursor: pointer;
+  }
+}
+
+/* ── ⓘ, and the terms behind it ────────────────────────────────────── */
+
+.ro-info {
+  display: inline-flex;
+  padding: var(--base-size-4);
+  margin: calc(-1 * var(--base-size-4)) 0 calc(-1 * var(--base-size-4)) var(--base-size-4);
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--fgColor-muted);
+  vertical-align: middle;
   cursor: pointer;
-  transition-property: color, background-color, border-color;
+  transition-property: color, background-color;
   transition-duration: var(--ro-duration-hover);
   transition-timing-function: var(--motion-easing-hover);
 }
 
-button.legend-item.keyed {
-  border-color: var(--borderColor-default);
-  color: var(--fgColor-default);
+.ro-info[aria-expanded="true"] {
+  background: var(--bgColor-accent-emphasis);
+  color: var(--fgColor-onEmphasis);
 }
 
-button.legend-item:hover,
-button.legend-item.keyed:hover {
-  border-color: var(--borderColor-emphasis);
-  background: var(--bgColor-muted);
+@media (hover: hover) {
+  .ro-info:hover {
+    background: var(--bgColor-accent-emphasis);
+    color: var(--fgColor-onEmphasis);
+  }
 }
 
-/* Off: struck label, mark at 35%; the hairline stays so the row keeps its shape. */
-.legend-item.off,
-button.legend-item.keyed.off {
+.ro-defs {
+  margin: 0;
+  padding: 0 var(--base-size-16) var(--base-size-16);
+  font: var(--text-body-shorthand-small);
+}
+
+.ro-defs dt {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-4);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.ro-defs dd {
+  margin: 0 0 var(--base-size-8);
   color: var(--fgColor-muted);
-  text-decoration: line-through;
-  text-decoration-thickness: var(--borderWidth-thin);
 }
 
-.legend-item svg {
-  transition: opacity var(--ro-duration-hover) var(--motion-easing-hover);
+/* level with the term beside its icon */
+.ro-defs dt:has(svg) + dd {
+  margin-left: var(--base-size-20);
 }
 
-.legend-item.off svg {
-  opacity: 0.35;
+.ro-defs dd:last-child {
+  margin-bottom: 0;
 }
 
-.legend-key {
-  flex: none;
+/* ── The finding ───────────────────────────────────────────────────── */
+
+.ro-finding {
+  padding-block: 2px; /* a 28 px row of the toolbar, also where the key takes the next one */
+  font: var(--text-body-shorthand-large);
+}
+
+.ro-finding b {
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.ro-finding .who {
+  vertical-align: -4px;
+}
+
+.ro-finding-end {
+  white-space: nowrap;
+}
+
+/* level with the sentence's other icons */
+.ro-finding .ro-popup-anchor {
+  vertical-align: -2px;
+}
+
+/* a step smaller, so the sentence keeps its two lines with the icons in it */
+@media (max-width: 767.98px) {
+  .ro-finding {
+    padding-block: 0;
+    font: var(--text-body-shorthand-medium);
+    line-height: var(--base-size-24);
+  }
+
+  .ro-finding .who {
+    vertical-align: -5px;
+  }
+
+  .ro-finding .ro-popup-anchor {
+    vertical-align: -3px;
+  }
+}
+
+/* ── Stats list: 28 px rows, label left, value right ───────────────── */
+
+.ro-stats-head {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-8);
+  min-height: var(--control-small-size);
+}
+
+.ro-stats-head h3 {
+  font: var(--text-body-shorthand-medium);
+  font-weight: var(--base-text-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.ro-stats dl {
+  margin: 0;
+}
+
+.ro-stats dl > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--base-size-16);
+  height: var(--control-small-size);
+  border-top: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.ro-stats dt {
+  font: var(--text-body-shorthand-small);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-muted);
+}
+
+.ro-stats dd {
+  margin: 0;
+  font: var(--text-body-shorthand-medium);
+  font-weight: var(--base-text-weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Explainer: one closed 48 px row at the foot of a view ─────────── */
+
+.ro-explainer {
+  border-top: var(--borderWidth-thin) solid var(--borderColor-default);
+}
+
+.ro-explainer > :is(h2, h3) {
+  font: var(--text-body-shorthand-medium);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.ro-explainer > :is(h2, h3) button {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-8);
+  width: 100%;
+  height: var(--control-xlarge-size);
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .ro-explainer > :is(h2, h3) button:hover {
+    color: var(--fgColor-accent);
+  }
+}
+
+.ro-explainer-chevron {
+  color: var(--fgColor-muted);
+  transition: rotate var(--ro-duration-expand) var(--motion-easing-move);
+}
+
+[aria-expanded="true"] > .ro-explainer-chevron {
+  rotate: 90deg;
+}
+
+/* what it holds lines up with its title */
+@media (min-width: 768px) {
+  .ro-explainer-body {
+    padding-left: var(--base-size-24);
+  }
+}
+
+/* ── Cards that step back (useLitCard) ─────────────────────────────── */
+
+[data-card] {
+  transition:
+    opacity var(--ro-duration-close) var(--motion-easing-hover) var(--ro-delay-dim),
+    border-color var(--ro-duration-hover) var(--motion-easing-hover),
+    background-color var(--ro-duration-hover) var(--motion-easing-hover);
+}
+
+/* What you point at or focus stays, the other cards of its list step back; an open one never does. */
+[data-cardlist="lit"] [data-card]:not([data-lit], [data-open], :has(:focus-visible)),
+[data-cardlist]:has([data-card] :focus-visible) [data-card]:not(:hover, [data-open], :has(:focus-visible)) {
+  opacity: var(--ro-dim-opacity);
+  transition-delay: 0s;
+}
+
+.card[data-card]:has(:focus-visible) {
+  border-color: var(--borderColor-emphasis);
+}
+
+.ro-card-title {
+  transition: color var(--ro-duration-hover) var(--motion-easing-hover);
+}
+
+/* on a control of the card's own, only that control answers */
+@media (hover: hover) {
+  .card[data-card]:hover {
+    border-color: var(--borderColor-emphasis);
+  }
+
+  [data-card]:hover:not(:has(:is(a, button):not(.ro-card-title):hover)) .ro-card-title {
+    color: var(--fgColor-accent);
+  }
+}
+
+.ro-card-title:focus-visible {
+  color: var(--fgColor-accent);
+}
+
+/* ── The bar under the current tab ─────────────────────────────────── */
+
+.ro-underline {
+  position: absolute;
+  bottom: 0;
+  height: var(--borderWidth-thick);
+  background: var(--underlineNav-borderColor-active);
 }
 
 /* ── Tooltip ───────────────────────────────────────────────────────── */
@@ -276,11 +615,6 @@ button.legend-item.keyed.off {
 
 .tooltip.show {
   opacity: 1;
-}
-
-/* Optional 2px top border in the hovered series (the accent prop sets --tip-accent). */
-.tooltip.has-accent {
-  border-top: 2px solid var(--tip-accent);
 }
 
 .tooltip .tip-title {
@@ -319,19 +653,60 @@ button.legend-item.keyed.off {
   width: 16px;
 }
 
-/* ── The three icons (who.tsx) ───────────────────────────────────── */
+/* "⌘ + scroll to zoom", over a chart's plot */
+.ro-zoom-hint {
+  position: absolute;
+  top: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--ro-duration-open) var(--motion-easing-enter);
+}
+
+.ro-zoom-hint.show {
+  opacity: 1;
+}
+
+.ro-zoom-hint span {
+  padding: var(--base-size-8) var(--base-size-16);
+  border-radius: var(--borderRadius-medium);
+  background: var(--bgColor-inverse);
+  color: var(--fgColor-onInverse);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+/* ── The three icons (who.tsx) ─────────────────────────────────────── */
 
 .who {
   flex: none;
   vertical-align: -3px;
 }
 
-.who.is-whale {
+.who.is-whale circle {
+  fill: var(--look-2);
+}
+
+.who.is-spy circle {
+  fill: var(--look-5);
+}
+
+.who.is-person circle {
+  fill: var(--look-person-disc);
+  stroke: var(--look-person-edge);
+  stroke-width: 1.2;
+}
+
+.who-whale {
   fill: var(--look-on-yellow);
 }
 
-.who.is-whale circle {
-  fill: var(--look-2);
+.who-spy {
+  fill: var(--look-on-red);
+}
+
+.who-person {
+  fill: var(--look-person);
 }
 
 .who-sea {
@@ -341,22 +716,100 @@ button.legend-item.keyed.off {
   stroke-linecap: round;
 }
 
-.who.is-spy {
-  fill: var(--look-on-red);
+:is(.who-whale, .who-spy, .who-person) {
+  pointer-events: none;
 }
 
-.who.is-spy circle {
+/* ── Dots, on every chart: solid, with a thin edge in a deeper step of their own colour, and no icon inside ── */
+
+.look-crowd {
+  fill: var(--look-crowd);
+}
+
+/* What lies under a dot, in one group with it: a gap to its neighbours, or a highlighted user's ring. */
+.look-halo {
+  fill: var(--bgColor-default);
+  stroke: none;
+}
+
+.look-ring {
+  fill: var(--bgColor-default);
+  stroke: var(--fgColor-default);
+  stroke-width: 1.5;
+}
+
+/* a dot that stands for the bets, beside an axis */
+.look-dot {
+  fill: var(--look-2);
+  stroke: var(--look-edge-2);
+}
+
+/* These outweigh a chart's own rules in any load order: (0,2,1) and (0,1,1) with the element's name. */
+
+/* a bet, by how many flags its account has */
+g:is(.tl-dot, .mt-dot):is(.f0, .f1, .f2) {
+  fill-opacity: 1;
+  stroke: none;
+  stroke-width: 1;
+}
+
+g:is(.tl-dot, .mt-dot).f0 {
+  fill: var(--look-2);
+  stroke: var(--look-edge-2);
+}
+
+g:is(.tl-dot, .mt-dot).f1 {
+  fill: var(--look-flag);
+}
+
+g:is(.tl-dot, .mt-dot).f2 {
   fill: var(--look-5);
 }
 
-.who.is-person {
-  fill: var(--look-person);
+/* a whale on the constellations and the score strip: its group sets the fill, its category or band (data-g) the edge */
+g[data-g] .dot {
+  fill-opacity: 1;
+  stroke: none;
+  stroke-width: 1;
 }
 
-.who.is-person circle {
-  fill: var(--look-person-disc);
-  stroke: var(--look-person-edge);
-  stroke-width: 1.2;
+g[data-g="typical"] .dot {
+  stroke: var(--look-edge-1);
+}
+
+g:is([data-g="normal"], [data-g="notable"]) .dot {
+  stroke: var(--look-edge-2);
+}
+
+g[data-g="unusual"] .dot {
+  stroke: var(--look-edge-3);
+}
+
+/* the ring on the one you point at or pin, in the colour of things you can press */
+circle:is(.mt-ring, .tl-ring, .focus-ring) {
+  fill: none;
+  stroke: var(--fgColor-accent);
+  stroke-width: 2;
+  opacity: 1;
+}
+
+/* ── How a market resolved ─────────────────────────────────────────── */
+
+.resolved {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--base-size-4);
+  white-space: nowrap;
+}
+
+.resolved b {
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-default);
+}
+
+.resolved svg {
+  flex: none;
+  color: var(--fgColor-default);
 }
 
 /* ── Errors ──────────────────────────────────────────────────────── */

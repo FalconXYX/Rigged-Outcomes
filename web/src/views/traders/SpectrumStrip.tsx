@@ -1,30 +1,32 @@
 import * as d3 from "d3";
 import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import type { RubricDisplay, TradersData } from "../../types";
-import { Tooltip } from "../../components/ui";
+import { KeyButton, Tooltip } from "../../components/ui";
 import { fmtInt, fmtUSDCompact, plural } from "../../lib/format";
-import { cssVar } from "../../lib/motion";
 import { useSize } from "../../lib/useSize";
 import { groupOf, type Focus, type Grouping, type Pin } from "./groups";
-import { font, textWidth, useFontVersion } from "./paint";
 import { bandColor, layoutSpectrum, scoreX } from "./spectrum";
+import { GroupKey, WalletTipBody } from "./ScoreCard";
 import "./spectrum.css";
-import { WalletTipBody } from "./ScoreCard";
 
 /**
  * The insider-score spectrum: every scored whale on one 0–100 axis (a
- * beeswarm, area ∝ position, colour = band), the bands as a rail under it,
- * each band named with its whale count and stake. Hover and keyboard focus
- * light the wallet in the other two charts; a click pins its card on the
- * constellation.
+ * beeswarm, area ∝ position, colour = band) and the bands as a rail under it.
+ * With a `height`, each band's name, count and stake stand between its two
+ * numbers of the scale and are the key: point to light a band, click to hide it.
+ * Hover and keyboard focus light the wallet in the other two charts; a click
+ * pins its card on the constellation.
  */
 
 const HIT = 18;
 const R_MIN = 2.5;
 const R_MAX = 11;
 const RAIL = 6;
-/** Below this radius a dot is too small for the top band's surface core (it would read as a ring). */
-const CORE_MIN_R = 3.5;
+/** Air over the highest dot, and between the lowest ones and the rail. */
+const TOP = 6;
+const GAP = 4;
+/** The row under the rail that holds the numbers and the names; the numbers alone take less. */
+const NAMES = 28;
 
 interface Props {
   data: TradersData;
@@ -38,38 +40,23 @@ interface Props {
   onPin: (p: Pin | null) => void;
   restRows: Map<string, Set<number>>;
   walletRows: Map<string, number[]>;
+  /** Each row's id for the tab change (views/travel.ts). */
+  keys: string[];
+  /** Tallest the strip may be (px), its band names included; without one it has no names and a swarm of up to 150. */
+  height?: number;
+  onToggle: (id: string) => void;
+  onPoint: (id: string | null) => void;
 }
 
-/** Greedy word wrap into lines no wider than maxW; null when a single word is wider. */
-function wrap(text: string, f: string, maxW: number): string[] | null {
-  const words = text.split(/\s+/).filter(Boolean);
-  const lines: string[] = [];
-  let cur = "";
-  for (const w of words) {
-    const next = cur ? `${cur} ${w}` : w;
-    if (textWidth(next, f) <= maxW) cur = next;
-    else {
-      if (!cur || textWidth(w, f) > maxW) return null;
-      lines.push(cur);
-      cur = w;
-    }
-  }
-  if (cur) lines.push(cur);
-  return lines;
-}
-
-export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, onLeave, pin, onPin, restRows, walletRows }: Props) {
+export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, onLeave, pin, onPin, restRows, walletRows, keys, height, onToggle, onPoint }: Props) {
   const [wrapRef, { width: W }] = useSize<HTMLDivElement>();
   const svgRef = useRef<SVGSVGElement>(null);
   const lastIdx = useRef(0);
   const kbIdx = useRef(-1);
   const [svgFocused, setSvgFocused] = useState(false);
-  const fontVersion = useFontVersion();
-  // Chart text size (--ro-chart-text); spectrum.css paints it, the label layout measures with it.
-  const FS = useMemo(() => parseFloat(cssVar("--ro-chart-text")) || 12, []);
 
-  const narrow = W < 560;
-  const swarmMax = narrow ? 150 : 180;
+  const names = height !== undefined;
+  const swarmMax = names ? height - TOP - GAP - RAIL - NAMES : 150;
   const pad = R_MAX + 2;
   const [lo, hi] = rubric.scale;
 
@@ -78,56 +65,20 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
     [rubric, data, W, pad, swarmMax],
   );
 
-  /** Whale count and stake per band (hidden bands included: the axis always shows the whole scale). */
-  const totals = useMemo(() => {
-    const out = new Map<string, { count: number; stake: number }>(rubric.bands.map((b) => [b.id, { count: 0, stake: 0 }]));
-    data.traders.forEach((tr, row) => {
-      const slot = out.get(groupOf(grouping, row).id);
-      if (!slot) return;
-      slot.count += 1;
-      slot.stake += tr.position;
+  const bands = useMemo(() => {
+    const by = d3.group(data.traders.keys(), (row) => groupOf(grouping, row).id);
+    return rubric.bands.map((band) => {
+      const rows = by.get(band.id) ?? [];
+      return { band, x0: scoreX(rubric, band.min, W, pad), x1: scoreX(rubric, band.max, W, pad), n: rows.length, stake: d3.sum(rows, (row) => data.traders[row].position) };
     });
-    return out;
-  }, [rubric, data, grouping]);
+  }, [rubric, data, grouping, W, pad]);
+  const filled = bands.filter((b) => b.n).map((b) => b.band);
 
-  /**
-   * Band labels under the rail: the name (wrapped to fit the band) over
-   * "count · stake". One form for every band: when one name does not fit, no
-   * band is labelled (the legend above names each band with its count), and
-   * the stake is dropped before the count.
-   */
-  const bandLabels = useMemo(() => {
-    void fontVersion;
-    if (W <= 0) return { items: [], lines: 0 };
-    const fName = font(600, FS);
-    const fMeta = font(500, FS);
-    const base = rubric.bands.map((b) => {
-      const x0 = scoreX(rubric, b.min, W, pad);
-      const x1 = scoreX(rubric, b.max, W, pad);
-      const t = totals.get(b.id) ?? { count: 0, stake: 0 };
-      return { band: b, x0, x1, cx: (x0 + x1) / 2, maxW: Math.max(0, x1 - x0 - 6), t };
-    });
-    const names = base.map((it) => wrap(it.band.label, fName, it.maxW));
-    const showNames = names.every((n) => n !== null);
-    const fullFits = base.every((it) => textWidth(`${fmtInt(it.t.count)} · ${fmtUSDCompact(it.t.stake)}`, fMeta) <= it.maxW);
-    const countFits = base.every((it) => textWidth(fmtInt(it.t.count), fMeta) <= it.maxW);
-    const items = base.map((it, i) => ({
-      ...it,
-      name: showNames ? names[i] : null,
-      meta: !showNames ? null : fullFits ? `${fmtInt(it.t.count)} · ${fmtUSDCompact(it.t.stake)}` : countFits ? fmtInt(it.t.count) : null,
-    }));
-    const lines = showNames ? Math.max(0, ...names.map((n) => n?.length ?? 0)) : 0;
-    return { items, lines };
-  }, [rubric, totals, W, pad, fontVersion, FS]);
-
-  const top = 6;
   const swarmH = Math.ceil(Math.max(R_MAX * 2, swarm?.height ?? 0));
-  const base = top + swarmH; // the baseline the dots rest on
-  const railY = base + 4;
-  const tickY = railY + RAIL + 13;
-  const nameY = tickY + 18;
-  const metaY = nameY + bandLabels.lines * (FS * 1.25) + 2;
-  const H = Math.ceil(bandLabels.lines > 0 ? metaY + FS + 6 : tickY + 6);
+  const base = TOP + swarmH; // the baseline the dots rest on
+  const railY = base + GAP;
+  const tickY = railY + RAIL + (names ? NAMES / 2 + 4 : 13);
+  const H = names ? railY + RAIL + NAMES : tickY + 6;
 
   const dots = useMemo(
     () =>
@@ -160,10 +111,10 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
     [delaunay, visible],
   );
 
-  /** The band under a point of the rail / label area (for band hover). */
+  /** The band with whales under a point of the rail (for band hover). */
   const bandAt = (px: number, py: number) => {
     if (py < base) return null;
-    return bandLabels.items.find((it) => px >= it.x0 && px < it.x1) ?? null;
+    return bands.find((it) => it.n && px >= it.x0 && px < it.x1) ?? null;
   };
 
   const onPointerMove = (e: PointerEvent<SVGSVGElement>) => {
@@ -235,8 +186,9 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
               width={W}
               height={H}
               className="tr-svg tr-sp"
+              data-travel
               role="application"
-              aria-label={`${rubric.name} of ${plural(data.traders.length, "whale wallet")}, ${lo} to ${hi}. Arrow keys step through wallets, Enter pins one.`}
+              aria-label={`${rubric.name} of ${plural(data.traders.length, "whale")}, ${lo} to ${hi}. Arrow keys step through them, Enter pins one.`}
               tabIndex={0}
               style={{ cursor: focusDot && focus?.source === "spectrum" ? "pointer" : "default" }}
               onPointerMove={onPointerMove}
@@ -255,7 +207,7 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
               <g className="sp-cuts">
                 {cuts.slice(1, -1).map((c) => {
                   const x = scoreX(rubric, c, W, pad);
-                  return <line key={c} x1={x} x2={x} y1={top} y2={railY + RAIL} />;
+                  return <line key={c} x1={x} x2={x} y1={TOP} y2={railY + RAIL} />;
                 })}
               </g>
 
@@ -264,9 +216,8 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
                   const off = hidden.has(d.g.id);
                   const dim = !off && isOn && !isOn(d);
                   return (
-                    <g key={d.row} className={off ? "off" : dim ? "dim" : undefined} style={{ fill: d.g.color }}>
-                      <circle className="dot" cx={d.x} cy={d.sy} r={d.r} />
-                      {d.g.core && d.r >= CORE_MIN_R && <circle className="dot-core" cx={d.x} cy={d.sy} r={d.r * 0.32} />}
+                    <g key={d.row} data-g={d.g.id} className={off ? "off" : dim ? "dim" : undefined} style={{ fill: d.g.color }}>
+                      <circle className="dot" data-w={keys[d.row]} cx={d.x} cy={d.sy} r={d.r} />
                     </g>
                   );
                 })}
@@ -274,7 +225,7 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
 
               {/* The bands as one rail, 2px surface gaps at the cut-offs. */}
               <g className="sp-rail">
-                {bandLabels.items.map((it) => (
+                {bands.map((it) => (
                   <rect
                     key={it.band.id}
                     x={it.x0 + (it.band.min > lo ? 1 : 0)}
@@ -288,37 +239,10 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
               </g>
 
               <g className="sp-ticks">
-                {cuts.map((c, i) => (
-                  <text
-                    key={c}
-                    x={scoreX(rubric, c, W, pad)}
-                    y={tickY}
-                    textAnchor={i === 0 ? "start" : i === cuts.length - 1 ? "end" : "middle"}
-                    dx={i === 0 ? -pad + 2 : i === cuts.length - 1 ? pad - 2 : 0}
-                  >
+                {cuts.map((c) => (
+                  <text key={c} x={scoreX(rubric, c, W, pad)} y={tickY} textAnchor="middle">
                     {c}
                   </text>
-                ))}
-              </g>
-
-              <g className="sp-bands">
-                {bandLabels.items.map((it) => (
-                  <g key={it.band.id} className={hidden.has(it.band.id) ? "off" : litBand && litBand !== it.band.id ? "dim" : undefined}>
-                    {it.name && (
-                      <text className="sp-name" x={it.cx} y={nameY} textAnchor="middle">
-                        {it.name.map((l, i) => (
-                          <tspan key={i} x={it.cx} dy={i === 0 ? 0 : FS * 1.25}>
-                            {l}
-                          </tspan>
-                        ))}
-                      </text>
-                    )}
-                    {it.meta && (
-                      <text className="sp-meta" x={it.cx} y={metaY} textAnchor="middle">
-                        {it.meta}
-                      </text>
-                    )}
-                  </g>
                 ))}
               </g>
 
@@ -327,10 +251,10 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
                 if (!d || hidden.has(d.g.id)) return null;
                 const big = d.r * 1.15 + 1.5;
                 return (
-                  <g key={`ov-${d.row}`} className="sp-overlay" style={{ fill: d.g.color }}>
-                    <circle className={`focus-ring${d === pinDot ? " pinned" : ""}`} cx={d.x} cy={d.sy} r={big + 3} />
+                  <g key={`ov-${d.row}`} data-g={d.g.id} className="sp-overlay" style={{ fill: d.g.color }}>
+                    <circle className="look-halo" cx={d.x} cy={d.sy} r={big + 3} />
                     <circle className="dot" cx={d.x} cy={d.sy} r={big} />
-                    {d.g.core && big >= CORE_MIN_R && <circle className="dot-core" cx={d.x} cy={d.sy} r={big * 0.32} />}
+                    <circle className="focus-ring" cx={d.x} cy={d.sy} r={big + 3} />
                   </g>
                 );
               })}
@@ -350,6 +274,34 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
           </>
         )}
       </div>
+      {names && W > 0 && (
+        <ul className="tr-bands" aria-label="Whales by band" style={{ paddingInline: pad, gridTemplateColumns: rubric.bands.map((b) => `minmax(0, ${b.max - b.min}fr)`).join(" ") }}>
+          {bands.map(({ band, n, stake }) => {
+            const name = (
+              <>
+                <GroupKey group={grouping.byId.get(band.id)!} />
+                <span className="ro-key-name">{band.label}</span>
+                <span className="ro-key-count">
+                  {fmtInt(n)}
+                  <span className="tr-stake"> · {fmtUSDCompact(stake)}</span>
+                </span>
+              </>
+            );
+            return (
+              <li key={band.id} className={litBand && litBand !== band.id && !hidden.has(band.id) ? "dim" : undefined}>
+                {/* a band with no whales is named on the scale, with nothing to light or hide */}
+                {n ? (
+                  <KeyButton id={band.id} all={filled} hidden={hidden} onToggle={onToggle} onPoint={onPoint}>
+                    {name}
+                  </KeyButton>
+                ) : (
+                  <span className="tr-band-empty">{name}</span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }

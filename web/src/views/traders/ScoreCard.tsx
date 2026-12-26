@@ -3,6 +3,7 @@ import { IconButton, Link } from "@primer/react";
 import { LinkExternalIcon, XIcon } from "@primer/octicons-react";
 import type { RubricDisplay, Trader, TraderSpectrum } from "../../types";
 import { TipRow } from "../../components/ui";
+import { WhoIcon } from "../../components/who";
 import { fmtInt, fmtPct, fmtUSD, polymarketProfile, shortAddr } from "../../lib/format";
 import type { Group } from "./groups";
 import { answerOf, bandColor, bandOf, formatFact, levelSegments, likeliestLevel, spokenFact } from "./spectrum";
@@ -10,17 +11,8 @@ import { prefersReducedMotion } from "../../lib/useSize";
 import { useExitCopy } from "./TraderCard";
 import "./cards.css";
 
-/* ── Group key (dot; the top tier gets a surface-colored core) ──────── */
-
-export function GroupKey({ group, size = 12 }: { group: Pick<Group, "color" | "core">; size?: number }) {
-  const r = size * 0.38;
-  return (
-    <svg className="tr-key" width={size + 4} height={size} viewBox={`0 0 ${size + 4} ${size}`} aria-hidden>
-      <circle cx={(size + 4) / 2} cy={size / 2} r={r} style={{ fill: group.color }} />
-      {group.core && <circle cx={(size + 4) / 2} cy={size / 2} r={r * 0.36} style={{ fill: "var(--ro-key-core, var(--bgColor-default))" }} />}
-    </svg>
-  );
-}
+/** A group's key: a whale, or the hat and glasses when it is flagged, in the group's colour. */
+export const GroupKey = ({ group }: { group: Pick<Group, "color" | "flagged"> }) => <WhoIcon who={group.flagged ? "spy" : "whale"} color={group.color} />;
 
 const pctText = (p: number) => `${Math.round(Math.max(0, Math.min(1, p)) * 100)}%`;
 export const scoreText = (s: number) => s.toFixed(Number.isInteger(s) ? 0 : 1);
@@ -67,7 +59,7 @@ export function WalletTipBody({
       )}
       {siblings > 0 && (
         <div className="tip-sub">
-          + {siblings} other whale position{siblings === 1 ? "" : "s"} from this wallet
+          + {siblings} other whale position{siblings === 1 ? "" : "s"} from this account
         </div>
       )}
       {footer && <div className="tip-sub">{footer}</div>}
@@ -165,10 +157,8 @@ export function PinCard({
     if (left + box.w > container.width - 6) left = anchor.x - gap - box.w;
     left = Math.max(6, Math.min(left, container.width - box.w - 6));
     let top = anchor.y - box.h / 2;
-    top = Math.max(6, Math.min(top, container.height - box.h - 6));
+    top = Math.max(6, Math.min(top, container.height - box.h - 6)); // one taller than the chart runs past its bottom edge
     style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
-    // A tall breakdown scrolls inside the chart rather than spilling past it.
-    style.maxHeight = Math.max(200, container.height - 12);
   }
 
   const share = totalVolume > 0 ? (trader.position / totalVolume) * 100 : 0;
@@ -180,7 +170,7 @@ export function PinCard({
       className={`tr-pin ro-pop${docked ? " docked" : ""}${s ? " wide" : ""}`}
       style={style}
       role="dialog"
-      aria-label={`Wallet ${trader.id}`}
+      aria-label={`Account ${trader.id}`}
       tabIndex={-1}
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
@@ -278,6 +268,13 @@ function SpectrumBreakdown({ rubric, s, trader, share }: { rubric: RubricDisplay
             return (
               <div key={q.id} className="tr-q">
                 <span className="tr-q-label">{q.label}</span>
+                <span className="tr-q-value">
+                  {best ? (
+                    <>
+                      {best.label} <b className="tabular">{pctText(best.p)}</b>
+                    </>
+                  ) : null}
+                </span>
                 <div className="tr-q-bar" role="img" aria-label={`${q.label}: ${spoken}`}>
                   {segs.map((g) =>
                     g.width > 0 ? (
@@ -290,13 +287,6 @@ function SpectrumBreakdown({ rubric, s, trader, share }: { rubric: RubricDisplay
                     ) : null,
                   )}
                 </div>
-                <span className="tr-q-value">
-                  {best ? (
-                    <>
-                      {best.label} <b className="tabular">{pctText(best.p)}</b>
-                    </>
-                  ) : null}
-                </span>
               </div>
             );
           }

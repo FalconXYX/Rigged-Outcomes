@@ -191,7 +191,7 @@ TMP = tempfile.mkdtemp()
 
 def test_the_rubric_file_checks():
     assert spec.check(spec.load_rubric()) == []
-    bad = RUBRIC_TEXT.replace('label = "Timing"', 'lable = "Timing"', 1)
+    bad = RUBRIC_TEXT.replace('label = "When they bet"', 'lable = "When they bet"', 1)
     bad = bad.replace('false_description = "The wallet has a life of its own beyond this bet."', "")
     bad = bad.replace("min = 40", "min = 10")
     bad = bad.replace('id = "buy_fills"', 'id = "buy_filz"')
@@ -243,8 +243,9 @@ def test_about_paragraph():
                                "of {scale_min}-{scale_max}; {cluster_hours} hours."}
     assert spec.display(rubric)["about"] == {
         "heading": "How the Insider score works",
-        "text": "Rated Suspicious or Highly suspicious (60 and up) from Timing, Account, Overall, Conviction and "
-                "Pattern; both flags start at Suspicious (60), led by Timing; Unusual is 40-60 of 0-100; "
+        "text": "Rated Suspicious or Highly suspicious (60 and up) from When they bet, How new the account is, How it "
+                "looks overall, How much of their money and Who else bet; both flags start at Suspicious (60), led by "
+                "When they bet; Unusual is 40-60 of 0-100; "
                 f"{DEFINITIONS['cluster_hours']} hours."}
 
     moved = spec.about_names(rubric_from(
@@ -254,10 +255,11 @@ def test_about_paragraph():
     assert (moved["flagged"], moved["flagged_min"], moved["band_suspicious"]) == ("Watch or Highly suspicious", "55",
                                                                                   "Watch")
     assert (moved["tier_both_old_markers_floor"], moved["tier_both_old_markers_band"]) == ("82", "Highly suspicious")
-    assert moved["questions"] == "Account, Overall, Conviction, Pattern and Timing"
+    assert moved["questions"] == ("How new the account is, How it looks overall, How much of their money, Who else bet "
+                                  "and When they bet")
     assert (moved["tier_new_account_prior_trades_max"], moved["tier_concentration_concentration_pct_min"]) == ("5", "40")
 
-    # Flagged bands with a gap give no range (as the site's flaggedBands): {flagged_min} is then unknown.
+    # Flagged bands with a gap give no range: {flagged_min} is then unknown.
     gap = rubric_from(RUBRIC_TEXT)
     for b in gap["bands"]:
         b["flagged"] = b["id"] in ("notable", "highly_suspicious")

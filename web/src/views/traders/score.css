@@ -1,24 +1,123 @@
-/* ── Insider score (wallet rubric) frame ─────────────────────────────
+/* ── How the Insider score works, at the foot of the tab ────────────────
    The score strip and the score card live in spectrum.css and cards.css. */
 
-/* The rubric's [about] paragraph: a ruled block at the foot of the tab, spaced like the summary up top and
-   titled like the chart cards, at a paragraph's measure. */
-.tr-about {
-  display: grid;
-  gap: var(--base-size-4);
-  padding-top: var(--base-size-12);
-  border-top: var(--borderWidth-thin) solid var(--borderColor-muted);
+.tr-about p {
+  padding-bottom: var(--base-size-8);
+  text-wrap: pretty;
 }
 
-.tr-about h2 {
-  font: var(--text-title-shorthand-small);
+/* as many columns as fit: three, two on a tablet, one on a phone */
+.tr-about-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--base-size-24) var(--base-size-40);
+  padding: var(--base-size-8) 0 var(--base-size-16);
+}
+
+.tr-about-cols h3 {
+  margin-bottom: var(--base-size-8);
+  font: var(--text-body-shorthand-medium);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.tr-about-cols ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 46 px from row to row in all three columns, so they read across */
+.tr-weights,
+.tr-scale {
+  gap: 2px;
+}
+
+.tr-weights li {
+  display: grid;
+  grid-template-columns: 188px minmax(0, 1fr) 36px;
+  align-items: center;
+  align-content: center;
+  column-gap: var(--base-size-8);
+  min-height: 44px;
+}
+
+/* as long as its weight; its answers from left to right in the bands' colours, as on the score card */
+.tr-weight-bar {
+  height: var(--base-size-8);
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--c-band-1) 20%, var(--c-band-2) 0 40%, var(--c-band-3) 0 60%, var(--c-band-4) 0 80%, var(--c-band-5) 0);
+  transform-origin: 0 0;
+  animation: tr-grow var(--ro-duration-chart) var(--motion-easing-enter) backwards;
+  animation-delay: calc(var(--ro-duration-expand) + var(--i) * var(--ro-stagger));
+}
+
+@keyframes tr-grow {
+  from {
+    scale: 0 1;
+  }
+}
+
+.tr-weight-n {
+  text-align: right;
+}
+
+.tr-weight-ends {
+  grid-column: 1 / -1;
+  font: var(--text-body-shorthand-small);
+  color: var(--fgColor-muted);
+}
+
+.tr-scale li {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--base-size-8);
+  height: 44px;
+}
+
+/* a band's colour, down the left edge of what it stands for */
+.tr-scale li,
+.tr-starts-at {
+  padding-left: var(--base-size-16);
+  box-shadow: inset 6px 0 0 var(--key);
+  color: var(--fgColor-muted);
+}
+
+.tr-about b {
+  font-weight: var(--base-text-weight-semibold);
   color: var(--fgColor-default);
 }
 
-.tr-about p {
-  max-width: 65ch;
-  font-size: var(--text-body-size-medium);
-  line-height: 1.6;
+.tr-starts li {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 136px;
+  align-items: center;
+  min-height: 46px;
+  padding-block: 2px;
+}
+
+.tr-starts li + li {
+  border-top: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.tr-starts small {
+  display: block;
+  font: var(--text-body-shorthand-small);
   color: var(--fgColor-muted);
-  text-wrap: pretty;
+}
+
+.tr-starts-at {
+  line-height: 24px;
+  white-space: nowrap;
+}
+
+.tr-starts-at b {
+  margin-left: var(--base-size-4);
+}
+
+.tr-starts + p {
+  padding: var(--base-size-12) 0 0;
+  font: var(--text-body-shorthand-small);
+  color: var(--fgColor-muted);
 }

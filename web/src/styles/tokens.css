@@ -1,23 +1,27 @@
 /*
  * The site's own names, on brand.css and Primer's tokens; no literal colour. backend/rubric/spec.py reads this
  * file for the --c-* names a rubric band may use, so every --c-*: declaration stays here, at this path.
- * Dark odds-red and highlight-orange sit close for colour-blind readers, so they always come with a second
- * channel (line vs dot, direct name labels).
+ * New account and Concentration share coral: a colour says how suspicious an account is, the name beside it says why.
  */
 :root {
   /* series */
-  --c-whale: var(--brand-teal);
+  --c-whale: var(--look-2);
   --c-crowd: var(--brand-blue);
-  --c-odds: var(--brand-red);
-  --c-highlight: var(--brand-orange);
-  --c-new: var(--brand-violet);
-  --c-notable: var(--brand-steel);
-  --c-normal: var(--c-whale);
-  --c-concentration: var(--c-highlight);
-  --c-critical: var(--c-odds);
+  --c-odds: var(--look-odds);
+  --c-highlight: var(--look-flag);
+  --c-new: var(--look-flag);
+  --c-notable: var(--look-2);
+  --c-normal: var(--look-2);
+  --c-concentration: var(--look-flag);
+  --c-critical: var(--look-5);
   --c-event: var(--fgColor-muted);
 
-  --wash-crowd: color-mix(in oklab, var(--c-crowd) 11%, transparent);
+  /* the insider score's five bands, lowest first */
+  --c-band-1: var(--look-1);
+  --c-band-2: var(--look-2);
+  --c-band-3: var(--look-3);
+  --c-band-4: var(--look-4);
+  --c-band-5: var(--look-5);
 
   --ro-header-h: var(--base-size-48);
   --ro-page-max: 1440px;

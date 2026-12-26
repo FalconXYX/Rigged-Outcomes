@@ -2,7 +2,8 @@ import "./ui.css";
 
 /*
  * The site's three marks: a person for regular people, a whale's tail for whales, a hat and glasses for suspicious
- * accounts. The disc behind a mark carries its colour. The hero's canvas draws the same paths (views/home/heroStage.ts).
+ * accounts. The disc behind a mark carries its colour. They stand in keys, headings and beside figures, never in a
+ * chart's dots: there the colour works alone. The hero's canvas draws the same paths (views/home/heroStage.ts).
  */
 export type Who = "person" | "whale" | "spy";
 
@@ -14,25 +15,49 @@ export const SEA = "M4.600 20.300c1.250-1.100 2.450-1.100 3.700 0s2.450 1.100 3.
 export const SPY =
   "M7.1 9.6 8.3 5c.3-1 1.3-1.5 2.2-1.1l1.5.6 1.5-.6c.9-.4 1.9.1 2.2 1.1l1.2 4.6ZM4.4 10.6h15.2a.95.95 0 0 1 0 1.9H4.4a.95.95 0 0 1 0-1.9ZM8 13.7a3.3 3.3 0 0 1 3.2 2.5c.5-.2 1.1-.2 1.6 0a3.3 3.3 0 1 1-.1 1.7c-.4-.3-1-.3-1.4 0A3.3 3.3 0 1 1 8 13.700Zm0 1.700a1.600 1.600 0 1 0 0 3.200 1.600 1.600 0 0 0 0-3.200Zm8 0a1.600 1.600 0 1 0 0 3.200 1.600 1.600 0 0 0 0-3.200Z";
 
-/** The mark in its disc, for a key, a label or a line of text. */
-export function WhoIcon({ who, size = 16 }: { who: Who; size?: number }) {
+/** The mark alone, for a disc of radius r already drawn at x, y in an SVG: a treemap's heading. */
+export function Glyph({ who, r, x = 0, y = 0 }: { who: Who; r: number; x?: number; y?: number }) {
+  const at = `translate(${x} ${y})`;
+  if (who === "person") return <path className="who-person" d={PERSON} transform={`${at} scale(${(r * 1.12) / 16}) translate(-8 -8.4)`} />;
+  return (
+    <g className={`who-${who}`} transform={`${at} scale(${(r * 1.42) / 24}) translate(-12 ${who === "whale" ? -12.4 : -12.3})`}>
+      <path d={who === "whale" ? WHALE : SPY} fillRule="evenodd" />
+      {who === "whale" && <path className="who-sea" d={SEA} />}
+    </g>
+  );
+}
+
+/** The mark in its disc, for a key, a label or a line of text. `color` sets the disc: the hat and glasses in a
+ *  category's or a band's colour. */
+export function WhoIcon({ who, size = 16, color }: { who: Who; size?: number; color?: string }) {
   const r = size / 2;
   return (
     <svg className={`who is-${who}`} width={size} height={size} viewBox={`${-r} ${-r} ${size} ${size}`} aria-hidden>
-      {who === "person" ? (
-        <>
-          <circle r={r - 0.6} />
-          <path d={PERSON} transform={`scale(${(r * 1.12) / 16}) translate(-8 -8.4)`} />
-        </>
-      ) : (
-        <>
-          <circle r={r} />
-          <g transform={`scale(${(r * 1.42) / 24}) translate(-12 ${who === "whale" ? -12.4 : -12.3})`}>
-            <path d={who === "whale" ? WHALE : SPY} fillRule="evenodd" />
-            {who === "whale" && <path className="who-sea" d={SEA} />}
-          </g>
-        </>
-      )}
+      <circle r={who === "person" ? r - 0.6 : r} style={color ? { fill: color } : undefined} />
+      <Glyph who={who} r={r} />
     </svg>
   );
+}
+
+/** A highlighted user's mark: a bet inside the ring its dot has on the charts. */
+export function RingMark({ size = 16 }: { size?: number }) {
+  return (
+    <svg className="who" width={size} height={size} viewBox="-8 -8 16 16" aria-hidden>
+      <circle r="7" className="look-ring" />
+      <circle r="4" style={{ fill: "var(--c-critical)" }} />
+    </svg>
+  );
+}
+
+/** The crowd as dots under its own line, one path: whole dots on a grid of `pitch` px, the top one of a column scaled to
+ *  what is left under the line. `height` is the line's height above `base` at x. */
+export function crowdDots(height: (x: number) => number, width: number, base: number, pitch: number): string {
+  let d = "";
+  for (let x = pitch / 2; x < width; x += pitch)
+    for (let up = 0, h = height(x); h - up > pitch * 0.1; up += pitch) {
+      const left = Math.min(pitch, h - up);
+      const r = +(pitch * 0.3 * Math.sqrt(left / pitch)).toFixed(2);
+      d += `M${+(x - r).toFixed(2)},${+(base - up - left / 2).toFixed(2)}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0`;
+    }
+  return d;
 }

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import * as d3 from "d3";
 import { duration, ease } from "../../lib/motion";
+import { sameDomain, zoomDomain, type Domain } from "./domain";
 
 /**
  * Animates a small vector of numbers toward `target` over the duration token, on the move easing. The token is
@@ -51,20 +52,6 @@ export function useSettled<T>(value: T, delay: number, equal: (a: T, b: T) => bo
   return settled;
 }
 
-/** Re-render once web fonts are ready (text measurement depends on them). */
-export function useFontsReady(): boolean {
-  const [ready, setReady] = useState(() => typeof document === "undefined" || document.fonts?.status === "loaded");
-  useEffect(() => {
-    if (ready || typeof document === "undefined" || !document.fonts) return;
-    let live = true;
-    document.fonts.ready.then(() => live && setReady(true));
-    return () => {
-      live = false;
-    };
-  }, [ready]);
-  return ready;
-}
-
 /** matchMedia as state. */
 export function useMedia(query: string): boolean {
   const [match, setMatch] = useState(() => typeof window !== "undefined" && window.matchMedia(query).matches);
@@ -98,5 +85,112 @@ export function useThrottled<T>(value: T, ms: number, equal: (a: T, b: T) => boo
   return out;
 }
 
-/** The zoom modifier key to name in hints (⌘ on Apple devices, Ctrl elsewhere). */
-export const ZOOM_MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent) ? "⌘" : "Ctrl";
+/** The span on screen: `put` where a drag or a zoom has it, or gliding there over a duration token. `heading` is where it ends up. */
+export function useSpan(first: Domain) {
+  const [domain, setDomain] = useState(first);
+  const [target, setTarget] = useState<Domain | null>(null);
+  const live = useRef(domain);
+  live.current = domain;
+  const glide = useRef<d3.Timer | null>(null);
+  useEffect(() => () => glide.current?.stop(), []);
+
+  const put = useCallback((d: Domain) => {
+    glide.current?.stop();
+    setTarget(null);
+    setDomain(d);
+  }, []);
+
+  const glideTo = useCallback(
+    (to: Domain, token: string) => {
+      const from = live.current;
+      const ms = duration(token);
+      if (ms <= 0 || sameDomain(from, to, 0)) {
+        put(to);
+        return;
+      }
+      glide.current?.stop();
+      setTarget(to);
+      const curve = ease("--motion-easing-move");
+      const c0 = (from[0] + from[1]) / 2;
+      const c1 = (to[0] + to[1]) / 2;
+      // the width goes by its logarithm, so a zoom from a month to an hour keeps one pace
+      const w0 = Math.log(from[1] - from[0]);
+      const w1 = Math.log(to[1] - to[0]);
+      const timer = d3.timer((elapsed) => {
+        if (elapsed >= ms) {
+          put(to);
+          return;
+        }
+        const e = curve(elapsed / ms);
+        const c = c0 + (c1 - c0) * e;
+        const w = Math.exp(w0 + (w1 - w0) * e);
+        setDomain([c - w / 2, c + w / 2]);
+      });
+      glide.current = timer;
+    },
+    [put],
+  );
+
+  return { domain, heading: target ?? domain, put, glideTo };
+}
+
+/** Runs `drop` when the page scrolls: what a still pointer read is gone until the pointer itself moves (ui.tsx's `moved`). */
+export function useScrollDrop(drop: () => void) {
+  const latest = useRef(drop);
+  latest.current = drop;
+  useEffect(() => {
+    const on = () => latest.current();
+    window.addEventListener("scroll", on, { passive: true });
+    return () => window.removeEventListener("scroll", on);
+  }, []);
+}
+
+/** Two fingers on `ref`, whose first `width` px show `domain`, zoom it around their middle. */
+export function usePinch(
+  ref: RefObject<HTMLElement | null>,
+  chart: { domain: Domain; full: Domain; width: number; onStart: () => void; onDomain: (d: Domain) => void },
+) {
+  const live = useRef(chart);
+  live.current = chart;
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let from: { domain: Domain; mid: number; gap: number } | null = null;
+    const grip = (e: TouchEvent) => {
+      const on = [...e.touches].filter((t) => el.contains(t.target as Node));
+      if (on.length !== 2) return null;
+      const [a, b] = on;
+      return {
+        mid: ((a.clientX + b.clientX) / 2 - el.getBoundingClientRect().left) / live.current.width,
+        gap: Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)),
+      };
+    };
+    // else the browser scrolls the page meanwhile
+    const hold = (e: TouchEvent) => e.cancelable && e.preventDefault();
+    const start = (e: TouchEvent) => {
+      const at = grip(e);
+      from = at && { domain: live.current.domain, ...at };
+      if (!at) return;
+      hold(e);
+      live.current.onStart();
+    };
+    const move = (e: TouchEvent) => {
+      const at = from && grip(e);
+      if (!from || !at) return;
+      hold(e);
+      live.current.onDomain(zoomDomain(from.domain, live.current.full, from.gap / at.gap, from.mid, at.mid));
+    };
+    const end = () => (from = null);
+    // not through React, whose touch listeners are passive and can't hold the page
+    el.addEventListener("touchstart", start, { passive: false });
+    el.addEventListener("touchmove", move, { passive: false });
+    el.addEventListener("touchend", end);
+    el.addEventListener("touchcancel", end);
+    return () => {
+      el.removeEventListener("touchstart", start);
+      el.removeEventListener("touchmove", move);
+      el.removeEventListener("touchend", end);
+      el.removeEventListener("touchcancel", end);
+    };
+  }, [ref]);
+}

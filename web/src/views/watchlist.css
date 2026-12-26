@@ -9,26 +9,26 @@
   padding-block: var(--base-size-24) var(--base-size-32);
 }
 
-/* a section's name: "Open now", "Recently closed" */
+@media (max-width: 767.98px) {
+  .wl-page {
+    padding-top: var(--base-size-16);
+  }
+}
+
+/* a section's name and its mark: "Open now", "Recently closed" */
 .wl-sec-title {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--base-size-8);
   font: var(--text-title-shorthand-medium);
 }
 
 .wl-sec-icon {
   flex: none;
-  color: var(--fgColor-accent);
+  align-self: center;
 }
 
-/* "Recently closed" is the archive: a size down, in the muted ink */
-.wl-closed .wl-sec-title {
-  font: var(--text-title-shorthand-small);
-  color: var(--fgColor-muted);
-}
-
-/* ── Recently closed: title and facts left, day picker at the row's end ── */
+/* ── A section's heading: its title and facts, and the day picker ──── */
 
 .wl-closed {
   display: grid;
@@ -58,6 +58,47 @@
   align-items: center;
   gap: var(--base-size-4);
   min-width: 0;
+}
+
+/* while a list loads: the facts' line and the picker, as bars */
+.cl-skel-meta {
+  width: min(100%, calc(6 * var(--base-size-48)));
+  height: 1lh;
+}
+
+.cl-skel-pick {
+  width: calc(6 * var(--base-size-48));
+  height: var(--control-small-size);
+}
+
+/* From 768 px the facts stand on the title's baseline and the day picker ends its row. Where the three don't fit, the
+   facts take the row under it, as wide as they are, so there is never a third. */
+@media (min-width: 768px) {
+  .cl-top {
+    align-items: flex-start;
+  }
+
+  .cl-heading {
+    flex: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--base-size-4) var(--base-size-16);
+  }
+
+  .cl-meta {
+    flex: none;
+    margin-top: 0;
+  }
+
+  .cl-skel-meta {
+    align-self: center; /* it has no baseline */
+  }
+
+  /* as tall as the title's line, so it is centred on it */
+  .cl-daypick {
+    height: var(--control-medium-size);
+  }
 }
 
 /* ── the cards ─────────────────────────────────────────────────────── */
@@ -101,31 +142,26 @@
 }
 
 /* A closed card's colour: its verdict's. --vc is the rule and the marks,
-   --vc-ink the same hue as text, --key-ink and --key-fill its buttons
-   (.ro-btn-key). An open card has none and takes the accent. */
+   --vc-ink the same hue as text. An open card has none: its rule is the
+   accent, its marks are ink. Buttons are blue on every card. */
 [data-verdict="potential case"] {
   --vc: var(--c-critical);
-  --vc-ink: var(--c-critical);
-  --key-ink: var(--c-critical);
-  --key-fill: var(--brand-red-fill);
+  --vc-ink: var(--look-ink-5);
 }
 
 [data-verdict="weak"] {
   --vc: var(--c-highlight);
-  --vc-ink: var(--brand-orange-ink);
-  --key-ink: var(--brand-orange-ink);
-  --key-fill: var(--brand-orange-fill);
+  --vc-ink: var(--look-ink-flag);
 }
 
 [data-verdict="not a case"] {
   --vc: var(--brand-slate);
   --vc-ink: var(--brand-slate);
-  --key-ink: var(--brand-slate);
-  --key-fill: var(--brand-slate-fill);
 }
 
-/* one 2px rule on top in the card's colour; the border darkens under the
-   pointer and while the card's panel is open */
+/* one 2px rule on top in the card's colour; it keeps it while the border is
+   dark: under the pointer or with the focus (ui.css), and while the card's
+   panel is open */
 .cl-card {
   display: grid;
   grid-template-rows: subgrid;
@@ -136,17 +172,15 @@
 .card.cl-card {
   border-top: var(--borderWidth-thick) solid var(--vc, var(--fgColor-accent));
   cursor: pointer;
-  transition: border-color var(--ro-duration-hover) var(--motion-easing-hover);
 }
 
-.card.cl-card:hover,
 .card.cl-card[data-open] {
   border-color: var(--borderColor-emphasis);
-  border-top-color: var(--vc, var(--fgColor-accent));
+  cursor: default;
 }
 
-.card.cl-card[data-open] {
-  cursor: default;
+.card.cl-card:is(:hover, :has(:focus-visible), [data-open]) {
+  border-top-color: var(--vc, var(--fgColor-accent));
 }
 
 /* a closed card's six rows: verdict, title, outcome, what happened, checks, foot */
@@ -156,8 +190,7 @@
 }
 
 /* the loading frame: neutral rule, nothing to point at */
-.card.cl-card.cl-skel,
-.card.cl-card.cl-skel:hover {
+.card.cl-card.cl-skel {
   border-color: var(--borderColor-default);
   cursor: default;
 }
@@ -431,12 +464,12 @@ a.cl-ext {
   outline: none;
 }
 
-/* "Details", in the card's colour (a closed card's verdict, an open card's accent) */
+/* "Details", in a closed card's verdict colour; ink on an open card, since it can't be pressed */
 .wl-panel-k {
   margin-right: var(--base-size-8);
   font-size: var(--text-body-size-small);
   font-weight: var(--base-text-weight-semibold);
-  color: var(--vc-ink, var(--fgColor-accent));
+  color: var(--vc-ink, var(--fgColor-default));
 }
 
 .wl-panel-top .wl-panel-x {
@@ -661,10 +694,10 @@ a.ro-ink-link:hover {
   white-space: nowrap;
 }
 
-/* "First report" in the verdict's colour; an open card's marks in the accent */
+/* "First report" in the verdict's colour; an open card's "Step" and "On the card" in ink */
 .wl-news-mark {
   font-weight: var(--base-text-weight-semibold);
-  color: var(--vc-ink, var(--fgColor-accent));
+  color: var(--vc-ink, var(--fgColor-default));
 }
 
 /* the actions, under the story */
@@ -680,7 +713,7 @@ a.ro-ink-link:hover {
   color: var(--fgColor-muted);
 }
 
-/* ── disclosures: how these were picked, a folded list ─────────────── */
+/* ── a folded list ─────────────────────────────────────────────────── */
 
 .cl-chev {
   transition: rotate var(--ro-duration-expand) var(--motion-easing-move);
@@ -690,18 +723,44 @@ a.ro-ink-link:hover {
   rotate: 180deg;
 }
 
-.cl-dayinfo {
-  padding-top: var(--base-size-16);
-  border-top: var(--borderWidth-thin) solid var(--borderColor-muted);
+/* ── How these were picked: columns of short rows, each led by a figure or a word in ink ── */
+
+/* the tone of the rules between the sections */
+.wl-how {
+  border-top-color: var(--borderColor-muted);
 }
 
-/* one paragraph, at a reading width */
-.cl-dayinfo p {
-  max-width: 80ch;
-  margin-top: var(--base-size-8);
-  font-size: var(--text-body-size-small);
-  line-height: 1.5;
+.wl-how-cols {
+  display: grid;
+  gap: var(--base-size-16) var(--base-size-32);
+  padding: var(--base-size-4) 0 var(--base-size-24);
+}
+
+@media (min-width: 768px) {
+  .wl-how-cols {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.wl-how-cols h4 {
+  margin-bottom: var(--base-size-4);
+}
+
+.wl-how-cols ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wl-how-cols li {
+  padding-block: var(--base-size-4);
   color: var(--fgColor-muted);
+  text-wrap: pretty;
+}
+
+.wl-how-cols b {
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-default);
 }
 
 /* ── phones ────────────────────────────────────────────────────────── */

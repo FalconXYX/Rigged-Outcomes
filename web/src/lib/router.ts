@@ -68,6 +68,19 @@ function pathKey(path: string) {
   return r.page === "market" ? `m/${r.name}/${r.view}` : r.page === "notfound" ? `404${path.split("?")[0]}` : r.page;
 }
 
+/** How the market on screen changes tab: it is given the change to make, and makes it. */
+let changeTab: ((change: () => void) => void) | null = null;
+
+/** MarketPage's: its tabs change by views/travel.ts and not by a cross-fade. Returns the way to take it back. */
+export function onTabChange(run: (change: () => void) => void) {
+  changeTab = run;
+  return () => {
+    changeTab = null;
+  };
+}
+
+const sameMarket = (a: Route, b: Route) => a.page === "market" && b.page === "market" && a.name === b.name;
+
 // The hash every render reads: it changes only in notifyAll, so no render shows a new path outside its transition.
 let shown = typeof window === "undefined" ? "/" : currentPath();
 // The last hash acted on: Back fires popstate, then hashchange, and the second must not start another transition.
@@ -86,6 +99,10 @@ function onLocation(e: Event) {
   latest = next;
   if (e.type === ROUTE_EVENT || pathKey(next) === pathKey(shown)) {
     notifyAll();
+    return;
+  }
+  if (changeTab && sameMarket(parseRoute(next), parseRoute(shown))) {
+    changeTab(() => flushSync(notifyAll));
     return;
   }
   const root = document.documentElement;
@@ -204,8 +221,4 @@ export const href = {
 export function replaceHash(hash: string) {
   window.history.replaceState(window.history.state, "", hash.startsWith("#") ? hash : `#${hash}`);
   window.dispatchEvent(new Event(ROUTE_EVENT));
-}
-
-export function navigate(hash: string) {
-  window.location.hash = hash.replace(/^#/, "");
 }

@@ -12,14 +12,15 @@
 // every half minute while one waits, or when the browser is back online). With
 // no API in the build the editor keeps markers in this browser.
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { AnchoredOverlay, Button, IconButton, SkeletonBox, TextInput, Tooltip } from "@primer/react";
-import { XIcon } from "@primer/octicons-react";
-import { InlineError } from "../../components/ui";
-import { duration, useDelayed, useExit } from "../../lib/motion";
+import { Button, SkeletonBox, TextInput, Tooltip } from "@primer/react";
+import { CalendarIcon } from "@primer/octicons-react";
+import { InlineError, PopUp } from "../../components/ui";
+import { duration, useDelayed } from "../../lib/motion";
 import type { AddedEvent, MarketData, MarketEvent } from "../../types";
 import { dayAfter, fmtT, torontoDay } from "../../lib/format";
 import { OFFLINE, WORDS, apiConfigured, apiGet, apiSend, dropUndo, localMarkers, saveUndo, setLocalMarkers, undoOf, type Marker } from "../../lib/api";
 import { byTime, merged, unsent, type Waiting } from "../../lib/retry";
+import { ToolButton } from "./ToolButton";
 import "./events.css";
 
 const MAX_LABEL = 40;
@@ -286,9 +287,6 @@ export function EventsEditor({
   bounds: readonly [number, number];
   playhead: () => number;
 }) {
-  const [open, setOpen] = useState(false);
-  const [outside, setOutside] = useState(false);
-  const { shown, closing } = useExit(open);
   const [label, setLabel] = useState("");
   const [when, setWhen] = useState("");
   /** the marker being sent (its time and label), or null */
@@ -298,7 +296,6 @@ export function EventsEditor({
   const [flash, setFlash] = useState<string | null>(null);
   const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set());
   const [rowErrors, setRowErrors] = useState<Readonly<Record<string, string>>>({});
-  const anchor = useRef<HTMLButtonElement>(null);
   const labelInput = useRef<HTMLInputElement>(null);
   const slot = useRef<HTMLSpanElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -334,12 +331,6 @@ export function EventsEditor({
   }, [flash]);
 
   const clamp = (t: number) => Math.min(bounds[1], Math.max(bounds[0], t));
-  const close = (gesture: string) => {
-    if (!open) return; // already fading out
-    setOutside(gesture === "click-outside"); // focus stays where the visitor clicked
-    setOpen(false);
-  };
-
   const clean = label.trim().replace(/\s+/g, " ");
   const valid = clean !== "" && fromInput(when) != null;
 
@@ -387,44 +378,26 @@ export function EventsEditor({
   };
 
   const pending = useDelayed(sending != null);
-  if (api.status === "loading") return <SkeletonBox width="var(--base-size-80)" height="var(--base-size-24)" />;
+  if (api.status === "loading") return <SkeletonBox className="tl-ev-loading" height="var(--control-small-size)" />;
 
   return (
-    <AnchoredOverlay
-      open={shown}
+    <PopUp
+      wide
+      title="Events"
+      name="Timeline events"
       onOpen={() => {
         setWhen(toInput(clamp(playhead())));
         setError(null);
-        setOutside(false);
-        setOpen(true);
       }}
-      onClose={close}
-      anchorRef={anchor}
-      renderAnchor={(props) => (
+      trigger={(p) => (
         <Tooltip text="Add a marker: what happened, and when (ET)" type="description" direction="n">
-          <Button {...props} ref={anchor} aria-haspopup="dialog" size="small" count={rows.length > 0 ? rows.length : undefined}>
+          <ToolButton icon={CalendarIcon} count={rows.length > 0 ? rows.length : undefined} {...p}>
             Events
-          </Button>
+          </ToolButton>
         </Tooltip>
       )}
-      align="end"
-      width="large"
-      className={closing ? "ro-overlay tl-ev-overlay is-closing" : "ro-overlay tl-ev-overlay"}
-      focusTrapSettings={closing ? { disabled: true } : { initialFocusRef: labelInput }}
-      focusZoneSettings={{ disabled: true }}
-      overlayProps={{
-        role: "dialog",
-        "aria-label": "Timeline events",
-        initialFocusRef: labelInput,
-        preventFocusOnClose: outside,
-      }}
     >
       <div className="tl-ev-box">
-        <div className="tl-ev-head">
-          <h2 className="tl-ev-title">Events</h2>
-          <IconButton icon={XIcon} variant="invisible" size="small" aria-label="Close" onClick={() => close("close")} />
-        </div>
-
         {/* noValidate: a time outside the market's span gets this page's words, not the browser's bubble */}
         <form className="tl-ev-form" onSubmit={add} noValidate>
           <div className="tl-ev-field">
@@ -434,6 +407,7 @@ export function EventsEditor({
             <TextInput
               id="tl-ev-label"
               ref={labelInput}
+              autoFocus
               block
               className="ro-field"
               type="text"
@@ -508,6 +482,6 @@ export function EventsEditor({
           </ul>
         )}
       </div>
-    </AnchoredOverlay>
+    </PopUp>
   );
 }

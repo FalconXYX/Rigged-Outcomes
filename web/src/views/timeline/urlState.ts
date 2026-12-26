@@ -4,8 +4,8 @@
 //   view    whales | crowd | cmp            (omitted: whales)
 //   range   preset label                    (omitted: the market's default)
 //   from,to visible domain, seconds         (omitted: the preset's own span)
-//   odds    0 when the odds axis is hidden
-//   filter  1 when stats follow the range
+//   odds    0 when the odds are hidden
+//   filter  0 when the stats stay on the whole market instead of following the zoom
 //   pin     pinned wallet id (+ ".n" when that wallet holds several positions)
 //   series  hidden legend keys, comma-separated
 //   t       replay playhead, seconds, only while paused mid-replay
@@ -95,7 +95,7 @@ export function readTimelineQuery(
   prefs: TimelinePrefs | null,
 ): TimelineInit {
   const explicit = hasTimelineQuery(q);
-  const base: TimelinePrefs = !explicit && prefs ? prefs : { view: "whales", odds: true, filter: false };
+  const base: TimelinePrefs = !explicit && prefs ? prefs : { view: "whales", odds: true, filter: true };
 
   const view = q.view && VIEWS.has(q.view) ? (q.view as View) : base.view;
   const odds = q.odds === "0" ? false : q.odds === "1" ? true : base.odds;
@@ -138,7 +138,7 @@ export function timelineQueryPatch(s: TimelineState, tl: TimelineData): Record<s
     from: zoomed ? String(Math.round(s.domain[0])) : null,
     to: zoomed ? String(Math.round(s.domain[1])) : null,
     odds: s.odds ? null : "0",
-    filter: s.filter ? "1" : null,
+    filter: s.filter ? null : "0",
     pin: s.pin != null ? pinParam(tl, s.pin) : null,
     series: s.hidden.length ? s.hidden.join(",") : null,
     t: s.t != null ? String(Math.round(s.t)) : null,
@@ -151,12 +151,15 @@ function routePath(): string {
   return i === -1 ? h : h.slice(0, i);
 }
 
+let writePending: (() => void) | null = null;
+/** Writes what the timeline on screen still holds back, so the page's address is whole before Copy link reads it. */
+export const flushQuery = () => writePending?.();
+
 /**
  * Writes query patches with `setQuery` (replaceState), at most once every
  * `ms` (leading + trailing), so zooming does not thrash the address bar.
  * Writes are tied to the route they were scheduled on: a pending write never
- * lands on the next market after navigation. `flush` writes what is pending
- * now (before copying the link).
+ * lands on the next market after navigation.
  */
 export function useQueryWriter(ms = 150) {
   const pending = useRef<Record<string, string | null> | null>(null);
@@ -186,13 +189,14 @@ export function useQueryWriter(ms = 150) {
     [flush, ms],
   );
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    writePending = flush;
+    return () => {
+      writePending = null;
       window.clearTimeout(timer.current);
       pending.current = null;
-    },
-    [],
-  );
+    };
+  }, [flush]);
 
-  return { write, flush };
+  return write;
 }

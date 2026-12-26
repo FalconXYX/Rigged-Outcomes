@@ -1,310 +1,188 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
-import { Button, Link, SkeletonBox } from "@primer/react";
-import { ArrowRightIcon } from "@primer/octicons-react";
-import type { MarketIndex, MarketIndexEntry } from "../types";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { flushSync } from "react-dom";
+import { Button } from "@primer/react";
+import type { MarketIndex, Topic } from "../types";
 import type { Async } from "../lib/data";
-import { fmtDate, fmtDay, fmtDayYY, fmtInt, fmtPct, fmtT, fmtUSDCompact, plural, smartQuotes, toDate } from "../lib/format";
-import { href, setQuery, useQuery } from "../lib/router";
 import { announce } from "../lib/announce";
-import { ErrorNote, Legend, Segmented, Switch, Toolbar, ToolbarGroup, type LegendItem } from "../components/ui";
+import { readKey, writeKey } from "../lib/api";
+import { fmtInt, plural } from "../lib/format";
+import { setQuery, useQuery } from "../lib/router";
+import { prefersReducedMotion } from "../lib/useSize";
+import { ErrorNote, Key, useLitCard, type KeyItem } from "../components/ui";
+import { RingMark, WhoIcon } from "../components/who";
 import { Hero } from "./home/Hero";
-import { MiniTimeline } from "./home/MiniTimeline";
-import { FlagMix } from "./home/FlagMix";
-import { useReveal } from "./home/useReveal";
-import { useFlip } from "./home/useFlip";
+import { MarketCard, SkeletonCard } from "./home/MarketCard";
+import { SortFilter } from "./home/SortFilter";
+import { Topics } from "./home/Topics";
+import { useFlipList } from "./home/useFlip";
 import {
   DEFAULT_VIEW,
-  RESOLVED_OPTIONS,
   SORT_OPTIONS,
+  TOPICS,
   filterMarkets,
-  isDefaultView,
+  inTopic,
+  parseTopic,
   readSavedView,
   saveView,
   sortMarkets,
   viewFrom,
   viewQuery,
   type HomeView,
-  type MarketFilters,
-  type ResolvedFilter,
-  type SortKey,
 } from "./home/ranking";
+import type { Series } from "./home/reading";
 import "../components/shell.css";
 import "./home.css";
 import "./home/preview.css";
 
-/* ── Shared market helpers (also used by MarketPage) ── */
-
-const SHORT_TITLES: Record<string, string> = {
-  usiran: "US strikes Iran",
-  superbowl: "Super Bowl halftime opener",
-  tarrif: "Supreme Court tariff ruling",
-  fired: "Kristi Noem out",
-  maduro: "Maduro out",
-  openai: "OpenAI browser",
-  oscars: "Oscars Best Actor",
-};
-
-/** Compact market name (loading labels); falls back to the full title. */
-/** "Will Saudi Arabia take military action against Yemen on October 18?" → "Saudi Arabia take military action…" */
-function compactTitle(title: string): string {
-  let t = title.trim().replace(/^will\s+/i, "").replace(/\?$/, "");
-  t = t.replace(/\s+(on|by|before|in|at)\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(,\s*\d{4})?$/i, "");
-  t = t.replace(/\s+(by|before|in)\s+(the\s+end\s+of\s+)?\d{4}$/i, "");
-  if (t.length <= 34) return t;
-  const cut = t.slice(0, 34);
-  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 20)).replace(/[\s,;:–-]+$/, "")}…`;
-}
-
-export const shortTitle = (m: { name: string; title: string }) => SHORT_TITLES[m.name] ?? compactTitle(m.title);
-
-/**
- * "Jan 19 – Feb 28, 2026" (year once when both ends share it). Across years:
- * "Sep 27, 2025 – Mar 16, 2026", or "Sep 27 ’25 – Mar 16 ’26" when `compact`
- * (cards, where the range shares a row with the Resolved mark).
- */
-export function fmtSpan(start: number, end: number, { compact = false }: { compact?: boolean } = {}) {
-  const a = toDate(start);
-  const b = toDate(end);
-  if (a.getUTCFullYear() === b.getUTCFullYear()) return `${fmtDay(a)} – ${fmtDate(b)}`;
-  return compact ? `${fmtDayYY(a)} – ${fmtDayYY(b)}` : `${fmtDate(a)} – ${fmtDate(b)}`;
-}
-
-export const spanTitle = (start: number, end: number) => `First trade ${fmtT(start)} · last trade ${fmtT(end)}`;
-
-/** "● Resolved · Yes": a key dot (teal Yes / red No, shell.css) and label text. No box. */
-export function ResolvedChip({ outcome }: { outcome: string | null }) {
-  if (!outcome) return null;
-  return (
-    <span className="resolved" data-outcome={outcome.toLowerCase()} title={`This market resolved ${outcome}`}>
-      <span className="key-dot" aria-hidden />
-      Resolved · <b>{outcome}</b>
-    </span>
-  );
-}
-
-/* ── Market cards ───────────────────────────────────────────────────────── */
-
-function Figure({ label, value, keyColor }: { label: string; value: ReactNode; keyColor?: string }) {
-  return (
-    <div className="mc-fig">
-      <dt className="label">
-        {keyColor && <span className="key-dot" style={{ "--key": keyColor } as CSSProperties} aria-hidden />}
-        {label}
-      </dt>
-      <dd className="tabular">{value}</dd>
-    </div>
-  );
-}
-
-/** A plain left click names the title for the view transition, so it glides into the market page's h1. */
-function glideTitle(e: MouseEvent<HTMLAnchorElement>) {
-  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-  e.currentTarget.style.viewTransitionName = "ro-title";
-}
-
-/**
- * The whole card links to the timeline through the title link's stretched ::after; the Flagged-traders link sits
- * above that overlay as its own link (never an <a> inside an <a>). "Timeline" is the title's destination, so it is
- * a visual affordance only.
- */
-function MarketCard({
-  m,
-  i,
-  intro,
-  itemRef,
-}: {
-  m: MarketIndexEntry;
-  i: number;
-  intro: boolean;
-  itemRef: (el: HTMLLIElement | null) => void;
-}) {
-  const [ref, phase] = useReveal<HTMLElement>(intro);
-  const title = smartQuotes(m.title);
-  return (
-    <li ref={itemRef} className="mc-item">
-      <article ref={ref} className={intro ? "card market-card ro-enter" : "card market-card"} style={{ "--ro-i": i } as CSSProperties} data-phase={phase} aria-labelledby={`mc-${m.name}-title`}>
-        <div className="mc-top label">
-          <ResolvedChip outcome={m.correctOutcome} />
-          <span className="mc-dates tabular" title={spanTitle(m.start, m.end)}>
-            {fmtSpan(m.start, m.end, { compact: true })}
-          </span>
-        </div>
-        <h3 className="mc-title" id={`mc-${m.name}-title`}>
-          <a className="mc-link" href={href.market(m.name)} title={title} onClick={glideTitle}>
-            {title}
-          </a>
-        </h3>
-        <MiniTimeline m={m} />
-        <FlagMix mix={m.preview.flagMix} />
-        <dl className="mc-figs">
-          <Figure label="Volume" value={fmtUSDCompact(m.totalVolume)} />
-          {/* The Traders tab's whale set: Flagged accounts and Flagged capital are computed over it. */}
-          <Figure label="Whales" value={fmtInt(m.traderWhales ?? m.whaleCount)} keyColor="var(--c-whale)" />
-          <Figure label="Flagged accounts" value={fmtInt(m.flaggedAccounts)} keyColor="var(--c-critical)" />
-          {/* Same metric, label and key as the Traders tab's "Flagged capital" (export: flaggedWhaleCapitalPct). */}
-          <Figure label="Flagged capital" value={fmtPct(m.pctSuspicious)} keyColor="var(--c-critical)" />
-        </dl>
-        <div className="mc-foot">
-          <span className="mc-act" aria-hidden>
-            Timeline
-            <ArrowRightIcon size={16} />
-          </span>
-          <Link className="mc-act mc-act-alt" href={href.market(m.name, "traders")}>
-            Flagged traders<span className="visually-hidden">: {shortTitle(m)}</span>
-            <ArrowRightIcon size={16} />
-          </Link>
-        </div>
-      </article>
-    </li>
-  );
-}
-
-/** The one key for every card preview (marks only; the series palette). */
-const PREVIEW_KEY: LegendItem[] = [
-  { key: "whale", label: "Whale bet", color: "var(--c-whale)", shape: "dot" },
-  { key: "hi", label: "Highlighted user", color: "var(--c-highlight)", shape: "dot" },
-  { key: "odds", label: "Odds", color: "var(--c-odds)", shape: "line" },
-  { key: "crowd", label: "Crowd volume", color: "var(--c-crowd)", shape: "rect" },
-  { key: "event", label: "Event", color: "var(--c-event)", shape: "dash" },
+/** The cards' legend and its control. Highlighted users comes and goes with its markets, so it stands last. */
+const KEYS: (KeyItem & { id: Series })[] = [
+  { id: "whale", label: "Whale bets", mark: <WhoIcon who="whale" size={20} />, color: "var(--c-whale)" },
+  {
+    id: "odds",
+    label: "Odds",
+    mark: (
+      <svg viewBox="0 0 32 20" aria-hidden>
+        <path className="mt-odds" d="M1 13C4 13 4 9.500 7 9.500S10.500 14.500 14 14.500S18 11 20.500 11S23 3 26 3H31" />
+      </svg>
+    ),
+    color: "var(--c-odds)",
+  },
+  { id: "crowd", label: "Crowd", mark: <WhoIcon who="person" size={20} />, color: "var(--c-crowd)" },
+  { id: "hi", label: "Highlighted", rest: " users", mark: <RingMark size={20} />, color: "var(--fgColor-default)" },
 ];
 
-/** A skeleton bar in a box that already holds the line's final height, so nothing shifts when the bar shows. */
-function Bone({ line, width = "100%", height = "100%" }: { line: string; width?: string; height?: string }) {
-  return (
-    <div className={`mc-bone mc-bone-${line}`}>
-      <SkeletonBox delay="short" width={width} height={height} />
-    </div>
-  );
-}
+/** Where this browser keeps the series a visitor hid. */
+const HIDDEN_KEY = "ro-home-series";
+const NONE: ReadonlySet<string> = new Set();
 
-/** The card's anatomy at the card's heights. */
-function SkeletonCard() {
-  return (
-    <li className="mc-item" aria-hidden>
-      <div className="card market-card is-skeleton">
-        <Bone line="label" width="160px" height="12px" />
-        <Bone line="title" width="80%" height="16px" />
-        <Bone line="preview" />
-        <div className="fm">
-          <Bone line="label" width="136px" height="12px" />
-          <Bone line="bar" />
-          <Bone line="legend" width="60%" height="12px" />
-        </div>
-        <div className="mc-figs">
-          {Array.from({ length: 4 }, (_, i) => (
-            <div key={i} className="mc-fig">
-              <Bone line="label" width="64px" height="12px" />
-              <Bone line="value" width="56px" height="20px" />
-            </div>
-          ))}
-        </div>
-        <div className="mc-foot">
-          <Bone line="act" width="200px" height="14px" />
-        </div>
-      </div>
-    </li>
-  );
-}
+/** How many cards All shows before its Show all button. */
+const FIRST = 8;
 
-/** The card entrance plays once per visit, not on every return to home. */
-let introPlayed = false;
+/** Show all was pressed in this visit: coming back from a market finds the list, and the scroll position, as they were. */
+let allShown = false;
+
+const focusTitle = () => document.getElementById("markets-title")?.focus({ preventScroll: true });
+
+const toTabs = () =>
+  document.getElementById("markets")?.scrollIntoView({ behavior: prefersReducedMotion() ? "instant" : "smooth", block: "start" });
 
 export function Home({ index }: { index: Async<MarketIndex> }) {
   const markets = index.data?.markets;
-  const [intro, setIntro] = useState(() => !introPlayed);
-  useEffect(() => {
-    if (markets) introPlayed = true;
-  }, [markets]);
+  const failed = index.status === "error";
 
   const query = useQuery();
   // Read as home mounts, so a saved sort is the first order drawn.
   const [saved, setSaved] = useState(readSavedView);
-  const { sort, resolved, flagged } = viewFrom(query, saved);
-  const filters = useMemo<MarketFilters>(() => ({ resolved, flagged }), [resolved, flagged]);
-  const active = !isDefaultView(sort, filters);
-  // The address carries a sort or filter itself (a shared link, or Back to a changed view).
-  const linked = query.sort != null || query.resolved != null || query.flagged != null;
-  const ordered = useMemo(
-    () => (markets ? sortMarkets(filterMarkets(markets, filters), sort) : null),
-    [markets, sort, filters],
+  const view = viewFrom(query, saved);
+  const { sort, resolved, flagged } = view;
+  const hasTopics = markets?.some((m) => m.topic) ?? false;
+  const topic = hasTopics ? parseTopic(query.topic) : null;
+  const [all, setAll] = useState(allShown);
+
+  const found = useMemo(
+    () => sortMarkets(filterMarkets(markets ?? [], { resolved, flagged }), sort),
+    [markets, sort, resolved, flagged],
   );
-  const orderKey = ordered ? ordered.map((m) => m.name).join("|") : "";
-  const { register, snapshot } = useFlip(orderKey);
+  const list = inTopic(found, topic);
+  const ends = !topic && list.length > FIRST;
+  const { shown, settled, register } = useFlipList({
+    keys: (ends && !all ? list.slice(0, FIRST) : list).map((m) => m.name),
+    /** How many Show all shows; 0: no button. */
+    total: ends ? list.length : 0,
+  });
+  const cards = shown.keys.flatMap((name) => markets?.find((m) => m.name === name) ?? []);
+
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set(readKey(HIDDEN_KEY)?.split(" ")));
+  const [spot, setSpot] = useState<string | null>(null);
+  const keys = KEYS.filter((k) => k.id !== "hi" || cards.some((m) => m.preview.whales.some((w) => w.hi)));
+  // Highlighted users can go while it is the only series on: then all show, since an empty chart says nothing.
+  const off = keys.every((k) => hidden.has(k.id)) ? NONE : hidden;
+  const lit = keys.find((k) => k.id === spot && !off.has(k.id))?.id ?? null;
+  const toggle = (id: string) => {
+    const next = new Set(off);
+    if (!next.delete(id)) next.add(id);
+    setHidden(next);
+    writeKey(HIDDEN_KEY, [...next].join(" ") || null);
+  };
+
+  const hover = useLitCard();
+  // the cards moved under a resting pointer
+  useEffect(() => hover.list.onPointerLeave(), [shown]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** What `v` leaves of a topic: "22 markets", "13 of 22 markets", "3 of 5 Tech markets". */
+  const count = (v: HomeView, t: Topic | null) => {
+    if (!markets) return "";
+    const of = inTopic(markets, t);
+    const n = filterMarkets(of, v).length;
+    const noun = t ? `${TOPICS.find((o) => o.id === t)!.label} market` : "market";
+    return n === of.length ? plural(n, noun) : `${fmtInt(n)} of ${plural(of.length, noun)}`;
+  };
+  // The new list is under the controls, so a screen reader is told how many markets it holds and in what order.
+  const say = (v: HomeView, t: Topic | null) => {
+    if (markets) announce(`${count(v, t)}, sorted by ${SORT_OPTIONS.find((o) => o.value === v.sort)!.label}`);
+  };
 
   // Every change shows the whole view: saved as the visitor's choice (the default view forgets it) and written to the address.
-  // The new list is under the controls, so a screen reader is told how many markets it holds and in what order.
-  const show = useCallback(
-    (next: HomeView) => {
-      snapshot();
-      // A moved card would replay its entrance, and a card filtered back in arrives through useFlip's fade instead.
-      setIntro(false);
-      setSaved(saveView(next));
-      setQuery(viewQuery(next));
-      if (!markets) return;
-      const n = filterMarkets(markets, next).length;
-      const by = SORT_OPTIONS.find((o) => o.value === next.sort)?.label ?? "";
-      announce(`${plural(n, "market")} shown, sorted by ${by}`);
-    },
-    [snapshot, markets],
-  );
-  const changeSort = useCallback(
-    (s: SortKey) => {
-      if (s !== sort) show({ sort: s, ...filters });
-    },
-    [sort, filters, show],
-  );
-  const changeResolved = useCallback((r: ResolvedFilter) => show({ sort, ...filters, resolved: r }), [sort, filters, show]);
-  const changeFlagged = useCallback((v: boolean) => show({ sort, ...filters, flagged: v }), [sort, filters, show]);
-  const clearTools = useCallback(() => show(DEFAULT_VIEW), [show]);
+  const show = (v: HomeView) => {
+    setSaved(saveView(v));
+    setQuery(viewQuery(v));
+    say(v, topic);
+  };
+  const pick = (t: Topic | null) => {
+    setQuery({ topic: t }, { push: true });
+    say(view, t);
+  };
+  const opened = useRef<Topic | null>(null);
+  const openFromCard = (t: Topic) => {
+    if (t === topic) toTabs();
+    else pick((opened.current = t));
+    focusTitle();
+  };
+  // The tabs come back into view once the topic's list is in: a page that gets shorter stops a scroll on its way.
+  useEffect(() => {
+    if (!settled || !opened.current || opened.current !== topic) return;
+    opened.current = null;
+    toTabs();
+  });
 
-  const count =
-    markets && ordered
-      ? ordered.length === markets.length
-        ? plural(markets.length, "market")
-        : `${fmtInt(ordered.length)} of ${plural(markets.length, "market")}`
-      : null;
+  const toggleAll = (e: MouseEvent<HTMLElement>) => {
+    const byKey = e.currentTarget.matches(":focus-visible");
+    allShown = !all;
+    flushSync(() => setAll(allShown));
+    // Tab goes on from the first card that came, not from the button under the last.
+    if (allShown && byKey) document.querySelectorAll<HTMLElement>("a.mc-link")[FIRST]?.focus({ preventScroll: true });
+  };
 
   return (
     <div className="home">
       <Hero />
-      <section
-        id="markets"
-        className="container markets"
-        aria-labelledby="markets-title"
-        aria-busy={index.status === "loading"}
-      >
-        <div className="section-head markets-head">
-          <div className="markets-title-row">
-            <h2 id="markets-title" className="section-title" tabIndex={-1}>
-              Markets
-            </h2>
-            {count && <p className="markets-count tabular">{count}</p>}
-          </div>
-          <p className="markets-sub">Pick a market to see when the big winning bets landed and which accounts were flagged.</p>
-          <Toolbar
-            label="Sort & filter"
-            active={active}
-            defaultOpen={linked}
-            onClear={clearTools}
-            aria-label="Sort and filter markets"
-          >
-            <ToolbarGroup label="Sort">
-              <Segmented value={sort} options={SORT_OPTIONS} onChange={changeSort} label="Sort markets by" narrow="dropdown" />
-            </ToolbarGroup>
-            <ToolbarGroup label="Resolved">
-              <Segmented value={filters.resolved} options={RESOLVED_OPTIONS} onChange={changeResolved} label="Resolved outcome" />
-            </ToolbarGroup>
-            <ToolbarGroup>
-              <Switch checked={filters.flagged} onChange={changeFlagged} label="Flagged only" />
-            </ToolbarGroup>
-          </Toolbar>
+      <section id="markets" className="container markets" aria-labelledby="markets-title" aria-busy={index.status === "loading"}>
+        <div className="mk-row">
+          <h2 id="markets-title" className="section-title" tabIndex={-1}>
+            Markets
+          </h2>
+          {!failed && (
+            <>
+              {hasTopics ? (
+                <Topics topic={topic} markets={found} onPick={pick} />
+              ) : (
+                <p className="mk-topics tabular">{count(view, null)}</p>
+              )}
+              <SortFilter
+                view={view}
+                count={count(view, topic)}
+                onChange={(v) => show({ ...view, ...v })}
+                onClear={() => show(DEFAULT_VIEW)}
+              />
+            </>
+          )}
         </div>
-        {index.status === "error" ? (
+        {failed ? (
           <ErrorNote error={index.error}>
             <Button
               onClick={() => {
                 // Retry unmounts this button; park focus on the section title so it isn't lost.
-                document.getElementById("markets-title")?.focus();
+                focusTitle();
                 index.retry();
               }}
             >
@@ -313,19 +191,51 @@ export function Home({ index }: { index: Async<MarketIndex> }) {
           </ErrorNote>
         ) : (
           <>
-            <div className="preview-key" role="group" aria-label="How to read a preview">
-              <Legend items={PREVIEW_KEY} />
+            <div className="mk-keys">
+              <Key size="large" items={keys} hidden={off} onToggle={toggle} onPoint={setSpot} label="What the charts show" />
             </div>
-            <ul className="market-grid">
-            {!ordered && (
-              <li className="visually-hidden" role="status">
-                Loading markets…
-              </li>
-            )}
-            {ordered
-              ? ordered.map((m, i) => <MarketCard key={m.name} m={m} i={i} intro={intro} itemRef={register(m.name)} />)
-              : Array.from({ length: 6 }, (_, i) => <SkeletonCard key={i} />)}
+            <ul className="market-grid" data-spot={lit ?? undefined} data-hide={[...off].join(" ") || undefined} {...hover.list}>
+              {!markets && (
+                <li className="visually-hidden" role="status">
+                  Loading markets…
+                </li>
+              )}
+              {markets
+                ? cards.map((m) => (
+                    <MarketCard
+                      key={m.name}
+                      m={m}
+                      hover={hover.card(m.name)}
+                      spot={lit}
+                      hidden={off}
+                      onTopic={openFromCard}
+                      itemRef={register(m.name)}
+                    />
+                  ))
+                : Array.from({ length: FIRST }, (_, i) => <SkeletonCard key={i} />)}
             </ul>
+            {markets && !cards.length && (
+              <p className="mk-none">
+                No market matches.
+                {found.length < markets.length && (
+                  <Button
+                    size="small"
+                    className="ro-btn"
+                    onClick={() => {
+                      focusTitle(); // this button goes with the line
+                      show(DEFAULT_VIEW);
+                    }}
+                  >
+                    Clear
+                  </Button>
+                )}
+              </p>
+            )}
+            {shown.total > 0 && (
+              <Button block size="large" className="mk-all ro-btn-key" onClick={toggleAll}>
+                {cards.length < shown.total ? `Show all ${plural(shown.total, "market")}` : "Show fewer"}
+              </Button>
+            )}
           </>
         )}
       </section>

@@ -19,12 +19,17 @@
   --ro-duration-glide: var(--motion-duration-medium);
   --ro-duration-chart: var(--motion-duration-medium);
   --ro-duration-chart-zoom: var(--motion-duration-long);
-  --ro-duration-reveal: var(--motion-duration-long);
+  --ro-duration-sweep: var(--base-duration-800);
   --ro-duration-progress: 8s;
   --ro-duration-confirm: 1800ms;
+  --ro-duration-hint: 1500ms;
   --ro-delay-pending: var(--base-duration-300);
   --ro-delay-progress: var(--base-duration-200);
+  --ro-delay-point: 150ms;
+  --ro-delay-dim: var(--base-duration-100);
   --ro-stagger: var(--base-duration-50);
+  --ro-dim-opacity: 0.45;
+  --ro-dim-series: 0.32;
   --ro-press-scale: 0.97;
   --ro-rise: var(--base-size-8);
   --ro-slide: var(--base-size-4);
@@ -40,9 +45,10 @@
     --ro-duration-enter: var(--motion-duration-micro);
     --ro-duration-result: var(--motion-duration-micro);
     --ro-duration-reorder: 0ms;
+    --ro-duration-route: var(--motion-duration-micro);
     --ro-duration-chart: 0ms;
     --ro-duration-chart-zoom: 0ms;
-    --ro-duration-reveal: 0ms;
+    --ro-duration-sweep: 0ms;
     --ro-stagger: 0ms;
     --ro-press-scale: 1;
     --ro-rise: 0px;
@@ -103,6 +109,51 @@ button:is([data-component="Button"], [data-component="IconButton"]):is([data-var
   to {
     opacity: 0;
     translate: 0 calc(-1 * var(--ro-slide));
+  }
+}
+
+/* A pop-up (ui.css) grows from its button and shrinks back into it; docked on a phone it rises from the bottom edge. */
+.ro-popup {
+  animation: ro-popup-in var(--ro-duration-open) var(--motion-easing-enter) backwards;
+}
+
+.ro-popup.is-closing {
+  animation: ro-popup-out var(--ro-duration-close) var(--motion-easing-exit) forwards;
+  pointer-events: none;
+}
+
+@keyframes ro-popup-in {
+  from {
+    opacity: 0;
+    scale: 0.6;
+  }
+}
+
+@keyframes ro-popup-out {
+  to {
+    opacity: 0;
+    scale: 0.6;
+  }
+}
+
+@media (max-width: 767.98px) {
+  .ro-popup {
+    animation-name: ro-sheet-in;
+  }
+  .ro-popup.is-closing {
+    animation-name: ro-sheet-out;
+  }
+}
+
+@keyframes ro-sheet-in {
+  from {
+    translate: 0 100%;
+  }
+}
+
+@keyframes ro-sheet-out {
+  to {
+    translate: 0 100%;
   }
 }
 
@@ -192,8 +243,12 @@ button:is([data-component="Button"], [data-component="IconButton"]):is([data-var
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ro-result {
+  .ro-result,
+  .ro-popup {
     animation-name: ro-fade-in;
+  }
+  .ro-popup.is-closing {
+    animation-name: ro-fade-out;
   }
 }
 
@@ -203,9 +258,16 @@ button:is([data-component="Button"], [data-component="IconButton"]):is([data-var
   }
 }
 
+@keyframes ro-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
 /* ── View transitions ──────────────────────────────────────────────── */
 
-/* Routes and theme switches cross-fade; lib/motion.ts skips the transition under reduced motion. */
+/* Routes and theme switches cross-fade; lib/motion.ts skips the transition under reduced motion. A market's tabs
+   change without one: views/travel.ts moves the whales from tab to tab. */
 ::view-transition-group(*),
 ::view-transition-old(*),
 ::view-transition-new(*) {
@@ -229,4 +291,10 @@ html.ro-route::view-transition-new(ro-progress) {
 ::view-transition-old(ro-title),
 ::view-transition-new(ro-title) {
   animation-duration: var(--ro-duration-glide);
+}
+
+/* from or to a page without that title it comes and goes with its own page */
+::view-transition-old(ro-title):only-child,
+::view-transition-new(ro-title):only-child {
+  animation-duration: var(--ro-duration-route);
 }

@@ -6,28 +6,29 @@ import {
   useMemo,
   useRef,
   useState,
-  type FocusEvent,
-  type KeyboardEvent,
   type MouseEvent as RMouseEvent,
   type PointerEvent as RPointerEvent,
 } from "react";
 import * as d3 from "d3";
 import type { TimelineData } from "../../types";
-import { useSize, useViewportHeight } from "../../lib/useSize";
-import { fmtPct, fmtT, fmtUSD, plural, timeTickFormat, toDate } from "../../lib/format";
+import { useSize } from "../../lib/useSize";
+import { fmtOdds, fmtT, fmtUSD, plural, timeTickFormat, toDate } from "../../lib/format";
 import { duration } from "../../lib/motion";
-import { TipRow, Tooltip } from "../../components/ui";
+import { TipRow, Tooltip, ZoomHint, moved, useZoomHint } from "../../components/ui";
+import { crowdDots } from "../../components/who";
+import { useFontVersion } from "../traders/paint";
 import {
   HOUR,
   areaPath,
   chartFont,
   clampDomain,
-  layoutLabels,
+  dotAt,
+  heightUnder,
+  inDrawOrder,
   linePath,
   maxInside,
   nearestIndex,
   pinCorner,
-  placeThresholdLabel,
   sameDomain,
   textWidth,
   timeTicks,
@@ -35,20 +36,27 @@ import {
   usdTicks,
   whaleAutorange,
   whaleRadius,
+  zoomDomain,
   type Corner,
   type Domain,
+  type Dot,
   type View,
   type Visibility,
 } from "./model";
-import { useFontsReady, useSettled, useTweened } from "./hooks";
-import { Overview } from "./Overview";
+import { useScrollDrop, useSettled, useTweened } from "./hooks";
+import { keysHelp, useChartKeys } from "./keys";
+import { placeNames } from "./names";
+import { ReplayBar } from "./ReplayBar";
 import { PinnedWhale, WhaleTip } from "./WhaleCard";
 import { useReplayFrames, useReplaySnapshot, type ReplayEngine } from "./replay";
 
-export interface TimelineChartProps {
+/** What the laptop's chart and the phone's both draw from. */
+export interface ChartProps {
   tl: TimelineData;
   view: View;
   vis: Visibility;
+  /** The series a key points at, which keeps its strength while the rest steps back. */
+  lit: string | null;
   domain: Domain;
   /** Where the x-domain is heading (animation target) — y axes fit to this. */
   fitDomain: Domain;
@@ -59,24 +67,40 @@ export interface TimelineChartProps {
   onReset: () => void;
   /** Market replay: while it is active the chart reveals marks up to its playhead. */
   replay: ReplayEngine;
+  /** Per bet: how many flags its account has (0 to 2), and its id on the way to another tab (travel.ts). */
+  flags: readonly number[];
+  keys: readonly string[];
 }
-
-/** Clearance kept either side of the threshold label's text, px. */
-const THRESH_PAD_X = 4;
 
 /** Margin widths, desktop / mobile. */
 const DESKTOP = { rNone: 18, bottom: 30 };
 const MOBILE = { rNone: 10, bottom: 28 };
-/** Below this plot width, names that would need a long leader are left to their tooltip. */
-const NARROW_PLOT = 500;
+/** px between two of the crowd's dots, as on the cards. */
+const CROWD_PITCH = 6;
 
-interface Dot {
-  i: number;
-  x: number;
-  y: number;
-  r: number;
-  hi: boolean;
+/** The odds line's highest and lowest px between two x positions. */
+function oddsBetween(
+  tl: TimelineData,
+  plot: { v0: number; kx: number; oy: (v: number) => number },
+  x0: number,
+  x1: number,
+): [number, number] | null {
+  const { t: ts, pct } = tl.odds;
+  const i0 = Math.max(0, d3.bisectLeft(ts, plot.v0 + x0 / plot.kx) - 1);
+  const i1 = Math.min(ts.length, d3.bisectRight(ts, plot.v0 + x1 / plot.kx) + 1);
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let i = i0; i < i1; i++) {
+    const y = plot.oy(pct[i]);
+    if (y < lo) lo = y;
+    if (y > hi) hi = y;
+  }
+  return i1 > i0 ? [lo, hi] : null;
 }
+
+/** A highlighted user's ink ring stands this far outside the dot, and the ring on the bet one points at or pins outside both. */
+const INK_RING = 3.5;
+const ringOf = (d: Dot) => d.r + (d.hi ? 6 : 3.5);
 
 /** An event marker's place on the plot: its label's centre and row. */
 interface Chip {
@@ -88,6 +112,8 @@ interface Chip {
 }
 
 const chipKey = (c: Chip) => `${c.e.t}|${c.e.label}`;
+/** The middle of its label: the first row stands over the plot, `top` px high, the next ones in it. */
+const chipY = (c: Chip, top: number) => (c.row === 0 ? 16 - top : 12 + c.row * 20);
 
 interface Hover {
   px: number;
@@ -96,7 +122,8 @@ interface Hover {
   dot: Dot | null;
 }
 
-export function TimelineChart(props: TimelineChartProps) {
+/** `height` is what the window leaves the chart (lib/useSize.ts's useRoom). */
+export function TimelineChart(props: ChartProps & { height: number }) {
   const [ref, { width }] = useSize<HTMLDivElement>();
   return (
     <div ref={ref} className="chart tl-chart">
@@ -105,8 +132,25 @@ export function TimelineChart(props: TimelineChartProps) {
   );
 }
 
-function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDomain, onReset, replay, width }: TimelineChartProps & { width: number }) {
-  const fontsReady = useFontsReady();
+function ChartBody({
+  tl,
+  view,
+  vis,
+  lit,
+  domain,
+  fitDomain,
+  full,
+  pinned,
+  onPin,
+  onDomain,
+  onReset,
+  replay,
+  flags,
+  keys,
+  width,
+  height,
+}: ChartProps & { width: number; height: number }) {
+  const fontsReady = useFontVersion();
   // Chart text is 12px (--ro-chart-text): labels, event names, titles and time tags at 600, ticks at 500 (the CSS paints the same).
   const { labelFont, tickFont } = useMemo(() => ({ labelFont: chartFont(600), tickFont: chartFont(500) }), []);
   const clipId = "tl-clip-" + useId().replace(/[^a-zA-Z0-9_-]/g, "");
@@ -115,8 +159,6 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
   const rp = useReplaySnapshot(replay);
   const replayOn = rp.active;
   const mobile = width < 640;
-  // Fits the screen it is used on: capped at the viewport less the header, never under 300px (a11y #45).
-  const height = Math.min(mobile ? 420 : 560, Math.max(300, useViewportHeight() - 60));
   const M = mobile ? MOBILE : DESKTOP;
   const hasOdds = tl.odds.t.length > 1;
   const showOdds = vis.odds && hasOdds;
@@ -206,7 +248,8 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
     return {
       odds: showOdds ? linePath(tl.odds.t, tl.odds.pct, v0, v1, sx, plot.oy, plotW) : "",
       crowdAvg: view !== "whales" ? linePath(h.t, h.avg, v0, v1, sx, plot.cy, plotW) : "",
-      crowdWash: view === "cmp" ? areaPath(h.t, h.avg, v0, v1, sx, plot.cy, plotW, plotH, true) : "",
+      crowdDots:
+        view !== "whales" ? crowdDots(heightUnder(h.t, h.avg, v0, v1, sx, plot.cy, plotW, plotH), plotW, plotH, CROWD_PITCH) : "",
       crowdRaw: view === "crowd" ? areaPath(h.t, h.vol, v0, v1, sx, plot.cy, plotW, plotH) : "",
     };
   }, [plot, view, showOdds, tl, plotW, plotH]);
@@ -222,31 +265,8 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
       if (x < -r || x > plot.plotW + r) return;
       out.push({ i, x, y: plot.wy(w.display), r, hi });
     });
-    // Big dots underneath, small on top; highlighted users above everything.
-    out.sort((a, b) => (a.hi === b.hi ? b.r - a.r : a.hi ? 1 : -1));
-    return out;
-  }, [tl, plot, vis.whales, vis.highlighted, view, maxDisplay, sizeScale]);
-
-  /** Visible whales in time order, for keyboard stepping. */
-  const timeOrder = useMemo(
-    () => [...dots].sort((a, b) => tl.whales[a.i].t - tl.whales[b.i].t || a.i - b.i),
-    [dots, tl],
-  );
-
-  const labels = useMemo(() => {
-    void fontsReady;
-    const items = dots
-      .filter((d) => d.hi && d.x >= 0 && d.x <= plot.plotW)
-      .map((d) => {
-        const text = tl.whales[d.i].label ?? "";
-        return { key: d.i, x: d.x, y: d.y, r: d.r, text, w: textWidth(text, labelFont) };
-      });
-    const others = dots.filter((d) => !d.hi);
-    return layoutLabels(items, plot.plotW, plot.plotH, others, {
-      lineH: mobile ? 14 : 15,
-      maxLeader: plot.plotW < NARROW_PLOT ? 40 : Infinity,
-    });
-  }, [dots, plot, tl, fontsReady, labelFont, mobile]);
+    return inDrawOrder(out, flags);
+  }, [tl, plot, vis.whales, vis.highlighted, view, maxDisplay, sizeScale, flags]);
 
   const chips = useMemo((): Chip[] => {
     void fontsReady;
@@ -267,6 +287,22 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
       return { ...c, cx, row };
     });
   }, [tl, plot, vis.events, fontsReady, labelFont]);
+
+  const names = useMemo(() => {
+    void fontsReady;
+    const own = dots
+      .filter((d) => d.hi && d.x >= 0 && d.x <= plot.plotW)
+      .map((d) => {
+        const text = tl.whales[d.i].label ?? "";
+        return { key: d.i, x: d.x, y: d.y, r: d.r + INK_RING + 0.5, text, w: textWidth(text, labelFont) };
+      });
+    return placeNames(own, {
+      W: plot.plotW,
+      dots: dots.filter((d) => !d.hi),
+      labels: chips.map((c) => ({ x0: c.cx - c.w / 2, x1: c.cx + c.w / 2, y0: chipY(c, mT) - 8, y1: chipY(c, mT) + 8 })),
+      odds: showOdds ? (x0, x1) => oddsBetween(tl, plot, x0, x1) : null,
+    });
+  }, [dots, chips, plot, mT, tl, fontsReady, labelFont, showOdds]);
 
   // A marker taken off the market (removed, or refused after its optimistic add) fades out where it stood.
   const [leaving, setLeaving] = useState<Chip[]>([]);
@@ -293,7 +329,8 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
       d3.select(xAxisRef.current).call(
         d3
           .axisBottom(plot.xUtc)
-          .tickValues(timeTicks(plot.xUtc, plot.plotW, tickFont, mobile ? 85 : 140))
+          // no date before the first trade or after the last
+          .tickValues(timeTicks(plot.xUtc, plot.plotW, tickFont, mobile ? 85 : 140).filter((d) => +d >= full[0] * 1000 && +d <= tl.span.end * 1000))
           .tickSizeOuter(0)
           .tickSize(5)
           .tickPadding(7)
@@ -333,7 +370,7 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
           .tickFormat((v) => `${+v}%`),
       );
     }
-  }, [plot, leftScale, leftTicks, wTicks, view, showOdds, mobile, tickFont]);
+  }, [plot, leftScale, leftTicks, wTicks, view, showOdds, mobile, tickFont, full, tl]);
 
   /* ── interaction ──────────────────────────────────────────────────── */
   const overlayRef = useRef<SVGRectElement>(null);
@@ -343,8 +380,8 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
   const lastPtr = useRef<{ px: number; py: number } | null>(null);
   const [hover, setHover] = useState<Hover | null>(null);
   const [dragging, setDragging] = useState(false);
-  /** Whale stepped to with the keyboard (index into tl.whales). */
-  const [kbFocus, setKbFocus] = useState<number | null>(null);
+  const [zoomHint, hintZoom] = useZoomHint();
+  const stepped = useChartKeys({ tl, dots, domain, full, pinned, onPin, onDomain, onReset, replay, onStep: () => setHover(null) });
 
   const live = useRef({ plot, dots, domain, full, onDomain, replay });
   live.current = { plot, dots, domain, full, onDomain, replay };
@@ -353,19 +390,8 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
     (px: number, py: number): Dot | null => {
       const { dots, replay } = live.current;
       // Dots the replay has not reached yet are not there to hit.
-      const until = replay.active ? replay.t : Infinity;
-      let best: Dot | null = null;
-      let bd = Infinity;
-      for (let k = 0; k < dots.length; k++) {
-        const d = dots[k];
-        if (tl.whales[d.i].t > until) continue;
-        const dist = Math.hypot(d.x - px, d.y - py);
-        if (dist <= Math.max(d.r + 8, 20) && dist <= bd) {
-          bd = dist;
-          best = d;
-        }
-      }
-      return best;
+      const here = replay.active ? dots.filter((d) => tl.whales[d.i].t <= replay.t) : dots;
+      return dotAt(here, px, py, INK_RING, (d) => Math.max(d.r + 8, 20));
     },
     [tl],
   );
@@ -384,6 +410,7 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
   useEffect(() => {
     if (lastPtr.current && !dragRef.current) setHover(computeHover(lastPtr.current.px, lastPtr.current.py));
   }, [plot, dots, computeHover]);
+  useScrollDrop(() => onPointerLeave());
 
   // Layout effect (declared before the sync below) so d3.zoom exists before
   // its transform is first mirrored from the domain. The overlay sits in a
@@ -433,8 +460,6 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
       const unit = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? plot.plotH : 1;
       const dx = ev.deltaX * unit;
       const dy = ev.deltaY * unit;
-      const span = domain[1] - domain[0];
-      const fw = full[1] - full[0];
       const rect = el.getBoundingClientRect();
       const px = Math.min(Math.max(ev.clientX - rect.left, 0), plot.plotW);
       const zoom = ev.ctrlKey || ev.metaKey;
@@ -449,13 +474,10 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
         // Pinch sends small ctrl + wheel deltas; a ⌘/Ctrl mouse notch is ~100px.
         const pinch = ev.ctrlKey && ev.deltaMode === 0 && Math.abs(ev.deltaY) < 40;
         const factor = Math.pow(2, Math.max(-0.8, Math.min(0.8, dy * (pinch ? 0.012 : 0.0022))));
-        const minSpan = Math.min(HOUR, fw);
-        const ns = Math.min(fw, Math.max(minSpan, span * factor));
-        const tp = plot.v0 + px / plot.kx; // time under the pointer stays put
-        const f = (px - plot.pad) / plot.innerW;
-        next = [tp - f * ns, tp - f * ns + ns];
+        next = zoomDomain(domain, full, factor, (px - plot.pad) / plot.innerW); // the time under the pointer stays put
       } else {
-        return; // the page scrolls; the heading hint says how to zoom
+        hintZoom(); // the page scrolls; the chart says once how to zoom
+        return;
       }
       // Claimed even at a zoom limit: ctrl + wheel would otherwise zoom the browser.
       ev.preventDefault();
@@ -492,11 +514,12 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
   }, [domain, full, innerW, plotH]);
 
   const onPointerMove = (e: RPointerEvent<SVGRectElement>) => {
+    if (!moved(e)) return;
     const r = e.currentTarget.getBoundingClientRect();
     const px = e.clientX - r.left;
     const py = e.clientY - r.top;
     lastPtr.current = { px, py };
-    if (kbFocus != null) setKbFocus(null);
+    if (stepped.at != null) stepped.leave();
     if (dragRef.current) return;
     setHover(computeHover(px, py));
   };
@@ -510,70 +533,10 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
     onPin(dot ? dot.i : null);
   };
 
-  /** Step the keyboard focus through the visible whales in time order. */
-  const step = (dir: 1 | -1) => {
-    // During a replay only the whales the playhead has reached are there to step through.
-    const order = replayOn ? timeOrder.filter((d) => tl.whales[d.i].t <= replay.t) : timeOrder;
-    if (!order.length) return;
-    const from = kbFocus ?? pinned;
-    let k = from != null ? order.findIndex((d) => d.i === from) : -1;
-    if (k >= 0) k = Math.min(order.length - 1, Math.max(0, k + dir));
-    else if (from != null) {
-      // The focused whale scrolled out of view: continue from its time.
-      const t = tl.whales[from].t;
-      k = dir > 0 ? order.findIndex((d) => tl.whales[d.i].t >= t) : order.findLastIndex((d) => tl.whales[d.i].t <= t);
-      if (k < 0) k = dir > 0 ? order.length - 1 : 0;
-    } else k = dir > 0 ? 0 : order.length - 1;
-    setHover(null);
-    setKbFocus(order[k].i);
-  };
-
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.target !== e.currentTarget) return; // not while focus is inside the pinned card
-    // During a replay ← → nudge the playhead instead (handled by the card).
-    if (replayOn && (e.key === "ArrowLeft" || e.key === "ArrowRight")) return;
-    const span = domain[1] - domain[0];
-    const c = (domain[0] + domain[1]) / 2;
-    let next: Domain | null = null;
-    if (e.key === "ArrowLeft") next = [domain[0] - span * 0.1, domain[1] - span * 0.1];
-    else if (e.key === "ArrowRight") next = [domain[0] + span * 0.1, domain[1] + span * 0.1];
-    else if (e.key === "+" || e.key === "=") next = [c - span / 3, c + span / 3];
-    else if (e.key === "-" || e.key === "_") next = [c - span * 0.75, c + span * 0.75];
-    else if (e.key === "0" || e.key === "Home") {
-      e.preventDefault();
-      onReset();
-      return;
-    } else if (e.key === "ArrowDown" || e.key === "]") {
-      if (!timeOrder.length) return;
-      e.preventDefault();
-      step(1);
-      return;
-    } else if (e.key === "ArrowUp" || e.key === "[") {
-      if (!timeOrder.length) return;
-      e.preventDefault();
-      step(-1);
-      return;
-    } else if ((e.key === "Enter" || e.key === " ") && kbFocus != null) {
-      e.preventDefault();
-      onPin(kbFocus === pinned ? null : kbFocus);
-      return;
-    } else if (e.key === "Escape" && kbFocus != null && pinned == null) {
-      setKbFocus(null);
-      return;
-    }
-    if (next) {
-      e.preventDefault();
-      onDomain(clampDomain(next, full));
-    }
-  };
-  const onBlur = (e: FocusEvent<HTMLDivElement>) => {
-    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setKbFocus(null);
-  };
-
   /* ── hover readouts ───────────────────────────────────────────────── */
   // A keyboard focus the playhead has since been scrubbed back past is dropped (nothing is drawn there).
   const kbDot =
-    kbFocus != null && !(replayOn && tl.whales[kbFocus].t > replay.t) ? (dots.find((d) => d.i === kbFocus) ?? null) : null;
+    stepped.at != null && !(replayOn && tl.whales[stepped.at].t > replay.t) ? (dots.find((d) => d.i === stepped.at) ?? null) : null;
   const active: Hover | null =
     hover ?? (kbDot ? { px: kbDot.x, py: kbDot.y, t: tl.whales[kbDot.i].t, dot: kbDot } : null);
   // The tooltip fades out where it last was (with what it last said).
@@ -628,18 +591,14 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
     () => (
       <g key="whales" className={`tl-layer tl-dots${focusIdx != null ? " dim" : ""}`}>
         {dots.map((d) => (
-          <circle
-            key={d.i}
-            data-i={d.i}
-            className={`tl-dot${d.hi ? " hi" : ""}${d.i === focusIdx || d.i === pinned ? " on" : ""}`}
-            cx={d.x}
-            cy={d.y}
-            r={d.r}
-          />
+          <g key={d.i} data-i={d.i} className={`tl-dot f${flags[d.i]}${d.hi ? " hi" : ""}${d.i === focusIdx || d.i === pinned ? " on" : ""}`}>
+            <circle className={d.hi ? "look-ring" : "look-halo"} cx={d.x} cy={d.y} r={d.r + (d.hi ? INK_RING : 1.25)} />
+            <circle data-w={keys[d.i]} cx={d.x} cy={d.y} r={d.r} />
+          </g>
         ))}
       </g>
     ),
-    [dots, focusIdx, pinned],
+    [dots, focusIdx, pinned, keys, flags],
   );
 
   // Highlighted users get a pulse ring when the replay reaches them.
@@ -730,47 +689,12 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
     svg.querySelectorAll<SVGElement>("[data-t]").forEach((el) => evs.push({ el, t: Number(el.dataset.t) }));
     marks.current = { els, state: new Uint8Array(tl.whales.length).fill(2), evs };
     applyReplay(replay.t, true);
-  }, [dots, labels, chips, pinned, replayOn, rp.checkpoint, tl, replay, applyReplay]);
+  }, [dots, names, chips, pinned, replayOn, rp.checkpoint, tl, replay, applyReplay]);
 
   useReplayFrames(replay, (t) => applyReplay(t, !replay.playing), [applyReplay, replay, plot]);
 
   const thresholdY = plot.wy(tl.threshold);
   const showThreshold = view === "whales" && vis.threshold && thresholdY >= 0 && thresholdY <= plot.plotH;
-  const thresholdLabel = `Whale threshold ${fmtUSD(tl.threshold)}`;
-  // Put the threshold label wherever along its line it hides the least; moved
-  // off the line (with a leader) when the line is buried in dots, dropped when
-  // even that would hide data — the legend still names the line.
-  const thresholdPos = useMemo(() => {
-    if (!showThreshold) return null;
-    void fontsReady;
-    const ts = tl.odds.t;
-    const ps = tl.odds.pct;
-    const oddsSpan = showOdds
-      ? (x0: number, x1: number): [number, number] | null => {
-          const i0 = Math.max(0, d3.bisectLeft(ts, plot.v0 + x0 / plot.kx) - 1);
-          const i1 = Math.min(ts.length, d3.bisectRight(ts, plot.v0 + x1 / plot.kx) + 1);
-          if (i1 <= i0) return null;
-          let lo = Infinity;
-          let hi = -Infinity;
-          for (let i = i0; i < i1; i++) {
-            const y = plot.oy(ps[i]);
-            if (y < lo) lo = y;
-            if (y > hi) hi = y;
-          }
-          return [lo, hi];
-        }
-      : undefined;
-    return placeThresholdLabel({
-      lineY: thresholdY,
-      w: textWidth(thresholdLabel, labelFont) + 2 * THRESH_PAD_X,
-      W: plot.plotW,
-      H: plot.plotH,
-      dots,
-      labels: labels.map((l) => l.box),
-      oddsSpan,
-    });
-  }, [showThreshold, thresholdLabel, thresholdY, dots, labels, plot, showOdds, tl, fontsReady, labelFont]);
-
   // Which right axes exist, and where.
   const whaleAxisX = plot.plotW;
   const oddsAxisX = view === "cmp" ? plot.plotW + rW : plot.plotW;
@@ -816,23 +740,18 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
       : view === "crowd"
         ? `Crowd volume per hour over time${showOdds ? ", with market odds" : ""}.`
         : `Comparison of crowd volume, whale positions${showOdds ? " and market odds" : ""} over time.`;
-  const keysHelp =
-    (view === "crowd"
-      ? "Arrow keys pan, plus and minus zoom, 0 resets."
-      : "Left and right arrows pan, plus and minus zoom, 0 resets; up and down arrows step through whales, Enter pins one.") +
-    " Space plays or pauses the market replay.";
   const reveal = replayOn ? `url(#${clipId}-r)` : undefined;
 
   return (
     <div
-      className={`tl-chart-body${dragging ? " is-dragging" : ""}${activeDot ? " is-over-dot" : ""}${replayOn ? " is-replay" : ""}${rp.playing ? " is-playing" : ""}`}
+      className={`tl-chart-body${dragging ? " is-dragging" : ""}${activeDot ? " is-over-dot" : ""}${replayOn ? " is-replay" : ""}${rp.drawing ? " is-drawing" : ""}${lit ? ` lit lit-${lit}` : ""}`}
       tabIndex={0}
       role="application"
-      aria-label={`${ariaLabel} ${keysHelp}`}
-      onKeyDown={onKeyDown}
-      onBlur={onBlur}
+      aria-label={`${ariaLabel} ${keysHelp(view !== "crowd")}`}
+      onKeyDown={stepped.onKeyDown}
+      onBlur={stepped.onBlur}
     >
-      <svg ref={svgRef} width={width} height={height} className="tl-svg" role="img" aria-label={ariaLabel}>
+      <svg ref={svgRef} width={width} height={height} className="tl-svg" data-travel role="img" aria-label={ariaLabel}>
         <defs>
           <clipPath id={clipId}>
             <rect x={0} y={-4} width={plot.plotW} height={plot.plotH + 6} />
@@ -858,7 +777,7 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
                 className="tl-event-line"
                 x1={Math.round(c.x) + 0.5}
                 x2={Math.round(c.x) + 0.5}
-                y1={c.row === 0 ? -mT + 26 : 4 + c.row * 20 + 14}
+                y1={chipY(c, mT) + (c.row === 0 ? 10 : 6)}
                 y2={plot.plotH}
               />
             ))}
@@ -868,7 +787,7 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
                 className="tl-event-line is-leaving"
                 x1={Math.round(c.x) + 0.5}
                 x2={Math.round(c.x) + 0.5}
-                y1={c.row === 0 ? -mT + 26 : 4 + c.row * 20 + 14}
+                y1={chipY(c, mT) + (c.row === 0 ? 10 : 6)}
                 y2={plot.plotH}
               />
             ))}
@@ -879,7 +798,7 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
               {view === "crowd" && vis.crowdRaw && (
                 <path key="crowdRaw" className="tl-layer tl-crowd-raw" d={paths.crowdRaw} clipPath={`url(#${clipId}-x)`} />
               )}
-              {view === "cmp" && vis.crowd && <path key="crowdWash" className="tl-layer tl-crowd-wash" d={paths.crowdWash} />}
+              {view !== "whales" && vis.crowd && <path key="crowdDots" className="tl-layer tl-crowd-dots look-crowd" d={paths.crowdDots} />}
               {view !== "whales" && vis.crowd && <path key="crowdAvg" className="tl-layer tl-crowd-line" d={paths.crowdAvg} />}
             </g>
             {showThreshold && (
@@ -890,32 +809,14 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
             <g clipPath={reveal}>{showOdds && <path key="odds" className="tl-layer tl-odds" d={paths.odds} />}</g>
           </g>
 
-          {thresholdPos && (
-            <g className="tl-threshold-tag" transform={`translate(${thresholdPos.x},${thresholdPos.y})`} aria-hidden>
-              {/* the placement box is the text box widened by THRESH_PAD_X each side */}
-              {thresholdPos.leader && (
-                <line
-                  className="tl-threshold-leader"
-                  x1={textWidth(thresholdLabel, labelFont) / 2 + THRESH_PAD_X}
-                  x2={textWidth(thresholdLabel, labelFont) / 2 + THRESH_PAD_X}
-                  y1={thresholdY > thresholdPos.y ? 4.5 : -12.5}
-                  y2={thresholdY - thresholdPos.y}
-                />
-              )}
-              <text className="tl-threshold-label" x={THRESH_PAD_X} y={0}>
-                {thresholdLabel}
-              </text>
-            </g>
-          )}
-
           {/* direct labels for highlighted users */}
           {view !== "crowd" && (
             <g className="tl-labels" aria-hidden>
-              {labels.map((l) => (
-                <g key={l.key} data-i={l.key} className={focusIdx != null && focusIdx !== l.key ? "dim" : undefined}>
-                  {l.leader && <polyline className="tl-leader" points={l.leader.map((p) => p.join(",")).join(" ")} />}
-                  <text className="tl-label" x={l.x} y={l.y} textAnchor={l.anchor}>
-                    {l.text}
+              {names.map((n) => (
+                <g key={n.key} data-i={n.key} className={focusIdx != null && focusIdx !== n.key ? "dim" : undefined}>
+                  {n.line && <polyline className="tl-leader" points={n.line.map((p) => p.join(",")).join(" ")} />}
+                  <text className="tl-label" x={n.x} y={n.y} textAnchor={n.anchor}>
+                    {n.text}
                   </text>
                 </g>
               ))}
@@ -946,8 +847,8 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
             </g>
           )}
           {/* keyed like its dot, so a replay reveals the ring with the bet (data-on, see applyReplay) */}
-          {pinnedDot && <circle className="tl-ring pinned" data-i={pinnedDot.i} cx={pinnedDot.x} cy={pinnedDot.y} r={pinnedDot.r + 4} />}
-          {activeDot && activeDot.i !== pinned && <circle className="tl-ring" cx={activeDot.x} cy={activeDot.y} r={activeDot.r + 3.5} />}
+          {pinnedDot && <circle className="tl-ring pinned" data-i={pinnedDot.i} cx={pinnedDot.x} cy={pinnedDot.y} r={ringOf(pinnedDot)} />}
+          {activeDot && activeDot.i !== pinned && <circle className="tl-ring" cx={activeDot.x} cy={activeDot.y} r={ringOf(activeDot)} />}
 
           {/* axes */}
           <g ref={xAxisRef} className="axis tl-x-axis" transform={`translate(0,${plot.plotH})`} />
@@ -965,20 +866,25 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
 
           {/* event labels: plain small text on a surface knockout */}
           <g className="tl-events-labels" aria-hidden>
-            {chips.map((c, i) => {
-              const y = c.row === 0 ? -mT + 16 : 4 + c.row * 20 + 8;
-              return (
-                <text key={`${c.e.t}-${i}`} data-t={c.e.t} className="tl-event-label" x={c.cx} y={y} textAnchor="middle" dominantBaseline="central">
-                  {c.e.label}
-                </text>
-              );
-            })}
+            {chips.map((c, i) => (
+              <text
+                key={`${c.e.t}-${i}`}
+                data-t={c.e.t}
+                className="tl-event-label"
+                x={c.cx}
+                y={chipY(c, mT)}
+                textAnchor="middle"
+                dominantBaseline="central"
+              >
+                {c.e.label}
+              </text>
+            ))}
             {leaving.map((c, i) => (
               <text
                 key={`gone-${chipKey(c)}-${i}`}
                 className="tl-event-label is-leaving"
                 x={c.cx}
-                y={c.row === 0 ? -mT + 16 : 4 + c.row * 20 + 8}
+                y={chipY(c, mT)}
                 textAnchor="middle"
                 dominantBaseline="central"
               >
@@ -1007,21 +913,21 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
         </g>
       </svg>
 
-      <Overview tl={tl} full={full} domain={domain} left={mL} width={plot.plotW} showOdds={showOdds} onDomain={onDomain} />
+      <ReplayBar engine={replay} right={width} tl={tl} full={full} domain={domain} left={mL} width={plot.plotW} showOdds={showOdds} onDomain={onDomain} />
 
       <Tooltip
         x={tipDot ? mL + tipDot.x : mL + (tip?.px ?? 0)}
         y={tipDot ? mT + tipDot.y - tipDot.r : mT + (tip?.py ?? 0)}
-        visible={!!active && !dragging && (activeDot ? activeDot.i !== pinned : hasRows)}
+        visible={!!active && !dragging && !rp.drawing && (activeDot ? activeDot.i !== pinned : hasRows)}
         containerWidth={width}
         containerHeight={height}
       >
         {tipWhale ? (
-          <WhaleTip w={tipWhale} hint={kbDot && !hover ? "Enter to pin" : "click to pin"} />
+          <WhaleTip w={tipWhale} flags={flags[tipDot!.i]} hint={kbDot && !hover ? "Enter to pin" : "click to pin"} />
         ) : tip ? (
           <>
             <div className="tip-title">{fmtT(tip.t)}</div>
-            {readout?.odds && <TipRow color="var(--c-odds)" value={fmtPct(readout.odds.v)} label="Odds" />}
+            {readout?.odds && <TipRow color="var(--c-odds)" value={fmtOdds(readout.odds.v)} label="Odds" />}
             {readout?.avg && <TipRow color="var(--c-crowd)" value={`${fmtUSD(readout.avg.v)}/hr`} label="Crowd, 6-hr avg" />}
             {readout?.raw && (
               <TipRow
@@ -1035,10 +941,13 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
         ) : null}
       </Tooltip>
 
+      <ZoomHint shown={zoomHint} style={{ left: mL, width: plot.plotW, height }} />
+
       {pinnedWhale && (
         <PinnedWhale
           ref={pinRef}
           w={pinnedWhale}
+          flags={flags[pinned!]}
           docked={docked}
           onClose={() => onPin(null)}
           style={docked ? undefined : { left: mL + pinPlace.rect.x0, top: mT + pinPlace.rect.y0 }}
@@ -1070,7 +979,7 @@ function AxisTitle({
   return (
     <g className="tl-axis-title" transform={`translate(${x},${y}) rotate(-90)`} aria-hidden>
       {shape === "dot" ? (
-        <circle cx={start + keyW / 2} cy={0} r={4.5} style={{ fill: color }} />
+        <circle className="look-dot" cx={start + keyW / 2} cy={0} r={4.5} style={{ fill: color }} />
       ) : (
         <line x1={start + 1} x2={start + keyW - 1} y1={0} y2={0} strokeWidth={2.5} strokeLinecap="round" style={{ stroke: color }} />
       )}

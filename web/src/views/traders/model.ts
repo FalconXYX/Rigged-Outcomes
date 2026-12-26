@@ -11,7 +11,7 @@ export const CATEGORY_ORDER: readonly TraderCategory[] = ["normal", "newAccount"
 /** Wallets shown per category in the treemap (`cat_df.nlargest(15, ...)`). */
 export const TOP_N = 15;
 
-/* ── Summary (the five stat tiles) ──────────────────────────────────── */
+/* ── Summary (the finding) ──────────────────────────────────────────── */
 
 export interface TraderSummary {
   totalVolume: number;

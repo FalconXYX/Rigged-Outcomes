@@ -125,7 +125,7 @@ def test_adds_a_market():
         got = A.add(CID.upper().replace("0X", "0x"), "event/gemini-carbon-ship#9", "gemini-carbon", "yes",
                     root=tmp, steps=f.steps())
         entry = {"name": "gemini-carbon", "slug": "gemini-carbon-ship", "output": "GeminiCarbon",
-                 "correct_outcome": "Yes"}
+                 "correct_outcome": "Yes", "topic": None}
         assert got["status"] == "added" and got["changed"] and got["note"] is None, got
         assert got["entry"] == entry and got["index"]["name"] == "gemini-carbon" == got["market"]["name"]
         assert got["index"]["slug"] == "gemini-carbon-ship" and got["index"]["positions"] == 4

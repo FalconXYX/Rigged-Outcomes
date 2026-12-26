@@ -4,11 +4,10 @@ import { XIcon } from "@primer/octicons-react";
 import { OFFLINE, WORDS, apiRead, type LinkLookup, type LinkMarket } from "../../lib/api";
 import { announce } from "../../lib/announce";
 import { bareSlug, useIndex } from "../../lib/data";
-import { InlineError } from "../../components/ui";
+import { InlineError, ResolvedChip } from "../../components/ui";
 import { smartQuotes } from "../../lib/format";
 import { useDelayed } from "../../lib/motion";
 import { AddToMain, WatchControl, notePasted } from "../watchlist/controls";
-import { ResolvedChip } from "../Home";
 
 // The box under "Add a market" (components/AddMarket.tsx): a Polymarket link pasted (or typed, then Look up) is
 // looked up by the API on Polymarket (GET /api/lookup); an event of several markets lists them to pick one. A
@@ -25,7 +24,7 @@ const STATE_WORDS: Record<Exclude<LinkMarket["state"], "resolved">, string> = {
   void: "Resolved 50-50",
 };
 
-/** "● Resolved · Yes" as the market cards show it, or the market's state in words. */
+/** "✓ Resolved Yes" as the market cards show it, or the market's state in words. */
 function MarketState({ m }: { m: LinkMarket }) {
   if (m.state === "resolved" && m.winner) return <ResolvedChip outcome={m.winner} />;
   return <span className="am-state">{m.state === "resolved" ? "Resolved" : STATE_WORDS[m.state]}</span>;

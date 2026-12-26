@@ -140,12 +140,6 @@ h1[tabindex="-1"]:focus {
   }
 }
 
-/* A 2px top rule in --key (inline style): the only way a container carries a series hue. */
-.accent-rule,
-.stat-strip.accent-rule {
-  border-top: var(--borderWidth-thick) solid var(--key, var(--fgColor-accent));
-}
-
 .section-head {
   margin-top: var(--base-size-32);
   padding-top: var(--base-size-16);
@@ -216,19 +210,13 @@ h1[tabindex="-1"]:focus {
   background: var(--key, currentColor);
 }
 
-/* 2px keyed rule on a block of text (pull quotes, notes). */
-.rule-key {
-  border-left: var(--borderWidth-thick) solid var(--key, var(--fgColor-muted));
-  padding-left: var(--base-size-12);
-}
-
 /* ── Shared looks (their motion is in motion.css) ──────────────────── */
 
 /* Pinned whale, trader and score cards. */
 .ro-pop {
   background: var(--overlay-bgColor);
   box-shadow: var(--shadow-floating-small);
-  border-radius: var(--borderRadius-large);
+  border-radius: var(--borderRadius-medium);
 }
 
 /* <Details className="ro-details">: the summary row. */
@@ -293,10 +281,10 @@ h1[tabindex="-1"]:focus {
   font-weight: var(--base-text-weight-semibold);
 }
 
+/* solid: a dashed line is an event */
 .chart .crosshair {
   stroke: var(--fgColor-muted);
   stroke-width: 1;
-  stroke-dasharray: 2 3;
   pointer-events: none;
   shape-rendering: crispEdges;
 }

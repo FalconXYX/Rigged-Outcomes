@@ -169,28 +169,6 @@ a.brand:hover {
   gap: var(--base-size-4);
 }
 
-/* ── Resolved chip: a key dot in Polymarket's Yes / No colours before the label text ── */
-
-.resolved {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--base-size-4);
-  white-space: nowrap;
-}
-
-.resolved b {
-  font-weight: var(--base-text-weight-semibold);
-  color: var(--fgColor-default);
-}
-
-.resolved[data-outcome="yes"] {
-  --key: var(--c-whale);
-}
-
-.resolved[data-outcome="no"] {
-  --key: var(--c-odds);
-}
-
 /* ── Turnstile's corner box, for a control with no slot of its own: above the on-screen keyboard ── */
 
 .ts-corner {

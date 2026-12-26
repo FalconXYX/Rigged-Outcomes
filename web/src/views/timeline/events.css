@@ -1,40 +1,18 @@
-/* ── Events overlay: the timeline's markers and the form that adds one ── */
+/* ── Events: the timeline's markers and the form that adds one ─────── */
 
-/* Primer's Overlay caps itself at 100vh at (0,1,0); this keeps the box clear of the header and the keyboard. */
-.app .ro-overlay.tl-ev-overlay {
-  max-height: calc(100dvh - var(--ro-header-h) - var(--base-size-24));
-  overflow-y: auto;
+/* its button's place while the API is asked for the markers */
+.tl-ev-loading {
+  width: 5rem;
 }
 
-/* Primer pins a box wider than the space left of its button flush to the window's edge; on phones it keeps the
-   page's 16 px gutter instead. Primer caps its width at the window less 32 px. */
-@media (max-width: 591.98px) {
-  .app .ro-overlay.tl-ev-overlay {
-    left: var(--base-size-16) !important;
-  }
+.is-phone .tl-ev-loading {
+  width: var(--control-small-size);
 }
 
 .tl-ev-box {
   display: grid;
   gap: var(--base-size-12);
-  padding: var(--base-size-16);
-}
-
-.tl-ev-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--base-size-8);
-  min-width: 0;
-}
-
-.tl-ev-title {
-  margin: 0;
-  min-width: 0;
-  overflow: hidden;
-  font: var(--text-title-shorthand-small);
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  padding: 0 var(--base-size-16) var(--base-size-16);
 }
 
 .tl-ev-form {
@@ -92,6 +70,13 @@
   padding-inline: var(--base-size-8);
   border-radius: var(--borderRadius-medium);
   font-size: var(--text-body-size-medium);
+}
+
+/* a pop-up's rows on a phone */
+@media (max-width: 767.98px) {
+  .tl-ev-row {
+    min-height: var(--control-minTarget-coarse);
+  }
 }
 
 .tl-ev-row.is-closing {

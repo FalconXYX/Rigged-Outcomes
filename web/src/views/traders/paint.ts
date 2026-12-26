@@ -18,14 +18,10 @@ export const CAT_COLOR: Record<TraderCategory, string> = {
   critical: "var(--c-critical)",
 };
 
-/** A category color mixed into the surface (`mix` 0–1), as the browser paints it. */
-export const catTint = (c: TraderCategory, mix: number) =>
-  `color-mix(in oklab, ${CAT_COLOR[c]} ${Math.round(mix * 100)}%, var(--bgColor-default))`;
-
 /** Dark surfaces take stronger tints, or the tile / band sinks into the page. */
 const isDarkSurface = (surface: RGB) => luminance(surface) < 0.2;
 
-/** Remainder tiles ("N more wallets"): a wash of the category under a hatch in the full color. */
+/** Remainder tiles ("N more accounts"): a wash of the category under a hatch in the full color. */
 export const restMix = (surface: RGB) => (isDarkSurface(surface) ? 0.34 : 0.24);
 
 /** Category header bands: a clear tint, light enough to read apart from the solid wallet tiles. */
@@ -246,9 +242,6 @@ export function tileName(shown: readonly (string | null | undefined)[], more: re
   const rest = more.filter((m) => !label.includes(typeof m === "string" ? m : m[1])).map((m) => (typeof m === "string" ? m : m[0]));
   return [label, ...rest].filter(Boolean).join(", ");
 }
-
-/** Modifier key that turns a wheel over a chart into a zoom (⌘ on Apple platforms; Ctrl works everywhere). */
-export const ZOOM_MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent) ? "⌘" : "Ctrl";
 
 /** Calls `onEscape` on Escape anywhere on the page. */
 export function useEscape(onEscape: () => void) {

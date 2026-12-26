@@ -138,7 +138,8 @@ def fixture_clean():
     return A.frame(pd.DataFrame(rows).to_csv(index=False))
 
 
-ENTRY = {"name": "fixture", "slug": "will-the-fixture-happen", "output": "Fixture", "correct_outcome": "Yes"}
+ENTRY = {"name": "fixture", "slug": "will-the-fixture-happen", "output": "Fixture", "correct_outcome": "Yes",
+         "topic": "world"}
 
 
 def totals_for(wallet_, cutoff):

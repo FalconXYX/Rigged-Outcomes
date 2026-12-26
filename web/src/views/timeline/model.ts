@@ -5,19 +5,19 @@ import { timeTickFormat } from "../../lib/format";
 import { cssVar } from "../../lib/motion";
 import { fontSans } from "../../components/ui";
 import { textWidth } from "../traders/paint";
+import { HOUR, type Domain } from "./domain";
+import { circleHitsRect, type Circle, type Rect } from "./names";
+
+export { HOUR, clampDomain, sameDomain, zoomDomain, type Domain } from "./domain";
 
 export type View = "whales" | "crowd" | "cmp";
-/** Visible x-domain in exported seconds (Eastern wall clock read as UTC). */
-export type Domain = readonly [number, number];
 export type SeriesKey = "whales" | "highlighted" | "crowd" | "crowdRaw" | "odds" | "events" | "threshold";
 export type Visibility = Record<SeriesKey, boolean>;
 
-export const HOUR = 3600;
-
 /**
- * Union of every plotted timestamp and preset range. No time padding: the
- * chart insets the domain by a few pixels instead (see ChartBody), so the
- * overview window fills its strip at the default view.
+ * Union of every plotted timestamp. No time padding: the chart insets the
+ * domain by a few pixels instead (see ChartBody), so the overview window
+ * fills its strip at the default view.
  */
 export function fullDomainOf(tl: TimelineData): Domain {
   let lo = tl.span.start;
@@ -35,39 +35,12 @@ export function fullDomainOf(tl: TimelineData): Domain {
   take(o[o.length - 1]);
   for (const w of tl.whales) take(w.t);
   for (const e of tl.events) take(e.t);
-  for (const r of tl.timeRanges) {
-    take(r.start);
-    take(r.end);
-  }
   if (hi - lo < HOUR) {
     const c = (lo + hi) / 2;
     return [c - HOUR / 2, c + HOUR / 2];
   }
   return [lo, hi];
 }
-
-/** Clamp a domain to [MIN_SPAN, full width] and shift it inside `full`. */
-export function clampDomain(d: Domain, full: Domain, minSpan = HOUR): Domain {
-  const fw = full[1] - full[0];
-  let w = d[1] - d[0];
-  if (!isFinite(w) || w <= 0) w = fw;
-  w = Math.min(Math.max(w, Math.min(minSpan, fw)), fw);
-  const c = (d[0] + d[1]) / 2;
-  let a = c - w / 2;
-  let b = c + w / 2;
-  if (a < full[0]) {
-    a = full[0];
-    b = a + w;
-  }
-  if (b > full[1]) {
-    b = full[1];
-    a = b - w;
-  }
-  return [a, b];
-}
-
-export const sameDomain = (a: Domain, b: Domain, eps = 1) =>
-  Math.abs(a[0] - b[0]) <= eps && Math.abs(a[1] - b[1]) <= eps;
 
 /** Index window [i0, i1) covering [d0, d1] plus one point on each side. */
 export function visibleSlice(ts: number[], d0: number, d1: number): [number, number] {
@@ -168,18 +141,52 @@ export function areaPath(
   sy: Lin,
   width: number,
   baseline: number,
-  smooth = false,
 ) {
-  const { pts, dense } = seriesPoints(ts, vs, d0, d1, sx, sy, width);
+  const { pts } = seriesPoints(ts, vs, d0, d1, sx, sy, width);
   if (pts.length < 2) return "";
   return (
     d3
       .area<[number, number]>()
-      .curve(smooth && !dense ? d3.curveMonotoneX : d3.curveLinear)
       .x((p) => p[0])
       .y0(baseline)
       .y1((p) => p[1])(pts) ?? ""
   );
+}
+
+/** How high linePath's line stands over `baseline` at any x, 0 beside it: read off the curve itself, as d3 draws it. */
+export function heightUnder(
+  ts: number[],
+  vs: number[],
+  d0: number,
+  d1: number,
+  sx: Lin,
+  sy: Lin,
+  width: number,
+  baseline: number,
+): Lin {
+  const { pts, dense } = seriesPoints(ts, vs, d0, d1, sx, sy, width);
+  const runs: { x0: number; x1: number; y: [number, number, number, number] }[] = [];
+  let [px, py] = [0, 0];
+  const to = (x: number, y: number, y1: number, y2: number) => {
+    runs.push({ x0: px, x1: x, y: [py, y1, y2, y] });
+    [px, py] = [x, y];
+  };
+  // a monotone curve runs evenly along x, so each piece's heights are enough to read it
+  const pen = {
+    moveTo: (x: number, y: number) => void ([px, py] = [x, y]),
+    lineTo: (x: number, y: number) => to(x, y, (2 * py + y) / 3, (py + 2 * y) / 3),
+    bezierCurveTo: (_x1: number, y1: number, _x2: number, y2: number, x: number, y: number) => to(x, y, y1, y2),
+    closePath: () => {},
+  };
+  d3.line().curve(dense ? d3.curveLinear : d3.curveMonotoneX).context(pen as unknown as CanvasRenderingContext2D)(pts);
+  const find = d3.bisector((r: (typeof runs)[number]) => r.x1).left;
+  return (x) => {
+    const r = runs[find(runs, x)];
+    if (!r || x < r.x0) return 0;
+    const t = (x - r.x0) / (r.x1 - r.x0 || 1);
+    const u = 1 - t;
+    return baseline - (u ** 3 * r.y[0] + 3 * u * u * t * r.y[1] + 3 * u * t * t * r.y[2] + t ** 3 * r.y[3]);
+  };
 }
 
 /** Max of `vs` over points strictly inside [d0, d1]; null when none. */
@@ -305,12 +312,44 @@ export function whaleRadius(w: Whale, maxDisplay: number, scale = 1): number {
   return (d / 2) * scale;
 }
 
+/* ── The bets on a chart ───────────────────────────────────────────── */
+
+export interface Dot extends Circle {
+  /** The bet: an index into tl.whales. */
+  i: number;
+  /** A highlighted user's. */
+  hi: boolean;
+}
+
+/** The more flags the later, so red is never under yellow; within a colour big underneath, small on top. Highlighted users over all. */
+export const inDrawOrder = (dots: Dot[], flags: readonly number[]) => {
+  const layer = (d: Dot) => (d.hi ? 3 : flags[d.i]);
+  return dots.sort((a, b) => layer(a) - layer(b) || b.r - a.r);
+};
+
+/** The bet at a point: the one seen there, which is the last drawn, else the nearest within `reach` px. `ring` is how far a highlighted user's stands out. */
+export function dotAt(dots: readonly Dot[], x: number, y: number, ring: number, reach: (d: Dot) => number): Dot | null {
+  let best: Dot | null = null;
+  let near = Infinity;
+  for (const d of dots) {
+    const dist = Math.hypot(d.x - x, d.y - y);
+    const off = dist <= d.r + (d.hi ? ring : 0) ? 0 : dist;
+    if (off > reach(d) || off > near) continue;
+    near = off;
+    best = d;
+  }
+  return best;
+}
+
 /* ── Text measurement ──────────────────────────────────────────────── */
 
 /** The canvas font string for chart text (--ro-chart-text) at the weight it is painted with. */
 export const chartFont = (weight: 500 | 600) => `${weight} ${cssVar("--ro-chart-text")} ${fontSans()}`;
 
 export { textWidth };
+
+/** The width of a text drawn in tabular figures, which a canvas can't set: about a 0 for each. */
+export const tabularWidth = (text: string, font: string) => textWidth(text.replace(/\d/g, "0"), font);
 
 /**
  * Time ticks for a UTC scale, thinned so their (multi-scale) labels never
@@ -328,264 +367,7 @@ export function timeTicks(scale: d3.ScaleTime<number, number>, width: number, fo
   return ticks;
 }
 
-/* ── Direct-label placement ────────────────────────────────────────── */
-
-export interface LabelIn {
-  key: number;
-  x: number;
-  y: number;
-  r: number;
-  text: string;
-  w: number;
-}
-
-export interface Rect {
-  x0: number;
-  x1: number;
-  y0: number;
-  y1: number;
-}
-
-export interface LabelOut {
-  key: number;
-  text: string;
-  /** anchor x (see `anchor`) and text baseline y */
-  x: number;
-  y: number;
-  anchor: "start" | "middle" | "end";
-  /** leader polyline from the dot edge to the label, when the label had to move */
-  leader: [number, number][] | null;
-  /** collision box of the text */
-  box: Rect;
-}
-
-export interface Circle {
-  x: number;
-  y: number;
-  r: number;
-}
-
-const overlaps = (a: Rect, b: Rect) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
-
-/** Does a circle touch a rect? */
-export function circleHitsRect(c: Circle, b: Rect): boolean {
-  const nx = Math.max(b.x0, Math.min(c.x, b.x1));
-  const ny = Math.max(b.y0, Math.min(c.y, b.y1));
-  return (c.x - nx) ** 2 + (c.y - ny) ** 2 < c.r * c.r;
-}
-
-/** Leaders closer than this read as one line. */
-const LEADER_GAP = 6;
-
-/**
- * Greedy collision-free placement. Each name tries, clear of every dot:
- * centred above its dot, left of it, right of it, below it. Failing those it
- * is stacked further up in a "comb" with a leader, first in slots that stay
- * clear of every dot (up to `reach` px up), then in slots that only avoid
- * other labels. Leaders keep LEADER_GAP px apart (an elbow nudges them
- * sideways) and never cut through a placed label. Dots go left to right so
- * stacked leaders never cross other labels.
- *
- * `maxLeader` caps how long a leader may get; a name that cannot be placed
- * within it is left out (its dot keeps its colour and tooltip).
- */
-export function layoutLabels(
-  items: LabelIn[],
-  W: number,
-  H: number,
-  others: Circle[] = [],
-  { lineH = 15, maxLeader = Infinity, reach = 170 }: { lineH?: number; maxLeader?: number; reach?: number } = {},
-): LabelOut[] {
-  const placed: Rect[] = [];
-  const runs: { x: number; y0: number; y1: number }[] = [];
-  const labelled: Circle[] = items.map((it) => ({ x: it.x, y: it.y, r: it.r }));
-  const out: LabelOut[] = [];
-  const order = items.map((_, i) => i).sort((a, b) => items[a].x - items[b].x || items[b].r - items[a].r);
-
-  for (const idx of order) {
-    const it = items[idx];
-    const w = it.w;
-    const box = (anchor: LabelOut["anchor"], x: number, y: number): Rect => {
-      const x0 = anchor === "start" ? x : anchor === "end" ? x - w : x - w / 2;
-      return { x0: x0 - 3, x1: x0 + w + 3, y0: y - lineH + 3, y1: y + 4 };
-    };
-    const free = (rect: Rect, avoidDots: boolean) => {
-      if (rect.x0 < 0 || rect.x1 > W || rect.y0 < 0 || rect.y1 > H) return false;
-      for (const p of placed) if (overlaps(p, rect)) return false;
-      for (const l of runs) if (l.x + 1 > rect.x0 && l.x - 1 < rect.x1 && l.y0 < rect.y1 && rect.y0 < l.y1) return false;
-      for (let j = 0; j < labelled.length; j++) if (j !== idx && circleHitsRect(labelled[j], rect)) return false;
-      if (avoidDots) for (const o of others) if (circleHitsRect(o, rect)) return false;
-      return true;
-    };
-    const place = (o: Omit<LabelOut, "key" | "text">) => {
-      placed.push(o.box);
-      out.push({ key: it.key, text: it.text, ...o });
-    };
-
-    // 1. natural slots next to the dot
-    const aboveY = it.y - it.r - 6;
-    const midY = it.y + 4;
-    const natural: { anchor: LabelOut["anchor"]; x: number; y: number }[] = [
-      { anchor: "middle", x: it.x, y: aboveY },
-      { anchor: "end", x: it.x - it.r - 5, y: midY },
-      { anchor: "start", x: it.x + it.r + 5, y: midY },
-      { anchor: "middle", x: it.x, y: it.y + it.r + lineH - 2 },
-    ];
-    const nat = natural.find((c) => free(box(c.anchor, c.x, c.y), true));
-    if (nat) {
-      place({ ...nat, leader: null, box: box(nat.anchor, nat.x, nat.y) });
-      continue;
-    }
-
-    // 2. stacked slots with a leader
-    const top = it.y - it.r - 1;
-    const spaced = (y0: number, y1: number) => {
-      // The tolerance matters: (x + GAP) - x can round to just under GAP,
-      // which would re-find the same leader forever. Each step moves past a
-      // distinct leader, so runs.length steps always suffice.
-      const clash = (lx: number) => runs.find((l) => Math.abs(l.x - lx) < LEADER_GAP - 0.01 && l.y0 < y1 && y0 < l.y1);
-      let lx = it.x;
-      for (let n = 0, c = clash(lx); c && lx <= W && n <= runs.length; n++, c = clash(lx)) lx = c.x + LEADER_GAP;
-      if (lx <= W - 2 && !clash(lx)) return lx;
-      lx = it.x;
-      for (let n = 0, c = clash(lx); c && lx >= 0 && n <= runs.length; n++, c = clash(lx)) lx = c.x - LEADER_GAP;
-      return Math.max(2, lx);
-    };
-    type Slot = { anchor: "start" | "end"; ax: number; y: number; lx: number; len: number; rect: Rect };
-    const slots = (avoidDots: boolean): Slot[] => {
-      const found: Slot[] = [];
-      for (let k = 0; k <= 18; k++) {
-        const y = aboveY - k * (lineH + 1);
-        const len = top - (y + 4);
-        if (len > maxLeader || (avoidDots && len > reach) || y - lineH + 3 < 0) break;
-        const lx = spaced(y + 4, top);
-        for (const anchor of ["end", "start"] as const) {
-          const ax = anchor === "end" ? Math.min(lx + 2, W - 3) : Math.max(lx - 2, 3);
-          const rect = box(anchor, ax, y);
-          if (!free(rect, avoidDots)) continue;
-          // The leader is a hairline at lx; label boxes already carry their own clearance.
-          const run: Rect = { x0: lx, x1: lx, y0: y + 4, y1: top };
-          if (len > 3 && placed.some((p) => overlaps(p, run))) continue;
-          found.push({ anchor, ax, y, lx, len, rect });
-          if (avoidDots) return found; // the first clear slot is the closest one
-        }
-      }
-      return found;
-    };
-    // Clear of every dot if possible; otherwise the free slot covering the
-    // fewest dots, where each extra 60px of leader costs as much as a dot.
-    let slot: Slot | undefined = slots(true)[0];
-    if (!slot) {
-      let best = Infinity;
-      for (const c of slots(false)) {
-        let score = c.len / 60;
-        for (const o of others) if (circleHitsRect(o, c.rect)) score++;
-        if (score < best) {
-          best = score;
-          slot = c;
-        }
-      }
-    }
-    let done = false;
-    if (slot) {
-      const { anchor, ax, y, lx, len, rect } = slot;
-      let leader: [number, number][] | null = null;
-      if (len > 3) {
-        const dx = lx - it.x;
-        leader =
-          Math.abs(dx) < 0.5
-            ? [
-                [it.x, top],
-                [it.x, y + 4],
-              ]
-            : [
-                [it.x, top],
-                [lx, Math.max(y + 4, top - Math.abs(dx))],
-                [lx, y + 4],
-              ];
-        runs.push({ x: lx, y0: y + 4, y1: top });
-      }
-      place({ anchor, x: ax, y, leader, box: rect });
-      done = true;
-    }
-    if (done || isFinite(maxLeader)) continue;
-
-    // 3. nowhere free: keep it legible above the dot, clamped into the plot
-    const x = Math.min(Math.max(it.x, w / 2 + 2), W - w / 2 - 2);
-    const y = Math.max(lineH, aboveY);
-    place({ anchor: "middle", x, y, leader: null, box: box("middle", x, y) });
-  }
-  return out;
-}
-
-/**
- * Where the "Whale threshold $X" label goes along its line: just above or
- * just below it, at either end or in between, wherever it covers the fewest
- * dots, names and odds-line crossings (ends and "above" win ties). When the
- * line is buried in dots the label moves a row or two away from it (`leader`:
- * the chart ties it back with a hairline), and when even that would hide
- * three or more dots there is no label (null) — the legend still names the line.
- * `oddsSpan(x0, x1)` returns the odds line's [minY, maxY] over a px span.
- */
-export function placeThresholdLabel({
-  lineY,
-  w,
-  W,
-  H,
-  dots,
-  labels,
-  oddsSpan,
-}: {
-  lineY: number;
-  w: number;
-  W: number;
-  H: number;
-  dots: Circle[];
-  labels: Rect[];
-  oddsSpan?: (x0: number, x1: number) => [number, number] | null;
-}): { x: number; y: number; leader: boolean } | null {
-  const steps = 6;
-  // Rows hugging the line come first; the rows away from it (drawn with a
-  // leader back to the line) cost about two dots, so they are used only when
-  // every slot on the line would hide three or more. Below the line there is
-  // often an empty strip (the y-range pads under $0) that the lowered row uses.
-  // The lowered row sits as far down as the strip allows (chip bottom 2.5px
-  // above the baseline), and only when that is well clear of the near row.
-  const lowered = Math.min(30, H - lineY - 7);
-  const rows = [
-    { dy: -6, pen: 0, leader: false },
-    { dy: 16, pen: 0.05, leader: false },
-    { dy: -24, pen: 2.2, leader: true },
-    ...(lowered >= 24 ? [{ dy: lowered, pen: 2.3, leader: true }] : []),
-    { dy: -42, pen: 2.4, leader: true },
-  ];
-  let best: { x: number; y: number; score: number; hits: number; leader: boolean } | null = null;
-  for (const row of rows) {
-    const y = lineY + row.dy;
-    // the box is the drawn chip: text baseline at y, 12.5px above it, 4.5px below
-    const b0 = y - 12.5;
-    const b1 = y + 4.5;
-    if (b0 < 0 || b1 > H) continue;
-    for (let i = steps; i >= 0; i--) {
-      const x = 6 + ((W - 12 - w) * i) / steps;
-      if (x < 0) continue;
-      const rect: Rect = { x0: x - 2, x1: x + w + 2, y0: b0, y1: b1 };
-      // A dot grazing the chip's edge by a pixel hides nothing.
-      const core: Rect = { x0: rect.x0 + 1.5, x1: rect.x1 - 1.5, y0: rect.y0 + 1.5, y1: rect.y1 - 1.5 };
-      let hits = 0;
-      for (const d of dots) if (circleHitsRect(d, core)) hits += 1;
-      let score = hits + row.pen;
-      for (const l of labels) if (overlaps(l, rect)) score += 3;
-      const span = oddsSpan?.(rect.x0, rect.x1);
-      if (span && span[0] <= rect.y1 + 2 && span[1] >= rect.y0 - 2) score += 2;
-      score += (i === 0 || i === steps ? 0 : 0.3) + (i === 0 ? 0.01 : 0);
-      if (!best || score < best.score) best = { x, y, score, hits, leader: row.leader };
-    }
-  }
-  // Nowhere it would hide fewer than three dots: the legend names the line instead.
-  if (!best || best.hits >= 3) return null;
-  return { x: best.x, y: best.y, leader: best.leader };
-}
+/* ── The pinned card ───────────────────────────────────────────────── */
 
 export type Corner = "tr" | "tl" | "br" | "bl";
 

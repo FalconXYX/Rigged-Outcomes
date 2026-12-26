@@ -1,4 +1,4 @@
-/* Spectrum strip: a beeswarm over the band rail. */
+/* Spectrum strip: a beeswarm over the band rail, the band names under it. */
 .tr-spectrum .tr-chart {
   max-width: 100%;
 }
@@ -17,38 +17,23 @@
   shape-rendering: crispEdges;
 }
 
-.tr-sp .dot {
-  stroke: var(--bgColor-default);
-  stroke-width: 1.25;
-  fill-opacity: 0.95;
-}
-
-.tr-sp .dot-core {
-  fill: var(--bgColor-default);
-  stroke: none;
-}
-
-.tr-sp .sp-dots > g,
-.tr-sp .sp-rail rect,
-.tr-sp .sp-bands g {
+.sp-dots > g,
+.sp-rail rect,
+.tr-bands li {
   transition: opacity var(--ro-duration-hover) var(--motion-easing-hover);
 }
 
-.tr-sp .sp-dots > g.dim {
-  opacity: 0.16;
+.sp-dots > g.dim,
+.sp-rail rect.dim,
+.tr-bands li.dim {
+  opacity: var(--ro-dim-series);
 }
 
-.tr-sp .sp-dots > g.off {
+.sp-dots > g.off {
   opacity: 0;
 }
 
-.tr-sp .sp-rail rect.dim,
-.tr-sp .sp-bands g.dim {
-  opacity: 0.4;
-}
-
-.tr-sp .sp-rail rect.off,
-.tr-sp .sp-bands g.off {
+.sp-rail rect.off {
   opacity: 0.2;
 }
 
@@ -58,23 +43,62 @@
   font-variant-numeric: tabular-nums;
 }
 
-.tr-sp .sp-name {
-  font-weight: var(--base-text-weight-semibold);
-  fill: var(--fgColor-default);
-}
-
-.tr-sp .sp-meta {
-  font-weight: var(--base-text-weight-medium);
-  fill: var(--fgColor-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.tr-sp .sp-overlay,
-.tr-sp .sp-ticks,
-.tr-sp .sp-bands {
+.sp-overlay,
+.sp-ticks {
   pointer-events: none;
 }
 
-.tr-sp .sp-overlay .dot {
-  stroke-width: 2;
+/* The strip's key: over the row of the scale's numbers, each band's name between its two. */
+.tr-bands {
+  position: relative;
+  display: grid;
+  margin: calc(-1 * var(--control-small-size)) 0 0;
+  padding: 0;
+  list-style: none;
+  pointer-events: none;
+}
+
+.tr-bands li {
+  display: flex;
+  justify-content: center;
+}
+
+.tr-bands .ro-key-btn {
+  height: var(--control-small-size);
+  border-radius: var(--borderRadius-medium);
+  pointer-events: auto;
+}
+
+.tr-bands .ro-key-btn,
+.tr-band-empty {
+  gap: var(--base-size-4);
+}
+
+.tr-band-empty {
+  display: inline-flex;
+  align-items: center;
+  font: var(--text-body-shorthand-small);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-muted);
+}
+
+.tr-bands .ro-key-name {
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.tr-bands .ro-key-count {
+  margin-left: var(--base-size-4);
+}
+
+@media (max-width: 1365.98px) {
+  .tr-bands .ro-key-count {
+    margin-left: 0;
+  }
+}
+
+/* a band's dollars, where they fit between two numbers of the scale */
+@media (max-width: 1279.98px) {
+  .tr-stake {
+    display: none;
+  }
 }

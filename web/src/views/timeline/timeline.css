@@ -1,274 +1,71 @@
 /* ── Timeline view ─────────────────────────────────────────────────────
-   Primer's surfaces and controls; a hue appears in chrome only as a key mark
-   (dots, 2px rules) and as the accent on state (scrubber, brush window). */
+   Primer's surfaces and controls; the dots' and the crowd's colours are in ui.css, as on every chart. */
 
-.tl {
-  display: grid;
-  gap: var(--base-size-12);
-  min-width: 0;
-}
-
-/* the title, and the one hint for the chart beside it */
-.tl-head {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: var(--base-size-4) var(--base-size-16);
-}
-
-.tl-title {
-  font: var(--text-title-shorthand-medium);
-  white-space: nowrap;
-}
-
-.tl-hint {
-  font-size: var(--text-body-size-small);
+/* Reset comes and goes with the zoom: its room is always kept, so the toolbar never takes another row and moves the
+   chart from under the pointer. */
+.tl:not(.is-phone) .ro-toolbar-end:not(:has(.tl-reset))::before {
+  content: "Reset";
+  padding-inline: calc(var(--control-small-paddingInline-condensed) + var(--borderWidth-thin));
+  font: var(--text-body-shorthand-small);
   font-weight: var(--base-text-weight-medium);
-  color: var(--fgColor-muted);
+  visibility: hidden;
 }
 
-/* ── The chart card ────────────────────────────────────────────────── */
-
-.tl-card {
-  position: relative;
-  padding: var(--base-size-16);
-  min-width: 0;
-}
-
-/* the card takes focus from a click inside it (Space / Esc / ← → reach the replay) */
-.tl-card:focus {
-  outline: none;
-}
-
-/* one row: view settings, then Reset and the actions at the end; it wraps in
-   that order on phones, so focus and reading order match (a11y #49) */
-.tl-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--base-size-8) var(--base-size-16);
-  padding-bottom: var(--base-size-12);
-  border-bottom: var(--borderWidth-thin) solid var(--borderColor-muted);
-}
-
-.tl-view {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--base-size-8) var(--base-size-16);
-  min-width: 0;
-}
-
-.tl-ctrl-view,
-.tl-ctrl-range {
-  display: inline-flex;
-  align-items: center;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.tl-switches {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--base-size-8) var(--base-size-16);
-}
-
-.tl-ctrl-end {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--base-size-8);
-  margin-left: auto;
-}
-
-.tl-copied {
-  color: var(--fgColor-success);
-}
-
-/* phones: the view fills a row, the range and the switches share the next,
-   and Reset with the actions closes the row at the right */
-@media (max-width: 767.98px) {
-  .tl-view {
-    width: 100%;
-  }
-  .tl-ctrl-view {
-    width: 100%;
-  }
-  .tl-controls .tl-ctrl-view .ro-segmented {
-    display: flex;
-    width: 100%;
-  }
-  .tl-ctrl-view .ro-segmented > li {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-  .tl-ctrl-view .ro-segmented button {
-    width: 100%;
+/* a small laptop or a tablet: as tight as on a phone, so more of it fits one row */
+@media (max-width: 1143.98px) {
+  .tl .ro-key-btn {
+    gap: var(--base-size-4);
+    padding-inline: var(--base-size-8);
   }
 }
 
-/* ── Legend row ────────────────────────────────────────────────────── */
+/* narrower, the key has the second row to itself and the buttons keep the first */
+@media (max-width: 899.98px) {
+  .tl:not(.is-phone) .ro-toolbar {
+    row-gap: var(--base-size-8);
+  }
 
-.tl-legend-row {
-  display: flex;
-  align-items: center;
-  padding-top: var(--base-size-12);
+  .tl:not(.is-phone) .ro-toolbar::after {
+    content: "";
+    flex-basis: 100%;
+  }
+
+  .tl:not(.is-phone) .ro-key {
+    order: 1;
+  }
 }
 
-/* ── Replay transport: play · speed · scrubber · clock · reset ─────── */
-
-.tl-transport {
+/* the chart, and the figures beside it or under it */
+.tl-body {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: var(--base-size-8) var(--base-size-12);
-  padding: var(--base-size-8) 0;
+  gap: var(--base-size-24);
+  margin-top: var(--base-size-16);
 }
 
-/* the label swaps between Play and Pause, so the button keeps one width */
-.tl-play {
-  min-width: 5.5rem;
+.tl-stats {
+  display: grid;
+  align-content: start;
+  gap: var(--base-size-16);
+  min-width: 0;
 }
 
-.tl-speed .ro-segmented button {
-  font-variant-numeric: tabular-nums;
-}
-
-/* the scrubber: a 2px track, the accent up to the playhead (--p) as a hard
-   stop, an ink thumb */
-.tl-scrub {
-  --p: 100%;
-  -webkit-appearance: none;
-  appearance: none;
-  width: 100%;
-  min-width: 5rem;
-  height: var(--base-size-24);
-  margin: 0;
-  background: transparent;
-  cursor: pointer;
-  touch-action: pan-y;
-}
-
-.tl-scrub:focus {
-  outline: none;
-}
-
-.tl-scrub::-webkit-slider-runnable-track {
-  height: var(--borderWidth-thick);
-  background: linear-gradient(90deg, var(--fgColor-accent) var(--p), var(--borderColor-default) var(--p));
-}
-
-.tl-scrub::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: var(--base-size-4);
-  height: var(--base-size-12);
-  /* centres the thumb on the track */
-  margin-top: calc((var(--borderWidth-thick) - var(--base-size-12)) / 2);
-  border: 0;
-  border-radius: var(--borderRadius-small);
-  background: var(--fgColor-default);
-  transition: scale var(--ro-duration-hover) var(--motion-easing-hover);
-}
-
-.tl-scrub:hover::-webkit-slider-thumb,
-.tl-scrub:active::-webkit-slider-thumb {
-  scale: 1 1.25;
-}
-
-.tl-scrub:focus-visible::-webkit-slider-thumb {
-  outline: var(--focus-outline);
-  outline-offset: var(--borderWidth-thick);
-}
-
-.tl-scrub::-moz-range-track {
-  height: var(--borderWidth-thick);
-  background: var(--borderColor-default);
-}
-
-.tl-scrub::-moz-range-progress {
-  height: var(--borderWidth-thick);
-  background: var(--fgColor-accent);
-}
-
-.tl-scrub::-moz-range-thumb {
-  width: var(--base-size-4);
-  height: var(--base-size-12);
-  border: 0;
-  border-radius: var(--borderRadius-small);
-  background: var(--fgColor-default);
-}
-
-.tl-scrub:focus-visible::-moz-range-thumb {
-  outline: var(--focus-outline);
-  outline-offset: var(--borderWidth-thick);
-}
-
-/* forced colours would drop the track's fill and the thumb (a11y #38) */
-@media (forced-colors: active) {
-  .tl-scrub {
-    forced-color-adjust: none;
+@media (min-width: 640px) and (max-width: 1279.98px) {
+  .tl-stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--base-size-24);
   }
 }
 
-.tl-transport-time {
-  min-width: 12ch;
-  font-size: var(--text-body-size-small);
-  font-weight: var(--base-text-weight-medium);
-  color: var(--fgColor-muted);
-  white-space: nowrap;
-  transition: color var(--ro-duration-hover) var(--motion-easing-hover);
-}
-
-.tl-transport.on .tl-transport-time {
-  color: var(--fgColor-default);
-  font-weight: var(--base-text-weight-semibold);
-}
-
-@media (max-width: 639.98px) {
-  .tl-transport {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas:
-      "play speed reset"
-      "scrub scrub time";
-    gap: var(--base-size-4) var(--base-size-12);
-  }
-  .tl-play {
-    grid-area: play;
-  }
-  .tl-speed {
-    grid-area: speed;
-    justify-self: start;
-  }
-  .tl-scrub {
-    grid-area: scrub;
-  }
-  .tl-transport-time {
-    grid-area: time;
-  }
-  .tl-transport-reset {
-    grid-area: reset;
-  }
-}
-
-/* The narrowest screens (320px, or a phone at 200% zoom): the view names may
-   take two lines, and the replay clock gets a row of its own. */
-@media (max-width: 359.98px) {
-  .tl-ctrl-view .ro-segmented button {
-    white-space: normal;
-  }
-  .tl-transport {
-    grid-template-areas:
-      "play speed reset"
-      "scrub scrub scrub"
-      "time time time";
+@media (min-width: 1280px) {
+  .tl-body {
+    grid-template-columns: minmax(0, 1fr) 256px;
   }
 }
 
 /* ── Chart ─────────────────────────────────────────────────────────── */
 
 .tl-chart {
-  margin-top: var(--base-size-4);
+  min-width: 0;
 }
 
 .tl-chart-body {
@@ -277,7 +74,7 @@
   border-radius: var(--borderRadius-small);
 }
 
-.tl-chart-body:focus-visible {
+:is(.tl-chart-body, .tl-ph):focus-visible {
   outline: var(--focus-outline);
   outline-offset: var(--base-size-4);
 }
@@ -304,7 +101,7 @@
   cursor: grabbing;
 }
 
-/* layers fade in when they appear (view switch, legend toggle) */
+/* layers fade in when they appear (view switch, a key) */
 @keyframes tl-fade-in {
   from {
     opacity: 0;
@@ -319,16 +116,18 @@
 
 .tl-layer {
   animation: tl-fade-in var(--ro-duration-chart) var(--motion-easing-enter) backwards;
+  transition: opacity var(--ro-duration-hover) var(--motion-easing-hover);
 }
 
+/* the hours stand behind the crowd's dots, light enough that the dots lead; pointed at, they lead */
 .tl-crowd-raw {
-  fill: var(--wash-crowd);
+  fill: color-mix(in oklab, var(--c-crowd) 20%, transparent);
   stroke: none;
+  transition-property: opacity, fill;
 }
 
-.tl-crowd-wash {
-  fill: var(--wash-crowd);
-  stroke: none;
+.lit-crowdRaw .tl-crowd-raw {
+  fill: color-mix(in oklab, var(--c-crowd) 60%, transparent);
 }
 
 .tl-crowd-line {
@@ -354,13 +153,7 @@
   stroke-linecap: round;
 }
 
-/* threshold and event labels: plain chart text on a surface knockout (no box);
-   TimelineChart.tsx measures them with the same font (chartFont(600)) */
-.tl-threshold-tag {
-  pointer-events: none;
-}
-
-.tl-threshold-label,
+/* plain chart text on a surface knockout (no box) */
 .tl-event-label {
   fill: var(--fgColor-muted);
   font-size: var(--ro-chart-text);
@@ -371,34 +164,115 @@
   stroke-linejoin: round;
 }
 
-/* when the label is lifted off a crowded line, a hairline ties it back */
-.tl-threshold-leader {
-  stroke: var(--fgColor-muted);
-  stroke-width: 1px;
-  stroke-linecap: round;
-}
-
 .tl-dot {
-  fill: var(--c-whale);
-  fill-opacity: 0.75;
-  stroke: var(--bgColor-default);
-  stroke-width: 1.25px;
   transition: opacity var(--ro-duration-hover) var(--motion-easing-hover);
-}
-
-.tl-dot.hi {
-  fill: var(--c-highlight);
-  fill-opacity: 0.9;
-  stroke-width: 2px;
 }
 
 /* hovering, focusing or pinning a dot dims the rest */
 .tl-dots.dim .tl-dot:not(.on) {
-  opacity: 0.32;
+  opacity: var(--ro-dim-series);
 }
 
-.tl-dot.on {
-  fill-opacity: 1;
+.tl-ring {
+  pointer-events: none;
+}
+
+.tl-ring.pinned {
+  transition: opacity var(--ro-duration-hover) var(--motion-easing-hover);
+}
+
+/* a pinned bet the replay has not reached keeps its card, not its ring */
+.is-replay .tl-ring.pinned:not([data-on]) {
+  opacity: 0;
+}
+
+.tl-labels,
+.tl-labels g {
+  transition: opacity var(--ro-duration-hover) var(--motion-easing-hover);
+}
+
+.tl-labels g.dim {
+  opacity: 0.4;
+}
+
+.tl-label {
+  fill: var(--fgColor-default);
+  font-size: var(--ro-chart-text);
+  font-weight: var(--base-text-weight-semibold);
+  paint-order: stroke;
+  stroke: var(--bgColor-default);
+  stroke-width: 3.5px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.tl-leader {
+  fill: none;
+  stroke: var(--fgColor-muted);
+  stroke-width: 1px;
+  stroke-linejoin: round;
+}
+
+.tl-event-line {
+  stroke: var(--c-event);
+  stroke-width: 1px;
+  stroke-dasharray: 4 4;
+  shape-rendering: crispEdges;
+  opacity: 0.85;
+}
+
+.tl-focus-pt {
+  stroke: var(--bgColor-default);
+  stroke-width: 2px;
+  pointer-events: none;
+}
+
+/* the hover time tag on the x axis: ink */
+.tl-pill rect {
+  fill: var(--bgColor-inverse);
+}
+
+.tl-pill text {
+  fill: var(--fgColor-onInverse);
+  font-size: var(--ro-chart-text);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+/* what a key points at stays, the rest steps back */
+.tl-ph-odds,
+.tl-ph-crowd {
+  transition: opacity var(--ro-duration-hover) var(--motion-easing-hover);
+}
+
+.lit:not(.lit-odds) :is(.tl-odds, .tl-ph-odds),
+.lit:not(.lit-crowd) :is(.tl-crowd-line, .tl-crowd-dots, .tl-ph-crowd),
+.lit:not(.lit-crowdRaw) .tl-crowd-raw,
+.lit:not(.lit-whales) .tl-dot:not(.hi),
+.lit:not(.lit-highlighted) :is(.tl-dot.hi, .tl-labels) {
+  opacity: var(--ro-dim-series);
+}
+
+/* tooltip extras */
+.tl-tip-title {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-8);
+}
+
+.tl-tip-addr {
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.tl-tip-hint {
+  color: var(--fgColor-muted);
+  font-style: italic;
+}
+
+@media (hover: none) {
+  .tl-tip-hint {
+    display: none;
+  }
 }
 
 /* ── Replay: marks appear as the playhead reaches them ─────────────── */
@@ -425,7 +299,7 @@
 /* named users: a ring pulses out of the dot once, when playback reaches them */
 .tl-pulse {
   fill: none;
-  stroke: var(--c-highlight);
+  stroke: var(--fgColor-default);
   stroke-width: 2px;
   opacity: 0;
   pointer-events: none;
@@ -509,114 +383,139 @@
   fill: var(--fgColor-onInverse);
   font-size: var(--ro-chart-text);
   font-weight: var(--base-text-weight-semibold);
-  font-variant-numeric: tabular-nums;
+}
+
+/* the opening draw is no replay: no playhead, no pulses, and an event comes in as the line reaches it, as on a card */
+.is-drawing :is(.tl-playhead, .tl-pulses) {
+  display: none;
+}
+
+.is-drawing :is(.tl-event-label, .tl-event-line)[data-state="future"] {
+  opacity: 0;
+  transition: none;
 }
 
 /* the reveal is movement, so it stops; the result fade stays in the label timing */
 @media (prefers-reduced-motion: reduce) {
-  .is-replay .tl-dot[data-on] {
+  .is-replay .tl-dot[data-on],
+  .tl-ph-dots .tl-dot {
     transition: none;
   }
 }
 
-.tl-ring {
-  fill: none;
-  stroke: var(--fgColor-default);
-  stroke-width: 1.5px;
-  pointer-events: none;
+/* ── The row under the chart: Play, then the strip or the player ───── */
+
+.tl-transport {
+  position: relative;
+  height: var(--control-large-size);
+  margin-top: var(--base-size-8);
 }
 
-.tl-ring.pinned {
-  stroke-width: 2px;
-  stroke-dasharray: none;
-  transition: opacity var(--ro-duration-hover) var(--motion-easing-hover);
+.tl-play {
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: 1;
 }
 
-/* a pinned bet the replay has not reached keeps its card, not its ring */
-.is-replay .tl-ring.pinned:not([data-on]) {
-  opacity: 0;
-}
-
-.tl-labels g {
-  transition: opacity var(--ro-duration-hover) var(--motion-easing-hover);
-}
-
-.tl-labels g.dim {
-  opacity: 0.4;
-}
-
-.tl-label {
-  fill: var(--fgColor-default);
-  font-size: var(--ro-chart-text);
-  font-weight: var(--base-text-weight-semibold);
-  paint-order: stroke;
-  stroke: var(--bgColor-default);
-  stroke-width: 3.5px;
-  stroke-linejoin: round;
-  pointer-events: none;
-}
-
-.tl-leader {
-  fill: none;
-  stroke: var(--fgColor-muted);
-  stroke-width: 1px;
-  stroke-linejoin: round;
-}
-
-.tl-event-line {
-  stroke: var(--c-event);
-  stroke-width: 1px;
-  stroke-dasharray: 4 4;
-  shape-rendering: crispEdges;
-  opacity: 0.85;
-}
-
-.tl-focus-pt {
-  stroke: var(--bgColor-default);
-  stroke-width: 2px;
-  pointer-events: none;
-}
-
-/* the hover time tag on the x axis: ink */
-.tl-pill rect {
-  fill: var(--bgColor-inverse);
-}
-
-.tl-pill text {
-  fill: var(--fgColor-onInverse);
-  font-size: var(--ro-chart-text);
-  font-weight: var(--base-text-weight-semibold);
-  font-variant-numeric: tabular-nums;
-}
-
-/* tooltip extras */
-.tl-tip-title {
+.tl-player {
+  position: absolute;
+  top: 0;
   display: flex;
   align-items: center;
-  gap: var(--base-size-8);
+  gap: var(--base-size-16);
+  height: 100%;
+  animation: tl-fade-in var(--ro-duration-open) var(--motion-easing-enter);
 }
 
-.tl-tip-addr {
-  font-size: var(--text-body-size-small);
+.tl-player .tl-scrub {
+  flex: 1;
+}
+
+.tl-clock {
+  min-width: 12ch;
+  font: var(--text-body-shorthand-small);
   font-weight: var(--base-text-weight-semibold);
+  white-space: nowrap;
 }
 
-.tl-tip-hint {
-  color: var(--fgColor-muted);
-  font-style: italic;
+/* the scrubber: a 2px track, the accent up to the playhead (--p) as a hard
+   stop, an ink thumb */
+.tl-scrub {
+  --p: 100%;
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  min-width: 5rem;
+  height: var(--base-size-24);
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
 }
 
-@media (hover: none) {
-  .tl-tip-hint {
-    display: none;
+.tl-scrub:focus {
+  outline: none;
+}
+
+.tl-scrub::-webkit-slider-runnable-track {
+  height: var(--borderWidth-thick);
+  background: linear-gradient(90deg, var(--fgColor-accent) var(--p), var(--borderColor-default) var(--p));
+}
+
+.tl-scrub::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: var(--base-size-4);
+  height: var(--base-size-12);
+  /* centres the thumb on the track */
+  margin-top: calc((var(--borderWidth-thick) - var(--base-size-12)) / 2);
+  border: 0;
+  border-radius: var(--borderRadius-small);
+  background: var(--fgColor-default);
+  transition: scale var(--ro-duration-hover) var(--motion-easing-hover);
+}
+
+.tl-scrub:hover::-webkit-slider-thumb,
+.tl-scrub:active::-webkit-slider-thumb {
+  scale: 1 1.25;
+}
+
+.tl-scrub:focus-visible::-webkit-slider-thumb {
+  outline: var(--focus-outline);
+  outline-offset: var(--borderWidth-thick);
+}
+
+.tl-scrub::-moz-range-track {
+  height: var(--borderWidth-thick);
+  background: var(--borderColor-default);
+}
+
+.tl-scrub::-moz-range-progress {
+  height: var(--borderWidth-thick);
+  background: var(--fgColor-accent);
+}
+
+.tl-scrub::-moz-range-thumb {
+  width: var(--base-size-4);
+  height: var(--base-size-12);
+  border: 0;
+  border-radius: var(--borderRadius-small);
+  background: var(--fgColor-default);
+}
+
+.tl-scrub:focus-visible::-moz-range-thumb {
+  outline: var(--focus-outline);
+  outline-offset: var(--borderWidth-thick);
+}
+
+/* forced colours would drop the track's fill and the thumb (a11y #38) */
+@media (forced-colors: active) {
+  .tl-scrub {
+    forced-color-adjust: none;
   }
 }
 
 /* ── Overview strip ────────────────────────────────────────────────── */
-
-.tl-ov {
-  margin-top: var(--base-size-8);
-}
 
 .tl-ov svg {
   display: block;
@@ -628,11 +527,6 @@
 .tl-ov-bg {
   fill: var(--bgColor-muted);
   stroke: none;
-}
-
-/* a chart wash (data, not chrome): the series hue at a quarter strength */
-.tl-ov-crowd-area {
-  fill: color-mix(in oklab, var(--c-crowd) 24%, transparent);
 }
 
 .tl-ov-crowd {
@@ -747,7 +641,7 @@
   border-radius: var(--borderRadius-medium);
 }
 
-/* key dot, the name (or the short address), the close button */
+/* the bet's mark, the name (or the short address), the close button */
 .tl-pin-head {
   display: flex;
   align-items: center;
@@ -820,85 +714,243 @@ a.tl-pin-link {
   font-weight: var(--base-text-weight-semibold);
 }
 
-/* ── Stats: three ruled strips, each under its group heading ──────── */
+/* ── Under 480 px: the value, the chart, the ranges and Play ───────── */
 
-.tl-stats {
-  display: grid;
-  gap: var(--base-size-12);
+.tl.is-phone {
+  margin-top: calc(-1 * var(--base-size-8)); /* the value stands straight under the tabs */
 }
 
-/* shown only while "Filter stats" is on: what the strips cover */
-.tl-caption {
-  font-size: var(--text-body-size-small);
-  font-weight: var(--base-text-weight-medium);
-  color: var(--fgColor-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Overall (ink rule) · Whales (teal) · Crowd (blue). Stacked on phones;
-   Overall beside Crowd over Whales from 768px. */
-.tl-stat-groups {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "all" "whale" "crowd";
-  gap: var(--base-size-16);
-}
-
-.tl-group {
+.tl-value {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: var(--base-size-24);
+  height: var(--control-xlarge-size);
+}
+
+.tl-value > span {
+  display: inline-flex;
+  align-items: baseline;
   gap: var(--base-size-8);
-  min-width: 0;
+  color: var(--fgColor-muted);
+  white-space: nowrap;
 }
 
-.tl-group-all {
-  --key: var(--fgColor-default);
-  grid-area: all;
-}
-
-.tl-group-whale {
-  --key: var(--c-whale);
-  grid-area: whale;
-}
-
-.tl-group-crowd {
-  --key: var(--c-crowd);
-  grid-area: crowd;
-}
-
-.tl-group-head {
-  margin: 0;
-  font-size: var(--text-body-size-medium);
-  font-weight: var(--base-text-weight-semibold);
+.tl-value b {
+  font: var(--text-title-shorthand-large);
+  font-variant-numeric: tabular-nums;
   color: var(--fgColor-default);
 }
 
-/* the 2px rule in the group's series colour (.stat-strip's own border would win over .accent-rule) */
-.tl-group .stat-strip {
-  flex: 1 1 auto;
-  align-content: start;
-  border-top: var(--borderWidth-thick) solid var(--key);
+.tl-value i {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--base-size-4);
+  font-style: normal;
 }
 
-@media (min-width: 768px) {
-  .tl-stat-groups {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
-    grid-template-areas:
-      "all crowd"
-      "whale whale";
-  }
-  /* every cell in a row is the same width: 1 + 3 above, 3 × 2 below */
-  .tl-group-all .stat-strip {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .tl-group-crowd .stat-strip,
-  .tl-group-whale .stat-strip {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+/* the crowd's value is only for the moment being read, and then the two marks alone name the two */
+.tl-value:not(.reads) .tl-value-crowd,
+.tl-value.two.reads i > span {
+  display: none;
+}
+
+/* two fingers zoom the chart, not the page */
+.tl-ph {
+  touch-action: pan-y;
+}
+
+.tl-ph-grid {
+  stroke: var(--borderColor-default);
+  stroke-dasharray: 1 5;
+  stroke-linecap: round;
+}
+
+.tl-ph-tick,
+.tl-ph-usd,
+.tl-ph-event text,
+.tl-ph-read text {
+  fill: var(--fgColor-muted);
+  font: var(--base-text-weight-semibold) var(--ro-chart-text) var(--fontStack-sansSerif);
+  font-variant-numeric: tabular-nums;
+}
+
+.tl-ph-tick {
+  font-weight: var(--base-text-weight-medium);
+}
+
+/* the bets' dollars, at the plot's left edge */
+.tl-ph-usd {
+  fill: var(--look-ink-2);
+  paint-order: stroke;
+  stroke: var(--bgColor-default);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+.tl-ph-event {
+  transition: opacity var(--ro-duration-chart) var(--motion-easing-move);
+}
+
+.tl-ph-event.ahead {
+  opacity: 0.3;
+}
+
+.is-drawing .tl-ph-event.ahead {
+  opacity: 0;
+  transition: none;
+}
+
+.tl-ph-event line {
+  stroke: var(--c-event);
+  stroke-dasharray: 3 3;
+}
+
+/* the cards' own edge over the crowd's dots */
+.tl-ph-crowd .edge {
+  fill: none;
+  stroke: var(--c-crowd);
+  stroke-opacity: 0.5;
+}
+
+/* a bet the replay has not reached is scaled away at once; reaching it brings it in */
+.tl-ph-dots .tl-dot {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition:
+    opacity var(--ro-duration-hover) var(--motion-easing-hover),
+    transform var(--ro-duration-result) var(--motion-easing-enter);
+}
+
+.tl-ph-dots .ahead {
+  transform: scale(0);
+  transition: none;
+}
+
+.tl-ph-odds path {
+  fill: none;
+  stroke: var(--c-odds);
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.tl-ph-odds path.halo {
+  stroke: var(--bgColor-default);
+  stroke-width: 5px;
+}
+
+.tl-ph circle.end {
+  fill: var(--c-odds);
+  stroke: var(--bgColor-default);
+  stroke-width: 2px;
+}
+
+/* the moment being read: a solid line, and what follows it faded */
+.tl-ph-read .veil {
+  fill: var(--bgColor-default);
+  opacity: 0.72;
+}
+
+.tl-ph-read line {
+  stroke: var(--fgColor-default);
+}
+
+.tl-ph-read text {
+  fill: var(--fgColor-default);
+}
+
+.tl-ph-touch {
+  fill: transparent;
+  touch-action: pan-y;
+}
+
+.tl-ranges {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: var(--control-xlarge-size);
+}
+
+.tl-ranges .tl-play {
+  inset: var(--base-size-4) 0 auto auto;
+}
+
+.tl-ranges [role="group"] {
+  display: flex;
+  margin-left: calc(-1 * var(--base-size-8));
+}
+
+.tl-ranges [role="group"] button {
+  min-width: var(--control-minTarget-coarse);
+  height: var(--control-minTarget-coarse);
+  padding: 0 var(--base-size-8);
+  border: 0;
+  background: none;
+  font: var(--text-body-shorthand-medium);
+  color: var(--fgColor-muted);
+  cursor: pointer;
+  transition: background-color var(--ro-duration-hover) var(--motion-easing-hover);
+}
+
+@media (hover: hover) {
+  .tl-ranges [role="group"] button:hover {
+    background: var(--bgColor-neutral-muted);
   }
 }
 
-@media (min-width: 1280px) {
-  .tl-group-whale .stat-strip {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+.tl-ranges [role="group"] button[aria-pressed="true"] {
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-default);
+  box-shadow: inset 0 calc(-1 * var(--borderWidth-thick)) 0 var(--underlineNav-borderColor-active);
+}
+
+.tl-views {
+  margin-top: var(--base-size-16);
+}
+
+.tl-views .ro-segmented {
+  display: flex;
+  width: 100%;
+}
+
+.tl-views .ro-segmented > li {
+  flex: 1;
+}
+
+/* the key takes a second row beside the two buttons when its names need it */
+.is-phone .ro-toolbar {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: var(--base-size-8);
+  margin-top: var(--base-size-16);
+}
+
+.is-phone .ro-toolbar-end {
+  gap: var(--base-size-4);
+}
+
+/* Events and Settings are icons: 28 px to the eye, 44 to the finger, and Play has the same room round it */
+.is-phone .ro-toolbar-end .ro-btn {
+  position: relative;
+}
+
+.is-phone .ro-btn::after {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--base-size-8)) calc(-1 * var(--base-size-4));
+}
+
+@media (max-width: 359.98px) {
+  .tl-value i > span {
+    display: none;
+  }
+
+  /* the three view names whole, 5 px of air each side */
+  .tl-views .ro-segmented li > button {
+    padding-inline: 0;
+  }
+
+  .tl-views .ro-segmented li > button > .segmentedControl-content {
+    padding-inline: 5px !important;
   }
 }

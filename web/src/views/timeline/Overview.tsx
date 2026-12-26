@@ -1,17 +1,28 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
+import { useId, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import * as d3 from "d3";
 import type { TimelineData } from "../../types";
-import { timeTickFormat, toDate } from "../../lib/format";
-import { HOUR, areaPath, chartFont, clampDomain, linePath, timeTicks, type Domain } from "./model";
+import { crowdDots } from "../../components/who";
+import { HOUR, clampDomain, heightUnder, linePath, type Domain } from "./model";
 
-export const OVERVIEW_H = 44;
-const AXIS_H = 20;
+const OVERVIEW_H = 40;
+/** px between two of the crowd's dots, as on a phone. */
+const CROWD_PITCH = 4;
 /** Smallest move target for the window, px (a pointer/touch hit target). */
 const MIN_GRAB = 24;
 /** Movement before a press counts as a drag rather than a click, px. */
 const SLOP = 3;
 
 type Mode = "move" | "w" | "e" | "new";
+
+export interface OverviewProps {
+  tl: TimelineData;
+  full: Domain;
+  domain: Domain;
+  left: number;
+  width: number;
+  showOdds: boolean;
+  onDomain: (d: Domain) => void;
+}
 
 /**
  * Context strip under the main chart: the full span (crowd avg + odds, faint)
@@ -22,23 +33,7 @@ type Mode = "move" | "w" | "e" | "new";
  * Pointer events (not d3-brush) so the strip keeps `touch-action: pan-y pinch-zoom`:
  * vertical swipes scroll the page, horizontal drags brush.
  */
-export function Overview({
-  tl,
-  full,
-  domain,
-  left,
-  width,
-  showOdds,
-  onDomain,
-}: {
-  tl: TimelineData;
-  full: Domain;
-  domain: Domain;
-  left: number;
-  width: number;
-  showOdds: boolean;
-  onDomain: (d: Domain) => void;
-}) {
+export function Overview({ tl, full, domain, left, width, showOdds, onDomain }: OverviewProps) {
   const H = OVERVIEW_H;
   const clipId = "tl-ov-clip-" + useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const fw = full[1] - full[0];
@@ -50,27 +45,11 @@ export function Overview({
     const cy = (v: number) => H - 3 - (v / maxA) * (H - 10);
     const oy = (v: number) => H - 3 - (v / 100) * (H - 10);
     return {
-      crowdArea: areaPath(h.t, h.avg, full[0], full[1], ox, cy, width, H - 2, true),
+      crowdDots: crowdDots(heightUnder(h.t, h.avg, full[0], full[1], ox, cy, width, H - 2), width, H - 2, CROWD_PITCH),
       crowdLine: linePath(h.t, h.avg, full[0], full[1], ox, cy, width),
       odds: linePath(tl.odds.t, tl.odds.pct, full[0], full[1], ox, oy, width),
     };
   }, [tl, full, ox, width, H]);
-
-  const axisRef = useRef<SVGGElement>(null);
-  useLayoutEffect(() => {
-    if (!axisRef.current) return;
-    const s = d3.scaleUtc().domain([toDate(full[0]), toDate(full[1])]).range([0, width]);
-    d3.select(axisRef.current)
-      .call(
-        d3
-          .axisBottom(s)
-          .tickValues(timeTicks(s, width, chartFont(500), 120))
-          .tickSize(0)
-          .tickPadding(6)
-          .tickFormat((d) => timeTickFormat(d as Date)),
-      )
-      .call((g) => g.select(".domain").remove());
-  }, [full, width]);
 
   /* ── window geometry ─────────────────────────────────────────────── */
   const x0 = Math.max(0, ox(domain[0]));
@@ -165,7 +144,7 @@ export function Overview({
       <svg
         ref={svgRef}
         width={width}
-        height={H + AXIS_H}
+        height={H}
         aria-hidden="true"
       >
         <defs>
@@ -177,7 +156,7 @@ export function Overview({
         {/* under the data, so the window reads as a pane in the selection wash, not a film over it */}
         <rect className="tl-ov-window-fill" x={wx0} y={0.75} width={Math.max(0, wx1 - wx0)} height={H - 1.5} />
         <g className="tl-ov-data" clipPath={`url(#${clipId})`}>
-          <path className="tl-ov-crowd-area" d={paths.crowdArea} />
+          <path className="look-crowd" d={paths.crowdDots} />
           <path className="tl-ov-crowd" d={paths.crowdLine} />
           {showOdds && <path className="tl-ov-odds" d={paths.odds} />}
           {events.map((e, i) => (
@@ -201,7 +180,6 @@ export function Overview({
           {hit("w", handleW[0], handleW[1], "tl-ov-handle")}
           {hit("e", handleE[0], handleE[1], "tl-ov-handle")}
         </g>
-        <g ref={axisRef} className="axis tl-ov-axis" transform={`translate(0,${H})`} />
       </svg>
       <span className="visually-hidden">
         Visible window covers {Math.round(((domain[1] - domain[0]) / fw) * 100)}% of the full span.

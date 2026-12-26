@@ -11,11 +11,17 @@
 
 /* the one sentence under the header: what the list is */
 .op-lede {
-  max-width: 80ch;
   margin-top: var(--base-size-8);
   font: var(--text-body-shorthand-medium);
   color: var(--fgColor-muted);
   text-wrap: pretty;
+}
+
+@media (min-width: 768px) {
+  .op-lede {
+    flex-basis: 100%;
+    margin-top: 0;
+  }
 }
 
 /* ── the cards: title, quote, who knows first, foot ────────────────── */
@@ -147,11 +153,6 @@ a.op-quote:hover .op-quote-text {
 .cl-card.op-skel {
   cursor: default;
   pointer-events: none;
-}
-
-.op-skel-meta {
-  height: 1lh;
-  width: min(100%, calc(6 * var(--base-size-48)));
 }
 
 .op-skel-title {

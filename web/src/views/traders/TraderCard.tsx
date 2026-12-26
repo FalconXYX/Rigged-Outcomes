@@ -3,6 +3,7 @@ import { IconButton, Link } from "@primer/react";
 import { LinkExternalIcon, XIcon } from "@primer/octicons-react";
 import type { Trader, TraderCategory } from "../../types";
 import { TipRow } from "../../components/ui";
+import { WhoIcon } from "../../components/who";
 import { fmtInt, fmtPct, fmtUSD, polymarketProfile, shortAddr } from "../../lib/format";
 import type { CategoryName } from "./model";
 import { CAT_COLOR } from "./paint";
@@ -10,17 +11,8 @@ import { prefersReducedMotion } from "../../lib/useSize";
 import { duration } from "../../lib/motion";
 import "./cards.css";
 
-/* ── Category key (dot; critical gets a surface-colored core) ───────── */
-
-export function CategoryKey({ category, size = 12 }: { category: TraderCategory; size?: number }) {
-  const r = size * 0.38;
-  return (
-    <svg className="tr-key" width={size + 4} height={size} viewBox={`0 0 ${size + 4} ${size}`} aria-hidden>
-      <circle cx={(size + 4) / 2} cy={size / 2} r={r} style={{ fill: CAT_COLOR[category] }} />
-      {category === "critical" && <circle cx={(size + 4) / 2} cy={size / 2} r={r * 0.36} style={{ fill: "var(--ro-key-core, var(--bgColor-default))" }} />}
-    </svg>
-  );
-}
+/** A category's key: a whale for Normal, the hat and glasses for the flagged ones, in the category's colour. */
+export const CategoryKey = ({ category }: { category: TraderCategory }) => <WhoIcon who={category === "normal" ? "whale" : "spy"} color={CAT_COLOR[category]} />;
 
 /* ── Hover tooltip body for a wallet ───────────────────────────────── */
 
@@ -54,7 +46,7 @@ export function WalletTipBody({
       <TipRow value={trader.riskScore.toFixed(1)} label="Risk score / 100" />
       {siblings > 0 && (
         <div className="tip-sub">
-          + {siblings} other whale position{siblings === 1 ? "" : "s"} from this wallet
+          + {siblings} other whale position{siblings === 1 ? "" : "s"} from this account
         </div>
       )}
       {footer && <div className="tip-sub">{footer}</div>}
@@ -130,14 +122,15 @@ export function PinCard({
     if (Math.abs(r.width - box.w) > 0.5 || Math.abs(r.height - box.h) > 0.5) setBox({ w: r.width, h: r.height });
   });
 
-  // Move focus into the card so keyboard users land on its actions; a docked
-  // card (narrow screens) sits below the chart, so bring it into view.
+  // Move focus into the card so keyboard users land on its actions, and bring
+  // it into view: a docked card (narrow screens) sits below the chart, and a
+  // short window ends above the chart's foot.
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const prev = document.activeElement instanceof HTMLElement || document.activeElement instanceof SVGElement ? document.activeElement : null;
     el.focus({ preventScroll: true });
-    if (docked) el.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    el.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
     return () => {
       // Closing returns focus to whatever opened the card (chart or tile), not <body>.
       const active = document.activeElement;
@@ -167,7 +160,7 @@ export function PinCard({
       className={`tr-pin ro-pop${docked ? " docked" : ""}`}
       style={style}
       role="dialog"
-      aria-label={`Wallet ${trader.id}`}
+      aria-label={`Account ${trader.id}`}
       tabIndex={-1}
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}

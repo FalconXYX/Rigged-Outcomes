@@ -56,7 +56,7 @@
 }
 
 .spoke-cat {
-  opacity: 0.25;
+  opacity: var(--look-spoke);
   transition: opacity var(--ro-duration-hover) var(--motion-easing-hover);
 }
 
@@ -65,7 +65,7 @@
 }
 
 .spoke-cat.dim {
-  opacity: 0.08;
+  opacity: calc(var(--look-spoke) * var(--ro-dim-series));
 }
 
 .spoke-hl {
@@ -75,43 +75,12 @@
   pointer-events: none;
 }
 
-.tr-constellation .dot {
-  stroke: var(--bgColor-default);
-  stroke-width: 1.5;
-}
-
-.dot-cat .dot {
-  fill-opacity: 0.95;
-}
-
-.tr-constellation .dot-core {
-  fill: var(--bgColor-default);
-  stroke: none;
-}
-
 .dot-cat > g {
   transition: opacity var(--ro-duration-hover) var(--motion-easing-hover);
 }
 
 .dot-cat > g.dim {
-  opacity: 0.16;
-}
-
-.dot-overlay .dot {
-  stroke-width: 2;
-}
-
-/* Unscoped: the score strip (SpectrumStrip) draws the same ring. */
-.focus-ring {
-  fill: none !important;
-  stroke: var(--fgColor-default);
-  stroke-width: 1.25;
-  opacity: 0.55;
-}
-
-.focus-ring.pinned {
-  stroke-width: 2;
-  opacity: 1;
+  opacity: var(--ro-dim-series);
 }
 
 .market-hex {
@@ -121,42 +90,10 @@
   stroke-linejoin: round;
 }
 
-.market-label {
-  font-weight: 600;
-  fill: var(--fgColor-default);
-  paint-order: stroke;
-  stroke: var(--bgColor-default);
-  stroke-width: 4px;
-  stroke-linejoin: round;
-}
-
 .market,
-.annots,
 .dot-overlay,
 .ring-labels {
   pointer-events: none;
-}
-
-/* Callouts: a neutral box with a hairline; the arrow alone carries the hue. */
-.annot-box {
-  fill: var(--bgColor-default);
-  fill-opacity: 0.94;
-  stroke: var(--borderColor-emphasis);
-  stroke-width: 1;
-}
-
-.annot-title {
-  font-weight: 600;
-  fill: var(--fgColor-default);
-}
-
-.annot-sub {
-  font-weight: 500;
-  fill: var(--fgColor-muted);
-}
-
-.annot-line {
-  stroke-linecap: round;
 }
 
 /* The way back, floated over the chart's corner once it is zoomed. */
@@ -169,11 +106,6 @@
 
 .tr-reset {
   animation: tr-reset-in var(--ro-duration-open) var(--motion-easing-enter);
-}
-
-.tr-reset .tabular {
-  color: var(--fgColor-muted);
-  font-weight: 500;
 }
 
 @keyframes tr-reset-in {

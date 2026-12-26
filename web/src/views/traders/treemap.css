@@ -21,21 +21,22 @@
 }
 
 /* Hover highlights the tile, focus dims the rest. */
-.tr-tm .tile :is(rect, text, circle) {
+.tr-tm .tile > * {
   transition:
     opacity var(--ro-duration-hover) var(--motion-easing-hover),
     filter var(--ro-duration-hover) var(--motion-easing-hover);
 }
 
-.tr-tm .tile.dim :is(rect, text, circle) {
-  opacity: 0.38;
+.tr-tm .tile.dim > * {
+  opacity: var(--ro-dim-series);
 }
 
-.tr-tm .tile:hover:not(.tile-header) rect {
-  filter: brightness(1.06) saturate(1.04);
+.tr-tm .tile:hover:not(.tile-header) > rect {
+  filter: var(--look-tile-over);
 }
 
-/* Category bands: the key dot names the category, the text stays ink. */
+/* Category bands: the icon names the category, the text stays ink. No figure in the treemap is tabular, since the
+   canvas that measures its words can't measure those. */
 .tr-tm .hdr-l {
   font-weight: 600;
 }
@@ -43,18 +44,9 @@
 .tr-tm .hdr-p,
 .tr-tm .hdr-r {
   font-weight: 500;
-  font-variant-numeric: tabular-nums;
 }
 
-.tr-tm .hdr-key {
-  stroke: none;
-}
-
-.tr-tm .hdr-key-core {
-  fill: var(--bgColor-default);
-}
-
-/* Remainder tiles ("N more wallets"): hatch lines over a light wash. */
+/* Remainder tiles ("N more accounts"): hatch lines over a light wash. */
 .tr-tm .hatch-line {
   stroke-width: 1.6;
   stroke-opacity: 0.34;
@@ -79,7 +71,6 @@
 /* Full-strength ink: weight alone sets the $ line apart (a fade drops it under 4.5:1 on light tiles). */
 .tr-tm .leaf-text .l2 {
   font-weight: 500;
-  font-variant-numeric: tabular-nums;
 }
 
 /* Labels fade in only as a zoom settles (Treemap toggles .labels-fade), never on a resize or font swap. */
@@ -94,13 +85,16 @@
   }
 }
 
-.tile-outline {
+/* The one you point at or pin: the blue ring every chart gives it. */
+.tile-outline,
+.tile-gap {
   fill: none;
-  stroke: var(--fgColor-default);
+  stroke: var(--fgColor-accent);
   stroke-width: 2;
   pointer-events: none;
 }
 
-.tile-outline.pinned {
-  stroke-width: 2.5;
+.tile-gap {
+  stroke: var(--bgColor-default);
+  stroke-width: 1;
 }

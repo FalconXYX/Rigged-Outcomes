@@ -20,7 +20,9 @@ is on the main page with no site rebuild. markets.json is never changed.
    (page_name: "will-gemini-carbon-ship" -> "will-gemini-carbon-ship", cut
    to 32 characters at a word's end, "-2" when it is taken). Its output is
    the name in PascalCase ("gemini-carbon" -> "GeminiCarbon"), which no
-   entry may use already: {"name", "slug", "output", "correct_outcome"}.
+   entry may use already, and its topic comes from Polymarket's tags
+   (watchlist.filters.topic): {"name", "slug", "output", "correct_outcome",
+   "topic"}.
 4. The pipeline, in memory. Every fill comes off the trade feed page by page
    into Fills (a few numbers a fill, never the feed's rows; over MAX_FILLS
    fails), cleandata.clean_rows makes the positions, scrape_insiders scores
@@ -313,6 +315,7 @@ def add(condition_id, slug, name, outcome, dry_run=False, root=ROOT, steps=None,
     markets/<name>.json) and "data" ({"<Output>_clean.csv": text, "<Output>_insiders.csv": text}, what its page
     is built from). A failure an exception caused (not a reason the market cannot be added) also carries "error"
     (the exception) and "traceback", so a caller tells Polymarket not answering from a crash. Writes no file."""
+    from watchlist import filters
     steps = dict(steps or {})
     real = None if all(k in steps for k in ("gamma", "pages", "history")) else _real_steps()
     step = {k: steps.get(k) or real[k] for k in ("gamma", "pages", "history")}
@@ -329,6 +332,7 @@ def add(condition_id, slug, name, outcome, dry_run=False, root=ROOT, steps=None,
         entry, there = plan(slug, name, winner, markets, added, root)
         if there is not None:
             return there
+        entry["topic"] = filters.topic(market)
         name = entry["name"]
         if dry_run:
             return {"status": "added", "name": name, "note": f"dry run: checked on Polymarket, would add it as "

@@ -12,10 +12,11 @@ and nothing here imports them, so there is no import cycle.
 Endpoints and the fields observed on 2026-11-05 (full spec:
 https://data-api.polymarket.com/v2/openapi.json):
 
-Gamma  GET https://gamma-api.polymarket.com/markets/slug/<slug>
+Gamma  GET https://gamma-api.polymarket.com/markets/slug/<slug>?include_tag=true
     One market object. Used fields: conditionId, question, closed, outcomes
     (JSON-encoded list), outcomePrices (JSON-encoded list of strings, "1"/"0"
-    once resolved), clobTokenIds, endDate, volumeNum, umaResolutionStatus.
+    once resolved), clobTokenIds, endDate, volumeNum, umaResolutionStatus,
+    tags ([{id, label, slug}], left out without include_tag=true).
     404 {"type":"not found error","error":"slug not found"} for an unknown
     slug, 422 {"error":"slug is invalid"} for a slug with path characters.
     The list endpoint GET /markets?slug=<slug> hides closed markets unless
@@ -268,14 +269,15 @@ def bare_slug(slug):
 
 
 def fetch_market(slug):
-    """Gamma market object for a slug, open or closed. Tries
+    """Gamma market object for a slug, open or closed, with its tags. Tries
     /markets/slug/<slug> first, then /markets?slug= (with and without
     closed=true, since the list endpoint hides closed markets by default)."""
     s = bare_slug(slug)
     if not s:
         raise ValueError(f"empty market slug: {slug!r}")
+    tagged = {"include_tag": "true"}
     try:
-        m = get_json(f"{GAMMA_API}/markets/slug/{quote(s, safe='')}", timeout=15)
+        m = get_json(f"{GAMMA_API}/markets/slug/{quote(s, safe='')}", tagged, timeout=15)
     except PolymarketAPIError as e:
         if e.status not in (400, 404, 422):
             raise
@@ -283,7 +285,7 @@ def fetch_market(slug):
     if isinstance(m, dict) and m.get("conditionId"):
         return m
     for extra in ({}, {"closed": "true"}):
-        results = get_json(f"{GAMMA_API}/markets", {"slug": s, **extra}, timeout=15)
+        results = get_json(f"{GAMMA_API}/markets", {"slug": s, **tagged, **extra}, timeout=15)
         if isinstance(results, list) and results:
             return results[0]
     raise ValueError(f"Market not found on Gamma: {slug}")

@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { Button, IconButton, Link } from "@primer/react";
 import { ChevronDownIcon, ChevronUpIcon, LinkExternalIcon, XIcon } from "@primer/octicons-react";
 import { calDate, fmtDayAt, fmtInt, httpsOnly, torontoDay } from "../../lib/format";
 import { openSheet, setQuery } from "../../lib/router";
 import { duration } from "../../lib/motion";
+import { Explainer, useLitCard } from "../../components/ui";
 
 // What the Watchlist page's two sections share: times in words, the cards'
-// columns, the cards' "Details" button, the details panel that opens under a
-// card's row, and the panel's plain list of headlines (folded when long).
+// columns and hover, the cards' "Details" button, the details panel that opens
+// under a card's row, the panel's plain list of headlines (folded when long),
+// and "How these were picked".
 // Every day and time is read on Toronto's clock (lib/format.ts).
 
 export const ms = (iso: string) => Date.parse(iso);
@@ -40,6 +42,14 @@ export const dateOnly = (iso: string) => DATE_ONLY.test(iso);
  * its first 3.
  */
 export const COLS = 3;
+
+/** The cards' hover (useLitCard) in a list that also holds the open card's panel: over the panel no card is pointed at. */
+export function useCardHover() {
+  const { list, card } = useLitCard();
+  const onPointerMove = (e: PointerEvent<HTMLElement>) =>
+    (e.target as Element).closest(".wl-panel") ? list.onPointerLeave() : list.onPointerMove(e);
+  return { list: { ...list, onPointerMove }, card };
+}
 
 /** The id of a card's details panel, from its `?open=` key. */
 export const panelId = (key: string) => `wl-panel-${key}`;
@@ -407,5 +417,37 @@ export function NewsList<T extends Story>({
         </Button>
       )}
     </>
+  );
+}
+
+/** One row of "How these were picked": the figure or words it leads with, then the rest. */
+type Row = [lead: string, rest: string];
+export type Columns = [title: string, ...rows: Row[]][];
+
+/** What neither list takes in. */
+export const LEFT_OUT: Row = [
+  "No",
+  "games, prices, weather, elections, charts and view counts, words someone will say, or releases with a set time",
+];
+
+/** "How these were picked", the last row of a section: closed at first, then short rows in three columns (one on a phone). */
+export function HowPicked({ columns }: { columns: Columns }) {
+  return (
+    <Explainer title="How these were picked" as="h3" className="wl-how">
+      <div className="wl-how-cols">
+        {columns.map(([title, ...rows]) => (
+          <div key={title}>
+            <h4>{title}</h4>
+            <ul>
+              {rows.map(([lead, rest]) => (
+                <li key={lead}>
+                  <b>{lead}</b> {rest}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </Explainer>
   );
 }

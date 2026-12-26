@@ -1,7 +1,8 @@
 """
 Pure rules over Gamma market/event dicts: which markets the watchlist
-ignores, which outcome a closed market paid out on, and which open markets
-make the pool. No network, no store; everything here is unit-tested offline.
+ignores, which outcome a closed market paid out on, which open markets make
+the pool, and which topic a market has on the main page. No network, no
+store; everything here is unit-tested offline.
 
 Exclusions (exclusion()) remove what insider knowledge cannot explain:
   game     sports / esports matches: event or market tags sports, games,
@@ -146,6 +147,25 @@ def tag_slugs(obj):
 
 def _real_game_id(v):
     return v not in (None, "", -1, "-1", 0, "0", False)
+
+
+# ── topics ───────────────────────────────────────────────────────────────────
+
+# The main page's topics by Polymarket's tags. The first that fits wins: a strike is World although it is tagged
+# politics too, and a CEO leaving is Business although it is tagged tech.
+TOPICS = {
+    "world": {"world", "geopolitics"},
+    "business": {"business", "finance", "economy"},
+    "culture": {"pop-culture", "sports"},
+    "politics": {"politics", "elections"},
+    "tech": {"tech", "science", "ai", "crypto"},
+}
+
+
+def topic(m):
+    """The market's topic on the main page, or None when none of TOPICS fits its tags."""
+    tags = tag_slugs(m)
+    return next((name for name, slugs in TOPICS.items() if tags & slugs), None)
 
 
 # ── exclusions ───────────────────────────────────────────────────────────────

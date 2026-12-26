@@ -1,8 +1,11 @@
-import { useLayoutEffect, useRef, type CSSProperties, type Ref } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from "react";
+import { IconButton, Link } from "@primer/react";
+import { LinkExternalIcon, XIcon } from "@primer/octicons-react";
 import type { Whale } from "../../types";
 import { TipRow } from "../../components/ui";
 import { fmtInt, fmtT, fmtUSD, polymarketProfile, shortAddr } from "../../lib/format";
 import { prefersReducedMotion } from "../../lib/useSize";
+import { useExit } from "../../lib/motion";
 
 export const whaleColor = (w: Whale) => (w.label ? "var(--c-highlight)" : "var(--c-whale)");
 export const fmtOdds = (v: number) => (v == null || !isFinite(v) ? "—" : v.toFixed(2));
@@ -31,7 +34,8 @@ export function WhaleTip({ w, hint = "click to pin" }: { w: Whale; hint?: string
 /**
  * Details card for a pinned whale dot: floats over the chart (`style` places
  * it) or, `docked`, sits in flow below it on narrow screens. Label (or the
- * short address), the full address, four figures, two links.
+ * short address), the full address, four figures, the Polymarket link.
+ * The close button and Escape play the exit before `onClose` unmounts it.
  */
 export function PinnedWhale({
   w,
@@ -47,6 +51,23 @@ export function PinnedWhale({
   ref?: Ref<HTMLDivElement>;
 }) {
   const own = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(true);
+  const { shown, closing } = useExit(open);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  // A new pin reuses the card, so it opens again.
+  useEffect(() => setOpen(true), [w]);
+  useEffect(() => {
+    if (!shown) closeRef.current();
+  }, [shown]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // Focus moves into the card so keyboard users land on its actions (as in the
   // traders view); a docked card is brought into view. Closing returns focus
@@ -74,8 +95,8 @@ export function PinnedWhale({
   return (
     <div
       ref={setRefs}
-      className={`tl-pin${docked ? " docked" : ""}`}
-      style={{ "--key": whaleColor(w), ...style } as CSSProperties}
+      className={`tl-pin ro-pop${docked ? " docked" : ""}${closing ? " is-closing" : ""}`}
+      style={style}
       tabIndex={-1}
       role="dialog"
       aria-label={`Position details for ${w.label ?? w.id}`}
@@ -83,13 +104,10 @@ export function PinnedWhale({
       onClick={(e) => e.stopPropagation()}
     >
       <div className="tl-pin-head">
+        <span className="key-dot" style={{ "--key": whaleColor(w) } as CSSProperties} aria-hidden />
         {/* mono for the short address: the UI font's alternates would draw "0x" as "0×" */}
         <div className="tl-pin-name">{w.label ?? <span className="mono">{shortAddr(w.id)}</span>}</div>
-        <button type="button" className="icon-btn sm tl-pin-close" onClick={onClose} aria-label="Close details" title="Close (Esc)">
-          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
-            <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-          </svg>
-        </button>
+        <IconButton variant="invisible" size="small" className="tl-pin-close" icon={XIcon} onClick={() => setOpen(false)} aria-label="Close details" description="Esc" />
       </div>
       <code className="mono tl-pin-addr">{w.id}</code>
 
@@ -115,10 +133,11 @@ export function PinnedWhale({
         </div>
       </dl>
 
-      <a className="tl-pin-link" href={polymarketProfile(w.id)} target="_blank" rel="noopener noreferrer">
-        Polymarket <span aria-hidden>↗</span>
+      <Link className="tl-pin-link" href={polymarketProfile(w.id)} target="_blank" rel="noopener noreferrer">
+        Polymarket
+        <LinkExternalIcon size={12} />
         <span className="visually-hidden"> (opens in a new tab)</span>
-      </a>
+      </Link>
     </div>
   );
 }

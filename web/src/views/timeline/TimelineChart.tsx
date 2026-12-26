@@ -13,12 +13,14 @@ import {
 } from "react";
 import * as d3 from "d3";
 import type { TimelineData } from "../../types";
-import { useSize } from "../../lib/useSize";
-import { fmtPct, fmtT, fmtUSD, timeTickFormat, toDate } from "../../lib/format";
-import { FONT_SANS, TipRow, Tooltip } from "../../components/ui";
+import { useSize, useViewportHeight } from "../../lib/useSize";
+import { fmtPct, fmtT, fmtUSD, plural, timeTickFormat, toDate } from "../../lib/format";
+import { duration } from "../../lib/motion";
+import { TipRow, Tooltip } from "../../components/ui";
 import {
   HOUR,
   areaPath,
+  chartFont,
   clampDomain,
   layoutLabels,
   linePath,
@@ -59,16 +61,6 @@ export interface TimelineChartProps {
   replay: ReplayEngine;
 }
 
-/** Measurement strings mirror the CSS: 11px/600 labels (.tl-label, .tl-event-label, .tl-threshold-label), 11px/500 ticks. */
-const LABEL_FONT = `600 11px ${FONT_SANS}`;
-const LABEL_FONT_SM = `600 10.5px ${FONT_SANS}`;
-const EVENT_FONT = `600 11px ${FONT_SANS}`;
-const TITLE_FONT = `600 11px ${FONT_SANS}`;
-const TITLE_FONT_SM = `600 10.5px ${FONT_SANS}`;
-const TICK_FONT = `500 11px ${FONT_SANS}`;
-const TICK_FONT_SM = `500 10.5px ${FONT_SANS}`;
-const THRESH_FONT = `600 11px ${FONT_SANS}`;
-const TIME_FONT = `600 11px ${FONT_SANS}`;
 /** Clearance kept either side of the threshold label's text, px. */
 const THRESH_PAD_X = 4;
 
@@ -85,6 +77,17 @@ interface Dot {
   r: number;
   hi: boolean;
 }
+
+/** An event marker's place on the plot: its label's centre and row. */
+interface Chip {
+  e: { t: number; label: string };
+  x: number;
+  w: number;
+  cx: number;
+  row: number;
+}
+
+const chipKey = (c: Chip) => `${c.e.t}|${c.e.label}`;
 
 interface Hover {
   px: number;
@@ -104,13 +107,16 @@ export function TimelineChart(props: TimelineChartProps) {
 
 function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDomain, onReset, replay, width }: TimelineChartProps & { width: number }) {
   const fontsReady = useFontsReady();
+  // Chart text is 12px (--ro-chart-text): labels, event names, titles and time tags at 600, ticks at 500 (the CSS paints the same).
+  const { labelFont, tickFont } = useMemo(() => ({ labelFont: chartFont(600), tickFont: chartFont(500) }), []);
   const clipId = "tl-clip-" + useId().replace(/[^a-zA-Z0-9_-]/g, "");
   // Discrete replay changes (start / pause / checkpoint / end) re-render; the
   // playhead itself moves through DOM writes (see applyReplay below).
   const rp = useReplaySnapshot(replay);
   const replayOn = rp.active;
   const mobile = width < 640;
-  const height = mobile ? 420 : 560;
+  // Fits the screen it is used on: capped at the viewport less the header, never under 300px (a11y #45).
+  const height = Math.min(mobile ? 420 : 560, Math.max(300, useViewportHeight() - 60));
   const M = mobile ? MOBILE : DESKTOP;
   const hasOdds = tl.odds.t.length > 1;
   const showOdds = vis.odds && hasOdds;
@@ -145,11 +151,10 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
   // Dash: whale y autoranged by Plotly (markers + 5%); crowd y = [0, 1.1 × max(avg)]
   // in the crowd view and autoranged to the filled line (top = max / 0.95) in the comparison.
   const cTopTarget = view === "crowd" ? fit.c * 1.1 : fit.c / 0.95;
-  const [wLo, wHi, cTop] = useTweened([fit.w[0], fit.w[1], cTopTarget], 420);
+  const [wLo, wHi, cTop] = useTweened([fit.w[0], fit.w[1], cTopTarget]);
 
   /* ── margins sized from the tick labels they must hold ────────────── */
   const nY = Math.max(3, Math.round(plotHTarget / (mobile ? 70 : 82)));
-  const tickFont = mobile ? TICK_FONT_SM : TICK_FONT;
   const gutter = mobile ? 28 : 32; // tick padding + rotated title + gaps
   const tickW = useMemo(() => {
     void fontsReady;
@@ -167,7 +172,7 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
   const rWhale = Math.ceil(tickW.w + gutter);
   const rOdds = Math.ceil(tickW.odds + gutter);
   const rightTarget = view === "cmp" ? rWhale + (showOdds ? rOdds : 0) : showOdds ? rOdds : M.rNone;
-  const [mL, mR, mT, rW, padX] = useTweened([leftTarget, rightTarget, topTarget, rWhale, padTarget], 340);
+  const [mL, mR, mT, rW, padX] = useTweened([leftTarget, rightTarget, topTarget, rWhale, padTarget]);
   const mB = M.bottom;
   const plotW = Math.max(40, width - mL - mR);
   const plotH = Math.max(80, height - mT - mB);
@@ -228,7 +233,6 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
     [dots, tl],
   );
 
-  const labelFont = mobile ? LABEL_FONT_SM : LABEL_FONT;
   const labels = useMemo(() => {
     void fontsReady;
     const items = dots
@@ -244,11 +248,11 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
     });
   }, [dots, plot, tl, fontsReady, labelFont, mobile]);
 
-  const chips = useMemo(() => {
+  const chips = useMemo((): Chip[] => {
     void fontsReady;
     if (!vis.events) return [];
     const list = tl.events
-      .map((e) => ({ e, x: plot.sx(e.t), w: textWidth(e.label, EVENT_FONT) + 8 }))
+      .map((e) => ({ e, x: plot.sx(e.t), w: textWidth(e.label, labelFont) + 8 }))
       .filter((c) => c.x >= -0.5 && c.x <= plot.plotW + 0.5)
       .sort((a, b) => a.x - b.x);
     const rowsEnd: number[] = [];
@@ -262,7 +266,21 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
       rowsEnd[row] = cx + c.w / 2;
       return { ...c, cx, row };
     });
-  }, [tl, plot, vis.events, fontsReady]);
+  }, [tl, plot, vis.events, fontsReady, labelFont]);
+
+  // A marker taken off the market (removed, or refused after its optimistic add) fades out where it stood.
+  const [leaving, setLeaving] = useState<Chip[]>([]);
+  const prevChips = useRef(chips);
+  useLayoutEffect(() => {
+    const prev = prevChips.current;
+    prevChips.current = chips;
+    // Chips also drop out on a pan, a zoom or the events toggle; only markers gone from the data fade.
+    const kept = new Set(tl.events.map((e) => `${e.t}|${e.label}`));
+    const gone = prev.filter((c) => !kept.has(chipKey(c)));
+    if (!gone.length) return;
+    setLeaving((l) => [...l, ...gone]);
+    window.setTimeout(() => setLeaving((l) => l.filter((c) => !gone.includes(c))), duration("--ro-duration-close"));
+  }, [chips, tl.events]);
 
   /* ── axes (d3 renders into refs) ──────────────────────────────────── */
   const xAxisRef = useRef<SVGGElement>(null);
@@ -275,7 +293,7 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
       d3.select(xAxisRef.current).call(
         d3
           .axisBottom(plot.xUtc)
-          .tickValues(timeTicks(plot.xUtc, plot.plotW, mobile ? TICK_FONT_SM : TICK_FONT, mobile ? 85 : 140))
+          .tickValues(timeTicks(plot.xUtc, plot.plotW, tickFont, mobile ? 85 : 140))
           .tickSizeOuter(0)
           .tickSize(5)
           .tickPadding(7)
@@ -315,7 +333,7 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
           .tickFormat((v) => `${+v}%`),
       );
     }
-  }, [plot, leftScale, leftTicks, wTicks, view, showOdds, mobile]);
+  }, [plot, leftScale, leftTicks, wTicks, view, showOdds, mobile, tickFont]);
 
   /* ── interaction ──────────────────────────────────────────────────── */
   const overlayRef = useRef<SVGRectElement>(null);
@@ -662,7 +680,7 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
         head.style.display = inside ? "" : "none";
         head.setAttribute("transform", `translate(${x},0)`);
         const label = fmtT(t);
-        const w = textWidth(label, TIME_FONT) + 14;
+        const w = textWidth(label, labelFont) + 14;
         const cx = Math.min(Math.max(x - w / 2, 0), Math.max(0, plot.plotW - w)) - x;
         chipRef.current?.setAttribute("transform", `translate(${cx},6)`);
         chipRectRef.current?.setAttribute("width", String(w));
@@ -694,7 +712,7 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
         ev.el.setAttribute("data-state", !on ? "" : replay.checkpoint === ev.t ? "now" : ev.t > t ? "future" : "past");
       }
     },
-    [tl],
+    [tl, labelFont],
   );
 
   // Marks are re-collected whenever React may have created new ones.
@@ -744,19 +762,18 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
       : undefined;
     return placeThresholdLabel({
       lineY: thresholdY,
-      w: textWidth(thresholdLabel, THRESH_FONT) + 2 * THRESH_PAD_X,
+      w: textWidth(thresholdLabel, labelFont) + 2 * THRESH_PAD_X,
       W: plot.plotW,
       H: plot.plotH,
       dots,
       labels: labels.map((l) => l.box),
       oddsSpan,
     });
-  }, [showThreshold, thresholdLabel, thresholdY, dots, labels, plot, showOdds, tl, fontsReady]);
+  }, [showThreshold, thresholdLabel, thresholdY, dots, labels, plot, showOdds, tl, fontsReady, labelFont]);
 
   // Which right axes exist, and where.
   const whaleAxisX = plot.plotW;
   const oddsAxisX = view === "cmp" ? plot.plotW + rW : plot.plotW;
-  const titleFont = mobile ? TITLE_FONT_SM : TITLE_FONT;
 
   const leftTitle =
     view === "whales"
@@ -795,7 +812,7 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
 
   const ariaLabel =
     view === "whales"
-      ? `Scatter of ${dots.length} whale positions over time${showOdds ? ", with market odds" : ""}.`
+      ? `Scatter of ${plural(dots.length, "whale position")} over time${showOdds ? ", with market odds" : ""}.`
       : view === "crowd"
         ? `Crowd volume per hour over time${showOdds ? ", with market odds" : ""}.`
         : `Comparison of crowd volume, whale positions${showOdds ? " and market odds" : ""} over time.`;
@@ -810,7 +827,7 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
     <div
       className={`tl-chart-body${dragging ? " is-dragging" : ""}${activeDot ? " is-over-dot" : ""}${replayOn ? " is-replay" : ""}${rp.playing ? " is-playing" : ""}`}
       tabIndex={0}
-      role="group"
+      role="application"
       aria-label={`${ariaLabel} ${keysHelp}`}
       onKeyDown={onKeyDown}
       onBlur={onBlur}
@@ -845,6 +862,16 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
                 y2={plot.plotH}
               />
             ))}
+            {leaving.map((c, i) => (
+              <line
+                key={`gone-${chipKey(c)}-${i}`}
+                className="tl-event-line is-leaving"
+                x1={Math.round(c.x) + 0.5}
+                x2={Math.round(c.x) + 0.5}
+                y1={c.row === 0 ? -mT + 26 : 4 + c.row * 20 + 14}
+                y2={plot.plotH}
+              />
+            ))}
           </g>
 
           <g clipPath={`url(#${clipId})`}>
@@ -869,8 +896,8 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
               {thresholdPos.leader && (
                 <line
                   className="tl-threshold-leader"
-                  x1={textWidth(thresholdLabel, THRESH_FONT) / 2 + THRESH_PAD_X}
-                  x2={textWidth(thresholdLabel, THRESH_FONT) / 2 + THRESH_PAD_X}
+                  x1={textWidth(thresholdLabel, labelFont) / 2 + THRESH_PAD_X}
+                  x2={textWidth(thresholdLabel, labelFont) / 2 + THRESH_PAD_X}
                   y1={thresholdY > thresholdPos.y ? 4.5 : -12.5}
                   y2={thresholdY - thresholdPos.y}
                 />
@@ -928,12 +955,12 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
           {view === "cmp" && <g ref={whaleRightRef} className="axis" transform={`translate(${whaleAxisX},0)`} />}
           {showOdds && <g ref={oddsAxisRef} className="axis" transform={`translate(${oddsAxisX},0)`} />}
 
-          <AxisTitle x={-mL + (mobile ? 10 : 12)} y={plot.plotH / 2} font={titleFont} {...leftTitle} />
+          <AxisTitle x={-mL + (mobile ? 10 : 12)} y={plot.plotH / 2} font={labelFont} {...leftTitle} />
           {view === "cmp" && (
-            <AxisTitle x={whaleAxisX + rW - (mobile ? 10 : 12)} y={plot.plotH / 2} font={titleFont} text="Whale position" shape="dot" color="var(--c-whale)" />
+            <AxisTitle x={whaleAxisX + rW - (mobile ? 10 : 12)} y={plot.plotH / 2} font={labelFont} text="Whale position" shape="dot" color="var(--c-whale)" />
           )}
           {showOdds && (
-            <AxisTitle x={oddsAxisX + rOdds - (mobile ? 10 : 12)} y={plot.plotH / 2} font={titleFont} text="Odds (%)" shape="line" color="var(--c-odds)" />
+            <AxisTitle x={oddsAxisX + rOdds - (mobile ? 10 : 12)} y={plot.plotH / 2} font={labelFont} text="Odds (%)" shape="line" color="var(--c-odds)" />
           )}
 
           {/* event labels: plain small text on a surface knockout */}
@@ -946,10 +973,22 @@ function ChartBody({ tl, view, vis, domain, fitDomain, full, pinned, onPin, onDo
                 </text>
               );
             })}
+            {leaving.map((c, i) => (
+              <text
+                key={`gone-${chipKey(c)}-${i}`}
+                className="tl-event-label is-leaving"
+                x={c.cx}
+                y={c.row === 0 ? -mT + 16 : 4 + c.row * 20 + 8}
+                textAnchor="middle"
+                dominantBaseline="central"
+              >
+                {c.e.label}
+              </text>
+            ))}
           </g>
 
           {/* time pill on the x axis */}
-          {active && crossX != null && crossX >= 0 && crossX <= plot.plotW && <TimePill x={crossX} y={plot.plotH} t={active.t} plotW={plot.plotW} />}
+          {active && crossX != null && crossX >= 0 && crossX <= plot.plotW && <TimePill x={crossX} y={plot.plotH} t={active.t} plotW={plot.plotW} font={labelFont} />}
 
           <g transform={`translate(${plot.pad},0)`}>
             <rect
@@ -1042,9 +1081,9 @@ function AxisTitle({
   );
 }
 
-function TimePill({ x, y, t, plotW }: { x: number; y: number; t: number; plotW: number }) {
+function TimePill({ x, y, t, plotW, font }: { x: number; y: number; t: number; plotW: number; font: string }) {
   const label = fmtT(t);
-  const w = textWidth(label, TIME_FONT) + 14;
+  const w = textWidth(label, font) + 14;
   const cx = Math.min(Math.max(x, w / 2), plotW - w / 2);
   return (
     <g className="tl-pill" transform={`translate(${cx - w / 2},${y + 4})`} aria-hidden>

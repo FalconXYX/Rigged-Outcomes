@@ -1,76 +1,113 @@
-import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from "react";
+import { Component, Suspense, lazy, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { AnchoredOverlay, Button, SkeletonBox } from "@primer/react";
+import { PlusIcon } from "@primer/octicons-react";
+import { useDelayed, useExit } from "../lib/motion";
+import { ErrorNote } from "./ui";
 import "./add-market.css";
 
-// "+ Add a market" in the home page's header: a box under it where a Polymarket link is pasted, its market looked
+// "Add a market" in the home page's header: a box under it where a Polymarket link is pasted, its market looked
 // up and added to the main page (or watched until it closes). The box is its own chunk
-// (views/home/AddMarketBox.tsx), fetched on the first click, so the landing page ships only this button. Escape,
-// the box's close button or a click outside it closes it.
+// (views/home/AddMarketBox.tsx), preloaded when the pointer or focus reaches the button.
 
-const Box = lazy(() => import("../views/home/AddMarketBox"));
+const load = () => import("../views/home/AddMarketBox");
+// a failed preload would trip App's stale-chunk reload, so offline hovers skip it and failures stay quiet
+const preload = () => {
+  if (navigator.onLine) load().catch(() => {});
+};
 
-/** The "+" of "+ Add a market" (and of "+ Add to main page", views/watchlist/controls.tsx). */
-export const PlusGlyph = () => (
-  <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden>
-    <path d="M6 2v8M2 6h8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-  </svg>
-);
+/** Shown only when the chunk is still loading after the pending delay. */
+function BoxSkeleton() {
+  if (!useDelayed(true)) return null;
+  return (
+    <div className="am-box">
+      <SkeletonBox height="var(--base-size-12)" width="40%" />
+      <SkeletonBox height="var(--base-size-32)" />
+    </div>
+  );
+}
+
+class ChunkBoundary extends Component<{ retry: () => void; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="am-box">
+        <ErrorNote error={new Error("Check the connection, then retry.")} title="Couldn’t open this box.">
+          <Button size="small" onClick={this.props.retry}>
+            Retry
+          </Button>
+        </ErrorNote>
+      </div>
+    );
+  }
+}
+
+// Turnstile's corner box sits outside the overlay: a press there keeps the box open.
+const corner: RefObject<HTMLElement | null> = {
+  get current() {
+    return document.querySelector<HTMLElement>(".ts-corner");
+  },
+};
 
 export function AddMarket() {
   const [open, setOpen] = useState(false);
-  const id = useId();
-  const button = useRef<HTMLButtonElement>(null);
-  const box = useRef<HTMLDivElement>(null);
-  const close = useCallback((refocus = true) => {
-    setOpen(false);
-    if (refocus) button.current?.focus();
-  }, []);
+  const [outside, setOutside] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const { shown, closing } = useExit(open);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const Box = useMemo(() => lazy(load), [attempt]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        close();
-      }
-    };
-    // the bot check may show its own box at the page's corner: a click there keeps this one open
-    const onDown = (e: PointerEvent) => {
-      const t = e.target;
-      if (!(t instanceof Node) || box.current?.contains(t) || button.current?.contains(t)) return;
-      if (t instanceof Element && t.closest("iframe")) return;
-      close(false);
-    };
-    document.addEventListener("keydown", onKey);
-    document.addEventListener("pointerdown", onDown);
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.removeEventListener("pointerdown", onDown);
-    };
-  }, [open, close]);
+  const close = (gesture: string) => {
+    if (!open) return; // already fading out
+    setOutside(gesture === "click-outside"); // focus stays where the visitor clicked
+    setOpen(false);
+  };
 
   return (
-    <div className="am">
-      <button
-        ref={button}
-        type="button"
-        className="am-trigger"
-        aria-label="Add a market"
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <PlusGlyph />
-        <span>
+    <AnchoredOverlay
+      open={shown}
+      onOpen={() => {
+        setOutside(false);
+        setOpen(true);
+      }}
+      onClose={close}
+      anchorRef={anchor}
+      renderAnchor={(props) => (
+        <Button
+          {...props}
+          ref={anchor}
+          aria-haspopup="dialog"
+          aria-label="Add a market"
+          size="small"
+          leadingVisual={PlusIcon}
+          onPointerEnter={preload}
+          onFocus={preload}
+        >
           Add<span className="am-wide"> a market</span>
-        </span>
-      </button>
-      {open && (
-        <div ref={box} id={id} className="am-pop" role="dialog" aria-label="Add a market">
-          <Suspense fallback={<p className="am-loading">Loading…</p>}>
-            <Box onClose={() => close()} />
-          </Suspense>
-        </div>
+        </Button>
       )}
-    </div>
+      align="end"
+      width="large"
+      className={closing ? "ro-overlay am-overlay is-closing" : "ro-overlay am-overlay"}
+      focusTrapSettings={closing ? { disabled: true } : { initialFocusRef: field }}
+      focusZoneSettings={{ disabled: true }}
+      overlayProps={{
+        role: "dialog",
+        "aria-label": "Add a market",
+        initialFocusRef: field,
+        preventFocusOnClose: outside,
+        ignoreClickRefs: [anchor, corner],
+      }}
+    >
+      <ChunkBoundary key={attempt} retry={() => setAttempt((a) => a + 1)}>
+        <Suspense fallback={<BoxSkeleton />}>
+          <Box onClose={() => close("close")} field={field} />
+        </Suspense>
+      </ChunkBoundary>
+    </AnchoredOverlay>
   );
 }

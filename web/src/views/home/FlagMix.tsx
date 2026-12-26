@@ -16,8 +16,8 @@ function shareLabel(s: number) {
 
 /**
  * Preview of the Flagged-traders tab: whale capital split by flag category as
- * one stacked bar with a compact key (non-zero categories only). Renders an
- * empty slot (keeping the card's row alignment) when the market has no trader data.
+ * one stacked bar with a compact key (non-zero categories only). A market with no
+ * trader data keeps the row blank, so its card's figures stay level with its neighbour's.
  */
 export function FlagMix({ mix }: { mix: MarketPreview["flagMix"] }) {
   const total = mix ? FLAG_CATS.reduce((s, c) => s + Math.max(0, mix[c.key] ?? 0), 0) : 0;

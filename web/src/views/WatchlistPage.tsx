@@ -1,4 +1,6 @@
-import { Fragment, useEffect, useMemo, useRef, type MouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { Details as Disclosure, IconButton, SkeletonBox } from "@primer/react";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon } from "@primer/octicons-react";
 import type { ClosedData, ClosedDay, ClosedPick } from "../types";
 import { bareSlug, useClosed, useIndex, useOpen } from "../lib/data";
 import {
@@ -9,18 +11,19 @@ import {
   fmtLongDate,
   fmtUSD,
   fmtWeekDay,
+  plural,
   polymarketMarket,
   torontoClock,
   torontoDay,
 } from "../lib/format";
 import { closeSheet, setQuery, useQuery } from "../lib/router";
 import { announce } from "../lib/announce";
-import { ErrorNote, Loading, Select } from "../components/ui";
+import { useExit } from "../lib/motion";
+import { Select } from "../components/ui";
 import { OpenNow, isOpenKey } from "./watchlist/OpenNow";
 import { AddToMain, CardAdd } from "./watchlist/controls";
 import {
   COLS,
-  Chevron,
   MoreButton,
   NewsList,
   Panel,
@@ -30,7 +33,6 @@ import {
   ms,
   openPanel,
   panelId,
-  plural,
   useMinute,
 } from "./watchlist/shared";
 import "./watchlist.css";
@@ -41,7 +43,7 @@ import "./watchlist.css";
 // one list at a time, the best 3 markets worth a look as possible insider
 // cases among those that closed in the 7 days ending on the list's day
 // (fewer when fewer qualify, never padded), each a card under a rule in its
-// verdict's colour. "Details" on a card in either section opens the rest in
+// verdict's colour. Only days with cards are offered. "Details" on a card in either section opens the rest in
 // a panel of its own under the card's row (watchlist/shared.tsx), as a
 // history step, so Back closes it. On each card, beside "Details", and again
 // in its panel, a visitor can add a closed market to the main page, or put
@@ -80,10 +82,11 @@ const words = (s: string) => clean(s).replace(BARE_DAY, (_, day: string) => long
 
 /**
  * When the news broke against the close, in words: "news broke 17 h before
- * the market closed", "3 days before", "the same hour". A report dated but
- * not timed is counted in days. Null with no first report.
+ * the market closed" (a screen reader hears "17 hours"), "3 days before",
+ * "the same hour". A report dated but not timed is counted in days. Null
+ * with no first report.
  */
-function broke(p: ClosedPick): string | null {
+function broke(p: ClosedPick): ReactNode {
   if (!p.public_at) return null;
   const tail = "the market closed";
   if (dateOnly(p.public_at)) {
@@ -96,7 +99,15 @@ function broke(p: ClosedPick): string | null {
   const h = Math.abs(diff) / 36e5;
   const side = diff > 0 ? "before" : "after";
   if (h < 1) return `news broke the same hour ${tail}`;
-  if (h < 47.5) return `news broke ${fmtInt(Math.round(h))}\u00a0h ${side} ${tail}`;
+  const n = Math.round(h);
+  if (h < 47.5)
+    return (
+      <>
+        news broke {fmtInt(n)}
+        <span aria-hidden="true">{"\u00a0"}h</span>
+        <span className="visually-hidden"> {n === 1 ? "hour" : "hours"}</span> {side} {tail}
+      </>
+    );
   return `news broke ${plural(Math.round(h / 24), "day")} ${side} ${tail}`;
 }
 
@@ -169,15 +180,29 @@ const FOLD = 4;
  * rule is the same colour) and, across from it, the day the market closed;
  * the question, how it resolved and when the news broke against the close,
  * what happened (two lines), the three checks with their marks in the
- * verdict's colour; at the foot "Details", "Polymarket ↗" (the market, in a
- * new tab) and "+ Add to main page" (watchlist/controls.tsx).
+ * verdict's colour; at the foot "Details", "Polymarket" (the market, in a
+ * new tab) and "Add to main page" (watchlist/controls.tsx). `enter` staggers its
+ * fade-up when the list arrives after its skeleton; a list kept in the browser shows at once.
  */
-function Card({ p, open, onMain, onClose }: { p: ClosedPick; open: boolean; onMain: string | null; onClose: () => void }) {
+function Card({
+  p,
+  open,
+  onMain,
+  onClose,
+  enter,
+}: {
+  p: ClosedPick;
+  open: boolean;
+  onMain: string | null;
+  onClose: () => void;
+  enter?: number;
+}) {
   const id = shortId(p);
   const when = broke(p);
   return (
     <article
-      className="card cl-card"
+      className={enter === undefined ? "card cl-card" : "card cl-card ro-enter"}
+      style={enter === undefined ? undefined : ({ "--ro-i": enter } as CSSProperties)}
       data-verdict={p.verdict}
       data-open={open || undefined}
       // while shut it opens from anywhere on it, unless the click ended a text selection
@@ -201,7 +226,13 @@ function Card({ p, open, onMain, onClose }: { p: ClosedPick; open: boolean; onMa
         <Checks p={p} />
       </div>
       <div className="cl-card-foot">
-        <MoreButton id={moreId(p)} open={open} panel={panelId(id)} onToggle={() => (open ? onClose() : openPanel(id))} />
+        <MoreButton
+          id={moreId(p)}
+          open={open}
+          panel={panelId(id)}
+          name={p.question}
+          onToggle={() => (open ? onClose() : openPanel(id))}
+        />
         <PolymarketLink href={marketUrl(p)} name={p.question} className="cl-card-pm" />
         <CardAdd p={p} onMain={onMain} />
       </div>
@@ -225,10 +256,21 @@ const RUN_IN: Record<ClosedPick["verdict"], string> = {
  * news: the headlines as a plain list, newest last, folded when long, the
  * first report marked in the verdict's colour and always shown; under them
  * the markets counted under this one (settled by the same news), folded
- * when there are many. With fewer than 3 headlines the checks head the
- * right column, so the two columns end near each other.
+ * when there are many; with no headlines that section is left out. With
+ * fewer than 3 headlines the checks head the right column, so the two
+ * columns end near each other.
  */
-function Details({ p, onMain, onClose }: { p: ClosedPick; onMain: string | null; onClose: () => void }) {
+function Details({
+  p,
+  onMain,
+  onClose,
+  closing,
+}: {
+  p: ClosedPick;
+  onMain: string | null;
+  onClose: () => void;
+  closing: boolean;
+}) {
   const id = shortId(p);
   const group = groupOf(p);
   const first = firstReport(p);
@@ -269,6 +311,7 @@ function Details({ p, onMain, onClose }: { p: ClosedPick; onMain: string | null;
       returnTo={moreId(p)}
       onClose={onClose}
       verdict={p.verdict}
+      closing={closing}
       main={
         <>
           <section className="wl-panel-sec">
@@ -302,35 +345,33 @@ function Details({ p, onMain, onClose }: { p: ClosedPick; onMain: string | null;
       side={
         <>
           {fewNews && checksSec}
-          <section className="wl-panel-sec" aria-labelledby={`cl-news-${id}`}>
-            <h4 className="cl-h" id={`cl-news-${id}`}>
-              {p.headlines.length ? `${plural(p.headlines.length, "headline")} checked` : "Headlines checked"}
-            </h4>
-            {p.headlines.length ? (
+          {p.headlines.length > 0 && (
+            <section className="wl-panel-sec" aria-labelledby={`cl-news-${id}`}>
+              <h4 className="cl-h" id={`cl-news-${id}`}>
+                {plural(p.headlines.length, "headline")} checked
+              </h4>
               <NewsList
                 id={`cl-news-${id}-list`}
                 items={p.headlines}
                 mark={(h) => (h === first ? "First report" : null)}
                 pin={(h) => h === first}
               />
-            ) : (
-              <p className="cl-empty">None found.</p>
-            )}
-          </section>
+            </section>
+          )}
 
           {same.length > 0 &&
             (same.length >= FOLD ? (
-              <details className="cl-more wl-panel-fold">
+              <Disclosure className="ro-details cl-more wl-panel-fold">
                 <summary>
                   {sameTitle}
-                  <Chevron />
+                  <ChevronDownIcon size={16} className="cl-chev" />
                 </summary>
                 <ul className="wl-plain">
                   {same.map((q) => (
                     <li key={q}>{q}</li>
                   ))}
                 </ul>
-              </details>
+              </Disclosure>
             ) : (
               <section className="wl-panel-sec" aria-labelledby={`cl-same-${id}`}>
                 <h4 className="cl-h" id={`cl-same-${id}`}>
@@ -355,8 +396,8 @@ function Details({ p, onMain, onClose }: { p: ClosedPick; onMain: string | null;
   );
 }
 
-function DayPicker({ data, day }: { data: ClosedData; day: ClosedDay }) {
-  const days = data.days;
+/** Day before, the day, day after: among the days with cards, newest first in `days`. */
+function DayPicker({ data, days, day }: { data: ClosedData; days: ClosedDay[]; day: ClosedDay }) {
   const i = days.indexOf(day);
   // a new day is a new history step, so Back returns to the day before; it
   // closes this section's open card, never the open section's
@@ -382,18 +423,15 @@ function DayPicker({ data, day }: { data: ClosedData; day: ClosedDay }) {
   };
   return (
     <div className="cl-daypick" role="group" aria-label="Day">
-      <button
-        type="button"
+      <IconButton
         ref={before}
-        className="cl-step"
-        onClick={(e) => step("before", e)}
-        disabled={i >= days.length - 1}
+        icon={ChevronLeftIcon}
+        variant="default"
+        size="small"
         aria-label="Day before"
-      >
-        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
-          <path d="M7.5 3 4.5 6l3 3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      </button>
+        onClick={(e: MouseEvent<HTMLButtonElement>) => step("before", e)}
+        disabled={i >= days.length - 1}
+      />
       <Select
         value={day.day}
         label="Day"
@@ -406,11 +444,15 @@ function DayPicker({ data, day }: { data: ClosedData; day: ClosedDay }) {
         })}
         onChange={(v) => go(days.find((d) => d.day === v))}
       />
-      <button type="button" ref={after} className="cl-step" onClick={(e) => step("after", e)} disabled={i <= 0} aria-label="Day after">
-        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
-          <path d="M4.5 3 7.5 6l-3 3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      </button>
+      <IconButton
+        ref={after}
+        icon={ChevronRightIcon}
+        variant="default"
+        size="small"
+        aria-label="Day after"
+        onClick={(e: MouseEvent<HTMLButtonElement>) => step("after", e)}
+        disabled={i <= 0}
+      />
     </div>
   );
 }
@@ -420,10 +462,10 @@ function HowPicked({ data }: { data: ClosedData }) {
   // a list from before windows covered its own day alone
   const days = r.window_days && r.window_days > 1 ? `in these ${plural(r.window_days, "day")}` : "on this day";
   return (
-    <details className="cl-more cl-dayinfo">
+    <Disclosure className="ro-details cl-more cl-dayinfo">
       <summary>
         How these were picked
-        <Chevron />
+        <ChevronDownIcon size={16} className="cl-chev" />
       </summary>
       <p>
         Markets that closed {days} (Toronto time) with at least {fmtUSD(r.min_volume)} traded, leaving out games, prices,
@@ -435,20 +477,13 @@ function HowPicked({ data }: { data: ClosedData }) {
         list or on the site's watchlist first, then the potential cases and the weaker ones, the biggest surprise and
         the fewest public signs it was coming first.
       </p>
-    </details>
+    </Disclosure>
   );
 }
 
-const ClockIcon = () => (
-  <svg className="wl-sec-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden>
-    <circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" strokeWidth="1.4" />
-    <path d="M8 4.6V8l2.3 1.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
-
 const ClosedTitle = () => (
   <h2 className="wl-sec-title" id="wl-closed-title">
-    <ClockIcon />
+    <ClockIcon size={16} className="wl-sec-icon" />
     Recently closed
   </h2>
 );
@@ -459,8 +494,7 @@ const isWindow = (d: ClosedDay) => typeof d.window_from === "string";
 /**
  * The picks a list shows: 3 at most, whatever it holds. A list from before
  * windows (no window_days) was topped up with "not a case" picks; as the
- * backend now does, one shows only for a market on the main page or watched,
- * and the fill cells say how many qualify.
+ * backend now does, one shows only for a market on the main page or watched.
  */
 function shownPicks(d: ClosedDay, mainSlugs: Map<string, string>): ClosedPick[] {
   const keep = (p: ClosedPick) => !!d.window_days || p.verdict !== "not a case" || !!p.watched || mainSlugs.has(p.slug);
@@ -502,48 +536,101 @@ function cutOf(data: ClosedData, d: ClosedDay): Cut {
 }
 
 /**
- * The list shown: `?day=`; else the newest list holding the closed card
- * `?open=` names (a shared link made before a newer list came in still opens
- * its card); else the newest list (in a file from before windows, the newest
- * whole day: one counted before it was over is a step away).
+ * The list shown, among the days with cards: `?day=`; else the newest list
+ * holding the closed card `?open=` names (a shared link made before a newer
+ * list came in still opens its card); else the newest list (in a file from
+ * before windows, the newest whole day: one counted before it was over is a
+ * step away).
  */
 function chosenDay(
   data: ClosedData,
+  days: ClosedDay[],
   mainSlugs: Map<string, string>,
   day: string | undefined,
   open?: string,
 ): ClosedDay | undefined {
   return (
-    data.days.find((d) => d.day === day) ??
-    (open ? data.days.find((d) => shownPicks(d, mainSlugs).some((p) => shortId(p) === open)) : undefined) ??
-    data.days.find((d) => !cutOf(data, d).short) ??
-    data.days[0]
+    days.find((d) => d.day === day) ??
+    (open ? days.find((d) => shownPicks(d, mainSlugs).some((p) => shortId(p) === open)) : undefined) ??
+    days.find((d) => !cutOf(data, d).short) ??
+    days[0]
   );
 }
 
-/** `data` null: no closed list yet (a missing file), which reads like a list with no day in it. */
-function ClosedSection({ data, mainSlugs }: { data: ClosedData | null; mainSlugs: Map<string, string> }) {
+/** One closed card and, while it is open (and through its collapse), its panel under the row. */
+function Entry({
+  p,
+  open,
+  onMain,
+  onClose,
+  enter,
+}: {
+  p: ClosedPick;
+  open: boolean;
+  onMain: string | null;
+  onClose: () => void;
+  enter?: number;
+}) {
+  const { shown, closing } = useExit(open);
+  return (
+    <>
+      <Card p={p} open={open} onMain={onMain} onClose={onClose} enter={enter} />
+      {shown && <Details p={p} onMain={onMain} onClose={onClose} closing={closing} />}
+    </>
+  );
+}
+
+/** The section while its list loads: its header and three cards' frames at the cards' height. */
+function ClosedSkeleton() {
+  return (
+    <section className="wl-closed section-head" aria-labelledby="wl-closed-title" aria-busy="true">
+      <header className="cl-top">
+        <div className="cl-heading">
+          <ClosedTitle />
+          <SkeletonBox className="cl-meta" height="var(--base-size-16)" width="16rem" delay="short" />
+        </div>
+      </header>
+      <div className="cl-cards" data-cards={COLS} aria-hidden="true">
+        {Array.from({ length: COLS }, (_, i) => (
+          <div key={i} className="card cl-card cl-skel">
+            <SkeletonBox height="var(--base-size-16)" width="40%" delay="short" />
+            <SkeletonBox height="var(--base-size-48)" delay="short" />
+            <SkeletonBox height="var(--base-size-40)" width="85%" delay="short" />
+            <SkeletonBox height="var(--base-size-40)" delay="short" />
+            <SkeletonBox height="var(--base-size-48)" delay="short" />
+            <SkeletonBox height="var(--base-size-28)" width="60%" delay="short" />
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** The section, once a list with at least one day of cards exists; nothing otherwise. */
+function ClosedSection({
+  data,
+  mainSlugs,
+  waited,
+}: {
+  data: ClosedData;
+  mainSlugs: Map<string, string>;
+  waited: boolean;
+}) {
   const query = useQuery();
   useMinute();
-  const day = data ? chosenDay(data, mainSlugs, query.day, query.open) : undefined;
-  if (!data || !day)
-    return (
-      <>
-        <ClosedTitle />
-        <p className="cl-empty">Nothing checked yet.</p>
-      </>
-    );
+  // the days the picker offers: only those with cards
+  const days = data.days.filter((d) => shownPicks(d, mainSlugs).length > 0);
+  const day = chosenDay(data, days, mainSlugs, query.day, query.open);
+  if (!day) return null;
   const dayCut = cutOf(data, day).long;
   const span = spanOf(day);
   // 3 at most on screen, whatever a list holds (one an older count published with more, or a kept copy)
   const picks = shownPicks(day, mainSlugs);
-  const n = picks.length;
   // a card opened from a link that names no day, on a day other than the default: closing it stays on its day
-  const keepDay =
-    !data.days.some((d) => d.day === query.day) && day !== chosenDay(data, mainSlugs, undefined) ? day.day : null;
+  const keepDay = !days.some((d) => d.day === query.day) && day !== chosenDay(data, days, mainSlugs, undefined) ? day.day : null;
   const close = (p: ClosedPick) => closeSheet(shortId(p), { open: null, ...(keepDay ? { day: keepDay } : {}) });
   return (
-    <>
+    <section className="wl-closed section-head" aria-labelledby="wl-closed-title">
       <header className="cl-top">
         <div className="cl-heading">
           <ClosedTitle />
@@ -562,29 +649,25 @@ function ClosedSection({ data, mainSlugs }: { data: ClosedData | null; mainSlugs
             <li>Times ET</li>
           </ul>
         </div>
-        <DayPicker data={data} day={day} />
+        <DayPicker data={data} days={days} day={day} />
       </header>
 
-      {n ? (
-        // a short row (1 or 2 cards): the cards share the row, no empty columns (watchlist.css)
-        <div className="cl-cards" data-cards={n}>
-          {picks.map((p) => {
-            const open = query.open === shortId(p);
-            const onMain = mainSlugs.get(p.slug) ?? null;
-            return (
-              <Fragment key={p.condition_id}>
-                <Card p={p} open={open} onMain={onMain} onClose={() => close(p)} />
-                {open && <Details p={p} onMain={onMain} onClose={() => close(p)} />}
-              </Fragment>
-            );
-          })}
-        </div>
-      ) : (
-        <p className="cl-empty">No market qualifies {span.words}{dayCut}.</p>
-      )}
+      {/* a short row (1 or 2 cards): the cards share the row, no empty columns (watchlist.css) */}
+      <div className="cl-cards" data-cards={picks.length}>
+        {picks.map((p, i) => (
+          <Entry
+            key={p.condition_id}
+            p={p}
+            open={query.open === shortId(p)}
+            onMain={mainSlugs.get(p.slug) ?? null}
+            onClose={() => close(p)}
+            enter={waited ? i : undefined}
+          />
+        ))}
+      </div>
 
       <HowPicked data={data} />
-    </>
+    </section>
   );
 }
 
@@ -594,22 +677,26 @@ export function WatchlistPage() {
   const data = useClosed();
   const open = useOpen();
   const index = useIndex();
+  // closed cards that arrive after the skeletons fade up; a list already kept in the browser shows at once
+  const [waited] = useState(data.status === "loading");
   // markets already on the main page, by slug (index.json keeps the slug); a market added while the page is open
   // joins them once the site serves it
   const mainSlugs = useMemo(
     () => new Map((index.data?.markets ?? []).map((m) => [bareSlug(m.slug), m.name] as const)),
     [index.data],
   );
+  // with neither list (the API down and nothing kept), the page is its title alone
   return (
     <div className="container wl-page">
       <h1 className="wl-title">Watchlist</h1>
-      <OpenNow data={open.status === "ready" ? open.data : undefined} />
-      <section className="wl-closed" aria-labelledby="wl-closed-title">
-        {data.status !== "ready" && <ClosedTitle />}
-        {data.status === "loading" && <Loading />}
-        {data.status === "error" && <ErrorNote error={data.error} />}
-        {data.status === "ready" && <ClosedSection data={data.data} mainSlugs={mainSlugs} />}
-      </section>
+      <OpenNow data={open.status === "loading" ? undefined : (open.data ?? null)} />
+      {/* under Open now only once it has its height, so its cards never push this section down */}
+      {open.status !== "loading" &&
+        (data.status === "loading" ? (
+          <ClosedSkeleton />
+        ) : (
+          data.data && <ClosedSection data={data.data} mainSlugs={mainSlugs} waited={waited} />
+        ))}
     </div>
   );
 }

@@ -1,25 +1,19 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import * as d3 from "d3";
+import { SkeletonBox } from "@primer/react";
 import type { MarketIndexEntry } from "../../types";
 import { fmtInt, fmtUSDCompact, toDate } from "../../lib/format";
-import { prefersReducedMotion } from "../../lib/useSize";
 import "./pipeline.css";
 
 /*
- * The hero's right-hand panel: the four pipeline stages as a stepper. Each
- * step carries a live figure from index.json and a small looping SVG drawn
- * from the data. Only the active step's loop runs; the others hold a finished
- * frame (paused at --t0, pipeline.css). Steps auto-advance every 4 s until
- * the visitor hovers, focuses or taps one, then follow the pointer. Reduced
- * motion: no auto-advance and every visual static.
+ * The hero's right-hand panel: the four pipeline stages as a stepper. Each step carries a live figure from
+ * index.json and a small SVG drawn from the data. The active step's visual plays once and holds its built
+ * frame; the others show that frame at rest (pipeline.css). The active step follows hover, focus and taps.
  */
 
 /** Visual box in user units; CSS scales it (aspect-ratio 3 / 1). */
 const W = 168;
 const H = 56;
-/** Seconds per loop of every visual (pipeline.css --loop). */
-const LOOP = 3.6;
-const ADVANCE_MS = 4000;
 
 type StepKey = "fetch" | "clean" | "identify" | "visualize";
 
@@ -62,7 +56,7 @@ function figures(markets?: MarketIndexEntry[]): Record<StepKey, Figure> {
 
 const svgProps = { viewBox: `0 0 ${W} ${H}`, focusable: "false" as const, "aria-hidden": true };
 
-/* ── 01 Fetch: trades streaming in, three lanes, continuous ─────────────── */
+/* ── 01 Fetch: trades streaming in, three lanes ──────────────────────────── */
 
 function Stream() {
   const dots = useMemo(() => {
@@ -129,8 +123,8 @@ const COLS = 7;
 const ROWS = 3;
 /** "col-row" cells that flag (5 of 21 ≈ the flagged share of whales). */
 const FLAGGED = new Set(["1-2", "2-0", "4-1", "5-2", "6-0"]);
-/** The sweep takes this share of the loop; the rest is the hold. */
-const SWEEP = 0.7;
+/** The sweep takes this share of the loop: the half each visual plays (pipeline.css pv-scan). */
+const SWEEP = 0.5;
 
 function Scan() {
   const cells = useMemo(() => {
@@ -138,7 +132,7 @@ function Scan() {
     for (let c = 0; c < COLS; c++) {
       for (let r = 0; r < ROWS; r++) {
         const x = 14 + (c * (W - 28)) / (COLS - 1);
-        out.push({ key: `${c}-${r}`, x, y: 12 + r * 16, flagged: FLAGGED.has(`${c}-${r}`), arrive: (x / W) * SWEEP * LOOP });
+        out.push({ key: `${c}-${r}`, x, y: 12 + r * 16, flagged: FLAGGED.has(`${c}-${r}`), arrive: (x / W) * SWEEP });
       }
     }
     return out;
@@ -151,7 +145,7 @@ function Scan() {
       {cells
         .filter((d) => d.flagged)
         .map((d) => {
-          const style = { "--a": `${d.arrive.toFixed(2)}s` } as CSSProperties;
+          const style = { "--a": d.arrive.toFixed(3) } as CSSProperties;
           return (
             <g key={d.key}>
               <circle className="pv-pulse" cx={d.x} cy={d.y} r={3.2} style={style} />
@@ -271,25 +265,12 @@ function Mini({ m }: { m?: MarketIndexEntry }) {
 
 /* ── The panel ──────────────────────────────────────────────────────────── */
 
-export function Pipeline({ markets }: { markets?: MarketIndexEntry[] }) {
+export function Pipeline({ markets, loading }: { markets?: MarketIndexEntry[]; loading?: boolean }) {
   const [active, setActive] = useState(0);
-  const [auto, setAuto] = useState(() => !prefersReducedMotion());
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const headId = useId();
   const figs = useMemo(() => figures(markets), [markets]);
   const sample = useMemo(() => markets?.find((m) => m.name === "usiran") ?? markets?.[0], [markets]);
-
-  useEffect(() => {
-    if (!auto) return;
-    const id = window.setInterval(() => setActive((a) => (a + 1) % STEPS.length), ADVANCE_MS);
-    return () => window.clearInterval(id);
-  }, [auto]);
-
-  /** Any hover, focus or tap hands control to the visitor for good. */
-  const pick = useCallback((i: number) => {
-    setAuto(false);
-    setActive(i);
-  }, []);
 
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
     const n = STEPS.length;
@@ -300,7 +281,7 @@ export function Pipeline({ markets }: { markets?: MarketIndexEntry[] }) {
     else if (e.key === "End") to = n - 1;
     if (to == null) return;
     e.preventDefault();
-    buttons.current[to]?.focus(); // onFocus → pick(to)
+    buttons.current[to]?.focus(); // onFocus → setActive(to)
   };
 
   const visual = (key: StepKey) => {
@@ -318,14 +299,9 @@ export function Pipeline({ markets }: { markets?: MarketIndexEntry[] }) {
 
   return (
     <section className="card pipe" aria-labelledby={headId}>
-      <div className="pipe-head">
-        <h2 id={headId} className="label">
-          How it works
-        </h2>
-        <span className="label tabular" aria-hidden>
-          {pad(active + 1)} / {pad(STEPS.length)}
-        </span>
-      </div>
+      <h2 id={headId} className="pipe-head">
+        How it works
+      </h2>
       <ol className="pipe-steps">
         {STEPS.map((s, i) => {
           const on = i === active;
@@ -339,9 +315,9 @@ export function Pipeline({ markets }: { markets?: MarketIndexEntry[] }) {
                 type="button"
                 className="pipe-btn"
                 aria-current={on ? "step" : undefined}
-                onPointerEnter={() => pick(i)}
-                onFocus={() => pick(i)}
-                onClick={() => pick(i)}
+                onPointerEnter={() => setActive(i)}
+                onFocus={() => setActive(i)}
+                onClick={() => setActive(i)}
                 onKeyDown={(e) => onKeyDown(e, i)}
               >
                 <span className="pipe-copy">
@@ -351,12 +327,13 @@ export function Pipeline({ markets }: { markets?: MarketIndexEntry[] }) {
                   </span>
                   <span className="pipe-text">{s.text}</span>
                   <span className="pipe-stat">
-                    <b className="tabular">{fig.value}</b>
+                    <b className="pipe-fig tabular">
+                      {!markets && loading ? <SkeletonBox width={64} height={20} delay="short" /> : fig.value}
+                    </b>
                     <span className="label">{fig.unit}</span>
                   </span>
                 </span>
-                {/* Remounts on every active toggle so the loop restarts: from 0 when
-                    active, at the held frame (--t0) when not. */}
+                {/* Remounts on every active toggle: from 0 when active, past its end when not. */}
                 <span key={on ? "on" : "off"} className="pipe-vis" aria-hidden>
                   {visual(s.key)}
                 </span>

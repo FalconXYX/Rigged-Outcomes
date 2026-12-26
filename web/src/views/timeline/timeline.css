@@ -1,50 +1,38 @@
 /* ── Timeline view ─────────────────────────────────────────────────────
-   DESIGN.md v3: neutral surfaces, hairlines not shadows, 2–4px corners,
-   ink controls. A hue appears in chrome only as a key mark (dots, 2px
-   rules) and as --accent on state (scrubber, brush window). */
+   Primer's surfaces and controls; a hue appears in chrome only as a key mark
+   (dots, 2px rules) and as the accent on state (scrubber, brush window). */
 
 .tl {
   display: grid;
-  gap: 12px;
+  gap: var(--base-size-12);
   min-width: 0;
 }
 
-/* one heading line: the title, and the one hint for the chart at the right */
+/* the title, and the one hint for the chart beside it */
 .tl-head {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 4px 16px;
+  gap: var(--base-size-4) var(--base-size-16);
 }
 
-.tl-hint {
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  color: var(--text-3);
+.tl-title {
+  font: var(--text-title-shorthand-medium);
   white-space: nowrap;
 }
 
-@media (max-width: 639px) {
-  .tl-hint {
-    white-space: normal;
-  }
+.tl-hint {
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-muted);
 }
 
 /* ── The chart card ────────────────────────────────────────────────── */
 
 .tl-card {
-  --card-x: 14px;
   position: relative;
-  padding: 0 var(--card-x) 12px;
+  padding: var(--base-size-16);
   min-width: 0;
-}
-
-@media (min-width: 720px) {
-  .tl-card {
-    --card-x: 16px;
-    padding-bottom: 14px;
-  }
 }
 
 /* the card takes focus from a click inside it (Space / Esc / ← → reach the replay) */
@@ -52,17 +40,27 @@
   outline: none;
 }
 
-/* controls: one flat row on a hairline — view, range, switches … reset, copy */
+/* one row: view settings, then Reset and the actions at the end; it wraps in
+   that order on phones, so focus and reading order match (a11y #49) */
 .tl-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 14px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border);
+  gap: var(--base-size-8) var(--base-size-16);
+  padding-bottom: var(--base-size-12);
+  border-bottom: var(--borderWidth-thin) solid var(--borderColor-muted);
 }
 
-.tl-ctrl {
+.tl-view {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--base-size-8) var(--base-size-16);
+  min-width: 0;
+}
+
+.tl-ctrl-view,
+.tl-ctrl-range {
   display: inline-flex;
   align-items: center;
   min-width: 0;
@@ -73,112 +71,48 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 14px;
+  gap: var(--base-size-8) var(--base-size-16);
 }
 
-/* right end of the row: reset zoom (while zoomed) + copy link */
 .tl-ctrl-end {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--base-size-8);
   margin-left: auto;
 }
 
-.tl-copy {
-  margin-right: -6px;
+.tl-copied {
+  color: var(--fgColor-success);
 }
 
-.tl-copy.on {
-  color: var(--text);
-}
-
-.tl-reset {
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(2px);
-  transition:
-    opacity var(--dur) var(--ease),
-    transform var(--dur) var(--ease),
-    visibility 0s linear var(--dur);
-}
-
-.tl-reset.show {
-  opacity: 1;
-  visibility: visible;
-  transform: none;
-  transition:
-    opacity var(--dur) var(--ease),
-    transform var(--dur) var(--ease),
-    visibility 0s;
-}
-
-/* phones: the view fills a row; the range and the reset / copy end share the
-   next (the range gives way when "Reset zoom" appears); the switches take
-   the last (visual order only: the tab order is unchanged) */
-@media (max-width: 639px) {
-  .tl-controls {
-    gap: 8px 10px;
+/* phones: the view fills a row, the range and the switches share the next,
+   and Reset with the actions closes the row at the right */
+@media (max-width: 767.98px) {
+  .tl-view {
+    width: 100%;
   }
   .tl-ctrl-view {
     width: 100%;
   }
-  .tl-ctrl-view .segmented {
+  .tl-controls .tl-ctrl-view .ro-segmented {
     display: flex;
     width: 100%;
   }
-  .tl-ctrl-view .segmented button {
-    flex: 1 1 0;
-    min-width: 0;
-    padding: 6px 4px;
-    font-size: var(--fs-sm);
-  }
-  .tl-ctrl-range {
+  .tl-ctrl-view .ro-segmented > li {
     flex: 1 1 0;
     min-width: 0;
   }
-  .tl-ctrl-range .select {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-  .tl-ctrl-range .select select {
+  .tl-ctrl-view .ro-segmented button {
     width: 100%;
-    min-width: 0;
-  }
-  .tl-switches {
-    order: 1;
-    flex-wrap: nowrap;
-    gap: 12px;
-    width: 100%;
-  }
-  .tl-switches .switch {
-    gap: 7px;
-    font-size: var(--fs-sm);
-  }
-  .tl-reset:not(.show) {
-    display: none;
   }
 }
 
-/* ── Legend row: key + name, no boxes at rest; off = struck ────────── */
+/* ── Legend row ────────────────────────────────────────────────────── */
 
 .tl-legend-row {
   display: flex;
   align-items: center;
-  padding: 6px 0 0;
-  margin-left: -7px; /* the first item's text sits on the card's left edge */
-}
-
-.tl-legend-row .legend {
-  gap: 2px 6px;
-}
-
-.tl-legend-row button.legend-item.keyed {
-  border-color: transparent;
-}
-
-.tl-legend-row button.legend-item.keyed:hover {
-  border-color: var(--border-strong);
-  background: var(--surface-2);
+  padding-top: var(--base-size-12);
 }
 
 /* ── Replay transport: play · speed · scrubber · clock · reset ─────── */
@@ -187,62 +121,28 @@
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 6px 10px;
-  margin: 2px 0 0;
-  padding: 4px 0;
+  gap: var(--base-size-8) var(--base-size-12);
+  padding: var(--base-size-8) 0;
 }
 
-/* quiet controls: no boxes at rest, a fill on hover; the speed in use is ink */
-.tl-transport .btn-ghost {
-  border-color: transparent;
-  background: transparent;
-}
-
-.tl-transport .btn-ghost:hover:not(:disabled) {
-  border-color: transparent;
-  background: var(--surface-3);
-}
-
-.tl-transport .segmented {
-  border-color: transparent;
-  background: transparent;
-}
-
-.tl-transport .segmented button {
-  border-left: 0;
-  padding: 4px 7px;
-  color: var(--text-3);
-}
-
-.tl-transport .segmented button.on,
-.tl-transport .segmented button.on:hover {
-  background: var(--surface-3);
-  color: var(--text);
-}
-
+/* the label swaps between Play and Pause, so the button keeps one width */
 .tl-play {
-  min-width: 76px;
-  justify-content: center;
-  padding-left: 8px;
+  min-width: 5.5rem;
 }
 
-.tl-play svg {
-  flex: none;
-  fill: currentColor;
-}
-
-.tl-speed .segmented button {
+.tl-speed .ro-segmented button {
   font-variant-numeric: tabular-nums;
 }
 
-/* the scrubber: a 2px track, --accent up to the playhead (--p), an ink thumb */
+/* the scrubber: a 2px track, the accent up to the playhead (--p) as a hard
+   stop, an ink thumb */
 .tl-scrub {
   --p: 100%;
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  min-width: 80px;
-  height: 24px;
+  min-width: 5rem;
+  height: var(--base-size-24);
   margin: 0;
   background: transparent;
   cursor: pointer;
@@ -254,84 +154,87 @@
 }
 
 .tl-scrub::-webkit-slider-runnable-track {
-  height: 2px;
-  border-radius: 0;
-  background: linear-gradient(90deg, var(--accent) var(--p), var(--border-strong) var(--p));
+  height: var(--borderWidth-thick);
+  background: linear-gradient(90deg, var(--fgColor-accent) var(--p), var(--borderColor-default) var(--p));
 }
 
 .tl-scrub::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 4px;
-  height: 14px;
-  margin-top: -6px;
+  width: var(--base-size-4);
+  height: var(--base-size-12);
+  /* centres the thumb on the track */
+  margin-top: calc((var(--borderWidth-thick) - var(--base-size-12)) / 2);
   border: 0;
-  border-radius: 1px;
-  background: var(--text);
-  transition: transform 120ms var(--ease);
+  border-radius: var(--borderRadius-small);
+  background: var(--fgColor-default);
+  transition: scale var(--ro-duration-hover) var(--motion-easing-hover);
 }
 
 .tl-scrub:hover::-webkit-slider-thumb,
 .tl-scrub:active::-webkit-slider-thumb {
-  transform: scaleY(1.2);
+  scale: 1 1.25;
 }
 
 .tl-scrub:focus-visible::-webkit-slider-thumb {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
+  outline: var(--focus-outline);
+  outline-offset: var(--borderWidth-thick);
 }
 
 .tl-scrub::-moz-range-track {
-  height: 2px;
-  border-radius: 0;
-  background: var(--border-strong);
+  height: var(--borderWidth-thick);
+  background: var(--borderColor-default);
 }
 
 .tl-scrub::-moz-range-progress {
-  height: 2px;
-  border-radius: 0;
-  background: var(--accent);
+  height: var(--borderWidth-thick);
+  background: var(--fgColor-accent);
 }
 
 .tl-scrub::-moz-range-thumb {
-  width: 4px;
-  height: 14px;
+  width: var(--base-size-4);
+  height: var(--base-size-12);
   border: 0;
-  border-radius: 1px;
-  background: var(--text);
+  border-radius: var(--borderRadius-small);
+  background: var(--fgColor-default);
 }
 
 .tl-scrub:focus-visible::-moz-range-thumb {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
+  outline: var(--focus-outline);
+  outline-offset: var(--borderWidth-thick);
+}
+
+/* forced colours would drop the track's fill and the thumb (a11y #38) */
+@media (forced-colors: active) {
+  .tl-scrub {
+    forced-color-adjust: none;
+  }
 }
 
 .tl-transport-time {
   min-width: 12ch;
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  color: var(--text-3);
-  text-align: right;
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-muted);
   white-space: nowrap;
-  transition: color var(--dur) var(--ease);
+  transition: color var(--ro-duration-hover) var(--motion-easing-hover);
 }
 
 .tl-transport.on .tl-transport-time {
-  color: var(--text);
-  font-weight: 600;
+  color: var(--fgColor-default);
+  font-weight: var(--base-text-weight-semibold);
 }
 
-@media (max-width: 639px) {
+@media (max-width: 639.98px) {
   .tl-transport {
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas:
       "play speed reset"
       "scrub scrub time";
-    gap: 4px 10px;
+    gap: var(--base-size-4) var(--base-size-12);
   }
   .tl-play {
     grid-area: play;
-    min-width: 0;
   }
   .tl-speed {
     grid-area: speed;
@@ -349,12 +252,9 @@
 }
 
 /* The narrowest screens (320px, or a phone at 200% zoom): the view names may
-   take two lines, and the replay clock gets a row of its own so the speeds and
-   Reset keep theirs. */
-@media (max-width: 359px) {
-  .tl-ctrl-view .segmented button {
-    flex: 1 1 auto;
-    padding: 6px 3px;
+   take two lines, and the replay clock gets a row of its own. */
+@media (max-width: 359.98px) {
+  .tl-ctrl-view .ro-segmented button {
     white-space: normal;
   }
   .tl-transport {
@@ -363,38 +263,31 @@
       "scrub scrub scrub"
       "time time time";
   }
-  .tl-transport-time {
-    justify-self: end;
-  }
 }
 
 /* ── Chart ─────────────────────────────────────────────────────────── */
 
 .tl-chart {
-  margin-top: 4px;
+  margin-top: var(--base-size-4);
 }
 
 .tl-chart-body {
   position: relative;
   outline: none;
-  border-radius: var(--radius-xs);
+  border-radius: var(--borderRadius-small);
 }
 
 .tl-chart-body:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 4px;
+  outline: var(--focus-outline);
+  outline-offset: var(--base-size-4);
 }
 
 .tl-svg {
   display: block;
 }
 
-.tl-chart .tl-x-axis .tick line {
-  stroke: var(--axis);
-}
-
 .tl-axis-title .axis-title {
-  fill: var(--text-2);
+  fill: var(--fgColor-muted);
 }
 
 .tl-overlay {
@@ -411,18 +304,21 @@
   cursor: grabbing;
 }
 
-/* layers fade in when they appear (tab switch / legend toggle) */
+/* layers fade in when they appear (view switch, legend toggle) */
 @keyframes tl-fade-in {
   from {
     opacity: 0;
   }
+}
+
+@keyframes tl-fade-out {
   to {
-    opacity: 1;
+    opacity: 0;
   }
 }
 
 .tl-layer {
-  animation: tl-fade-in var(--dur) var(--ease) both;
+  animation: tl-fade-in var(--ro-duration-chart) var(--motion-easing-enter) backwards;
 }
 
 .tl-crowd-raw {
@@ -452,32 +348,32 @@
 }
 
 .tl-threshold {
-  stroke: var(--text-3);
+  stroke: var(--fgColor-muted);
   stroke-width: 1.5px;
   stroke-dasharray: 1.5 4;
   stroke-linecap: round;
 }
 
-/* threshold and event labels: plain 11px text on a surface knockout (no box);
-   the measurement strings in TimelineChart.tsx mirror this font */
+/* threshold and event labels: plain chart text on a surface knockout (no box);
+   TimelineChart.tsx measures them with the same font (chartFont(600)) */
 .tl-threshold-tag {
   pointer-events: none;
 }
 
 .tl-threshold-label,
 .tl-event-label {
-  fill: var(--text-2);
-  font-size: var(--fs-xs);
-  font-weight: 600;
+  fill: var(--fgColor-muted);
+  font-size: var(--ro-chart-text);
+  font-weight: var(--base-text-weight-semibold);
   paint-order: stroke;
-  stroke: var(--surface);
+  stroke: var(--bgColor-default);
   stroke-width: 3px;
   stroke-linejoin: round;
 }
 
 /* when the label is lifted off a crowded line, a hairline ties it back */
 .tl-threshold-leader {
-  stroke: var(--text-3);
+  stroke: var(--fgColor-muted);
   stroke-width: 1px;
   stroke-linecap: round;
 }
@@ -485,9 +381,9 @@
 .tl-dot {
   fill: var(--c-whale);
   fill-opacity: 0.75;
-  stroke: var(--surface);
+  stroke: var(--bgColor-default);
   stroke-width: 1.25px;
-  transition: opacity 140ms ease;
+  transition: opacity var(--ro-duration-hover) var(--motion-easing-hover);
 }
 
 .tl-dot.hi {
@@ -496,6 +392,7 @@
   stroke-width: 2px;
 }
 
+/* hovering, focusing or pinning a dot dims the rest */
 .tl-dots.dim .tl-dot:not(.on) {
   opacity: 0.32;
 }
@@ -507,7 +404,7 @@
 /* ── Replay: marks appear as the playhead reaches them ─────────────── */
 
 /* a dot the playhead has not reached is scaled away (instantly: no
-   transition on the hidden state); reaching it pops it in with overshoot */
+   transition on the hidden state); reaching it brings it in on the result timing */
 .is-replay .tl-dot {
   transform-box: fill-box;
   transform-origin: center;
@@ -515,17 +412,17 @@
 
 .is-replay .tl-dot:not([data-on]) {
   transform: scale(0);
-  transition: opacity 140ms ease;
+  transition: opacity var(--ro-duration-hover) var(--motion-easing-hover);
 }
 
 .is-replay .tl-dot[data-on] {
   transform: scale(1);
   transition:
-    opacity 140ms ease,
-    transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
+    opacity var(--ro-duration-hover) var(--motion-easing-hover),
+    transform var(--ro-duration-result) var(--motion-easing-enter);
 }
 
-/* named users: a ring pulses out of the dot when playback reaches them */
+/* named users: a ring pulses out of the dot once, when playback reaches them */
 .tl-pulse {
   fill: none;
   stroke: var(--c-highlight);
@@ -537,7 +434,7 @@
 }
 
 .is-replay .tl-pulse[data-on]:not([data-quiet]) {
-  animation: tl-pulse 900ms var(--ease) both;
+  animation: tl-pulse var(--ro-duration-chart-zoom) var(--motion-easing-enter) both;
 }
 
 @keyframes tl-pulse {
@@ -558,16 +455,23 @@
 }
 
 .is-replay .tl-labels g[data-on] {
-  transition: opacity 260ms var(--ease) 120ms;
+  transition: opacity var(--ro-duration-result) var(--motion-easing-enter) var(--ro-duration-hover);
 }
 
 /* events ahead of the playhead fade; the one the playhead rests on turns ink */
 .tl-event-label,
 .tl-event-line {
   transition:
-    opacity 260ms var(--ease),
-    fill 260ms var(--ease),
-    stroke 260ms var(--ease);
+    opacity var(--ro-duration-chart) var(--motion-easing-move),
+    fill var(--ro-duration-chart) var(--motion-easing-move),
+    stroke var(--ro-duration-chart) var(--motion-easing-move);
+}
+
+/* a marker taken off the market fades out where it stood */
+.tl-event-label.is-leaving,
+.tl-event-line.is-leaving {
+  animation: tl-fade-out var(--ro-duration-close) var(--motion-easing-exit) forwards;
+  pointer-events: none;
 }
 
 .is-replay .tl-event-label[data-state="future"],
@@ -576,11 +480,11 @@
 }
 
 .is-replay .tl-event-label[data-state="now"] {
-  fill: var(--text);
+  fill: var(--fgColor-default);
 }
 
 .is-replay .tl-event-line[data-state="now"] {
-  stroke: var(--text);
+  stroke: var(--fgColor-default);
   stroke-dasharray: none;
   stroke-width: 1.5px;
   opacity: 1;
@@ -592,37 +496,32 @@
 }
 
 .tl-playhead-line {
-  stroke: var(--text);
+  stroke: var(--fgColor-default);
   stroke-width: 1.5px;
   stroke-linecap: round;
 }
 
 .tl-playhead-chip rect {
-  fill: var(--text);
+  fill: var(--bgColor-inverse);
 }
 
 .tl-playhead-chip text {
-  fill: var(--text-inverse);
-  font-size: var(--fs-xs);
-  font-weight: 600;
+  fill: var(--fgColor-onInverse);
+  font-size: var(--ro-chart-text);
+  font-weight: var(--base-text-weight-semibold);
   font-variant-numeric: tabular-nums;
 }
 
+/* the reveal is movement, so it stops; the result fade stays in the label timing */
 @media (prefers-reduced-motion: reduce) {
-  .is-replay .tl-dot[data-on],
-  .is-replay .tl-labels g[data-on],
-  .tl-event-label,
-  .tl-event-line {
+  .is-replay .tl-dot[data-on] {
     transition: none;
-  }
-  .is-replay .tl-pulse[data-on]:not([data-quiet]) {
-    animation: none;
   }
 }
 
 .tl-ring {
   fill: none;
-  stroke: var(--text);
+  stroke: var(--fgColor-default);
   stroke-width: 1.5px;
   pointer-events: none;
 }
@@ -630,7 +529,7 @@
 .tl-ring.pinned {
   stroke-width: 2px;
   stroke-dasharray: none;
-  transition: opacity 140ms ease;
+  transition: opacity var(--ro-duration-hover) var(--motion-easing-hover);
 }
 
 /* a pinned bet the replay has not reached keeps its card, not its ring */
@@ -639,7 +538,7 @@
 }
 
 .tl-labels g {
-  transition: opacity 140ms ease;
+  transition: opacity var(--ro-duration-hover) var(--motion-easing-hover);
 }
 
 .tl-labels g.dim {
@@ -647,11 +546,11 @@
 }
 
 .tl-label {
-  fill: var(--text);
-  font-size: var(--fs-xs);
-  font-weight: 600;
+  fill: var(--fgColor-default);
+  font-size: var(--ro-chart-text);
+  font-weight: var(--base-text-weight-semibold);
   paint-order: stroke;
-  stroke: var(--surface);
+  stroke: var(--bgColor-default);
   stroke-width: 3.5px;
   stroke-linejoin: round;
   pointer-events: none;
@@ -659,7 +558,7 @@
 
 .tl-leader {
   fill: none;
-  stroke: var(--text-3);
+  stroke: var(--fgColor-muted);
   stroke-width: 1px;
   stroke-linejoin: round;
 }
@@ -673,20 +572,20 @@
 }
 
 .tl-focus-pt {
-  stroke: var(--surface);
+  stroke: var(--bgColor-default);
   stroke-width: 2px;
   pointer-events: none;
 }
 
 /* the hover time tag on the x axis: ink */
 .tl-pill rect {
-  fill: var(--text);
+  fill: var(--bgColor-inverse);
 }
 
 .tl-pill text {
-  fill: var(--text-inverse);
-  font-size: var(--fs-xs);
-  font-weight: 600;
+  fill: var(--fgColor-onInverse);
+  font-size: var(--ro-chart-text);
+  font-weight: var(--base-text-weight-semibold);
   font-variant-numeric: tabular-nums;
 }
 
@@ -694,16 +593,16 @@
 .tl-tip-title {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--base-size-8);
 }
 
 .tl-tip-addr {
-  font-size: var(--fs-sm);
-  font-weight: 600;
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-semibold);
 }
 
 .tl-tip-hint {
-  color: var(--text-3);
+  color: var(--fgColor-muted);
   font-style: italic;
 }
 
@@ -716,18 +615,18 @@
 /* ── Overview strip ────────────────────────────────────────────────── */
 
 .tl-ov {
-  margin-top: 6px;
+  margin-top: var(--base-size-8);
 }
 
 .tl-ov svg {
   display: block;
   overflow: visible;
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
   -webkit-tap-highlight-color: transparent;
 }
 
 .tl-ov-bg {
-  fill: var(--surface-2);
+  fill: var(--bgColor-muted);
   stroke: none;
 }
 
@@ -756,37 +655,37 @@
 }
 
 .tl-ov-dim {
-  fill: var(--surface);
+  fill: var(--bgColor-default);
   opacity: 0.62;
   pointer-events: none;
 }
 
-/* the window: the selection state (--accent) — a wash under the data, a
+/* the window: the selection state (accent) — a wash under the data, a
    solid outline and two square grips */
 .tl-ov-window-fill {
-  fill: var(--accent-wash);
+  fill: var(--bgColor-accent-muted);
   pointer-events: none;
 }
 
 .tl-ov-window {
   fill: none;
-  stroke: var(--accent);
+  stroke: var(--fgColor-accent);
   stroke-width: 1px;
   pointer-events: none;
-  transition: stroke-width 120ms ease;
+  transition: stroke-width var(--ro-duration-hover) var(--motion-easing-hover);
 }
 
 .tl-ov-grips rect {
-  fill: var(--accent);
-  stroke: var(--surface);
+  fill: var(--fgColor-accent);
+  stroke: var(--bgColor-default);
   stroke-width: 1.5px;
   pointer-events: none;
 }
 
-/* hit targets (transparent); pan-y keeps vertical swipes scrolling the page */
+/* hit targets (transparent); vertical swipes scroll the page and a pinch zooms it (a11y #25) */
 .tl-ov-hit rect {
   fill: transparent;
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
 }
 
 .tl-ov-overlay {
@@ -820,31 +719,17 @@
   stroke-width: 2.25px;
 }
 
-/* ── Pinned whale card: popover chrome with a 2px key rule ─────────── */
+/* ── Pinned whale card: a floating .ro-pop; its motion is in motion.css ── */
 
-/* --key is set inline: whale teal or highlight orange */
 .tl-pin {
-  --key: var(--c-whale);
   position: absolute;
   z-index: 25;
-  width: 320px; /* the full address fits one 11px mono line */
-  max-width: calc(100% - 16px);
-  padding: 10px 12px 12px;
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-top: 2px solid var(--key);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-pop);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  color: var(--text-2);
-  animation: tl-pin-in var(--dur) var(--ease) both;
-}
-
-.tl-pin:not(.docked) {
-  transition:
-    left var(--dur) var(--ease),
-    top var(--dur) var(--ease);
+  width: 22rem; /* the full address fits one mono line */
+  max-width: calc(100% - var(--base-size-16));
+  padding: var(--base-size-12) var(--base-size-16) var(--base-size-16);
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-muted);
 }
 
 .tl-pin:focus {
@@ -856,74 +741,52 @@
   position: relative;
   width: auto;
   max-width: none;
-  margin-top: 12px;
-  border-color: var(--border);
-  border-top-color: var(--key);
+  margin-top: var(--base-size-12);
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
   box-shadow: none;
+  border-radius: var(--borderRadius-medium);
 }
 
-@keyframes tl-pin-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tl-pin {
-    animation: none;
-  }
-}
-
-/* the name (or the short address) beside the close button; the full address
-   runs the card's width underneath */
+/* key dot, the name (or the short address), the close button */
 .tl-pin-head {
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
+  align-items: center;
+  gap: var(--base-size-8);
 }
 
 .tl-pin-name {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  line-height: 1.35;
-  color: var(--text);
+  font-size: var(--text-body-size-medium);
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-default);
   overflow-wrap: anywhere;
-}
-
-.tl-pin-name .mono {
-  font-size: 13px;
-}
-
-.tl-pin-addr {
-  display: block;
-  margin-top: 2px;
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--text-2);
-  overflow-wrap: anywhere;
-  user-select: all;
-  -webkit-user-select: all;
 }
 
 .tl-pin-close {
   flex: none;
-  margin: -4px -6px 0 0;
+  margin-right: var(--base-size-negative-8);
+}
+
+.tl-pin-addr {
+  display: block;
+  margin-top: var(--base-size-8);
+  padding: var(--base-size-4) var(--base-size-8);
+  background: var(--bgColor-muted);
+  border-radius: var(--borderRadius-small);
+  font-size: var(--text-body-size-small);
+  color: var(--fgColor-default);
+  overflow-wrap: anywhere;
+  user-select: all;
+  -webkit-user-select: all;
 }
 
 /* four figures in two columns */
 .tl-pin-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px 12px;
-  margin: 10px 0 0;
+  gap: var(--base-size-8) var(--base-size-12);
+  margin: var(--base-size-12) 0 0;
 }
 
 .tl-pin-grid > div {
@@ -931,83 +794,65 @@
 }
 
 .tl-pin-grid dt {
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  line-height: 1.3;
-  color: var(--text-3);
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-muted);
 }
 
 .tl-pin-grid dd {
-  margin: 1px 0 0;
-  font-size: var(--fs-ui);
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  line-height: 1.3;
-  color: var(--text);
+  margin: 0;
+  font-size: var(--text-body-size-medium);
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-default);
   overflow-wrap: anywhere;
 }
 
 .tl-pin-note {
-  font-weight: 500;
-  color: var(--text-3);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-muted);
 }
 
-/* links: ink, a hairline underline that darkens on hover (no key hue) */
-.tl-pin-link {
+a.tl-pin-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  margin-top: 10px;
-  border: 0;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--text);
-  text-decoration: underline;
-  text-decoration-color: var(--border-strong);
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
-  transition: text-decoration-color var(--dur) var(--ease);
+  gap: var(--base-size-4);
+  margin-top: var(--base-size-12);
+  font-weight: var(--base-text-weight-semibold);
 }
 
-.tl-pin-link:hover {
-  text-decoration-color: var(--text);
-}
-
-/* ── Stats: three ruled strips under small-caps group labels ───────── */
+/* ── Stats: three ruled strips, each under its group heading ──────── */
 
 .tl-stats {
   display: grid;
-  gap: 10px;
+  gap: var(--base-size-12);
 }
 
 /* shown only while "Filter stats" is on: what the strips cover */
 .tl-caption {
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  color: var(--text-3);
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-muted);
   font-variant-numeric: tabular-nums;
 }
 
 /* Overall (ink rule) · Whales (teal) · Crowd (indigo). Stacked on phones;
-   Overall beside Crowd over Whales from 720px. */
+   Overall beside Crowd over Whales from 768px. */
 .tl-stat-groups {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas: "all" "whale" "crowd";
-  gap: 14px;
+  gap: var(--base-size-16);
 }
 
 .tl-group {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--base-size-8);
   min-width: 0;
 }
 
 .tl-group-all {
-  --key: var(--text);
+  --key: var(--fgColor-default);
   grid-area: all;
 }
 
@@ -1021,19 +866,21 @@
   grid-area: crowd;
 }
 
-/* OVERALL / WHALES / CROWD */
 .tl-group-head {
   margin: 0;
-  padding: 0 1px;
-  color: var(--text-2);
+  font-size: var(--text-body-size-medium);
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-default);
 }
 
+/* the 2px rule in the group's series colour (.stat-strip's own border would win over .accent-rule) */
 .tl-group .stat-strip {
   flex: 1 1 auto;
   align-content: start;
+  border-top: var(--borderWidth-thick) solid var(--key);
 }
 
-@media (min-width: 720px) {
+@media (min-width: 768px) {
   .tl-stat-groups {
     grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
     grid-template-areas:
@@ -1048,150 +895,10 @@
   .tl-group-whale .stat-strip {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .tl-group-crowd .stat-strip > :last-child:nth-child(odd),
-  .tl-group-whale .stat-strip > :last-child:nth-child(odd) {
-    grid-column: auto;
-  }
 }
 
-@media (min-width: 1240px) {
+@media (min-width: 1280px) {
   .tl-group-whale .stat-strip {
     grid-template-columns: repeat(6, minmax(0, 1fr));
   }
-}
-
-/* ── Events editor (with the API; without one, the local dev server) ─ */
-
-.tl-ev {
-  position: relative;
-}
-
-.tl-ev-toggle {
-  gap: 6px;
-}
-
-.tl-ev-toggle.on {
-  background: var(--surface-3);
-}
-
-.tl-ev-count {
-  font-size: var(--fs-xs);
-  color: var(--text-3);
-}
-
-.tl-ev-panel {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 20;
-  display: grid;
-  gap: 10px;
-  width: min(380px, calc(100vw - 32px));
-  padding: 12px 14px;
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-pop);
-}
-
-.tl-ev-list {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.tl-ev-list li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: 10px;
-  font-size: var(--fs-ui);
-}
-
-.tl-ev-time,
-.tl-ev-from,
-.tl-ev-empty,
-.tl-ev-note {
-  font-size: var(--fs-sm);
-  color: var(--text-3);
-}
-
-.tl-ev-label {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.tl-ev-remove,
-.tl-ev-link {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-size: var(--fs-sm);
-  color: var(--text-2);
-  text-decoration: underline;
-  text-decoration-color: var(--border-strong);
-  cursor: pointer;
-}
-
-.tl-ev-remove:hover,
-.tl-ev-link:hover {
-  color: var(--text);
-}
-
-.tl-ev-form {
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
-}
-
-/* the form's fields (a fieldset, so pausing disables them all at once) */
-.tl-ev-fields {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px 10px;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.tl-ev-fields:disabled {
-  opacity: 0.55;
-}
-
-/* where the bot check shows if Cloudflare asks for a click (empty otherwise) */
-.tl-ev .ts-slot:empty {
-  display: none;
-}
-
-.tl-ev-form label {
-  display: grid;
-  gap: 4px;
-}
-
-.tl-ev-form input {
-  min-width: 0;
-  padding: 5px 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-xs);
-  background: var(--surface);
-  font: inherit;
-  font-size: var(--fs-ui);
-  color: var(--text);
-  color-scheme: inherit;
-}
-
-.tl-ev-actions {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.tl-ev-error {
-  font-size: var(--fs-sm);
-  color: var(--c-critical);
 }

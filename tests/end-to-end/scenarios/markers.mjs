@@ -60,20 +60,24 @@ async function person(name) {
   return page;
 }
 
+// the legend also has an "Events" button (aria-pressed); the haspopup marks the one that opens the panel
+const evToggle = (page) => page.getByRole("button", { name: /^Events/ }).and(page.locator('[aria-haspopup="dialog"]'));
+const PANEL = '[role=dialog][aria-label="Timeline events"]';
+
 const marketUrl = () => `${stack.urls.site}#/m/${MARKET}`;
 
 /** Open the market's timeline; resolves once the Events control is there (the API has answered or failed). */
 async function openMarket(page) {
   const at = Date.now();
   await page.goto(marketUrl());
-  await page.locator("button.tl-ev-toggle").waitFor({ timeout: 60_000 });
+  await evToggle(page).waitFor({ timeout: 60_000 });
   return Date.now() - at;
 }
 
 async function openPanel(page) {
-  const toggle = page.locator("button.tl-ev-toggle");
+  const toggle = evToggle(page);
   if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
-  await page.locator(".tl-ev-panel").waitFor({ timeout: 10_000 });
+  await page.locator(PANEL).waitFor({ timeout: 10_000 });
 }
 
 /** The panel's rows: label, and whether it has Remove (else its tag). */
@@ -96,8 +100,8 @@ const chartHas = (page, label) =>
 
 /** The panel's own words (the markers' labels left out: they are what people typed). */
 const panelText = async (page) =>
-  (await page.locator(".tl-ev-panel").count())
-    ? page.locator(".tl-ev-panel").evaluate((el) => {
+  (await page.locator(PANEL).count())
+    ? page.locator(PANEL).evaluate((el) => {
         const copy = el.cloneNode(true);
         copy.querySelectorAll(".tl-ev-label, input").forEach((n) => n.remove());
         return copy.textContent ?? "";
@@ -228,7 +232,7 @@ try {
       check(!(await apiHas("E2E bot fails")), "the API has no such marker");
       const reloadAt = Date.now();
       await a.reload();
-      await a.locator("button.tl-ev-toggle").waitFor({ timeout: 60_000 });
+      await evToggle(a).waitFor({ timeout: 60_000 });
       check(!(await rowOf(a, "E2E bot fails")), `after a reload (${secs(reloadAt)} s) it isn't there either`);
     });
   } else {
@@ -278,7 +282,7 @@ try {
       await B.evaluate(() => (window.location.hash = "#/"));
       await B.locator("a.mc-link").first().waitFor({ timeout: 30_000 });
       await B.evaluate((m) => (window.location.hash = `#/m/${m}`), MARKET);
-      await B.locator("button.tl-ev-toggle").waitFor({ timeout: 30_000 });
+      await evToggle(B).waitFor({ timeout: 30_000 });
       const nav = await rowOf(B, "E2E second marker");
       check(!!nav, `after going to the home page and back in the same tab (no reload), B ${nav ? "shows" : "still doesn't show"} it`);
     });
@@ -286,13 +290,13 @@ try {
     await scenario("reload", "Reload", "after a reload B sees both markers (tagged added); A sees both, still with Remove", async (note, check) => {
       let at = Date.now();
       await B.reload();
-      await B.locator("button.tl-ev-toggle").waitFor({ timeout: 60_000 });
+      await evToggle(B).waitFor({ timeout: 60_000 });
       const b = await rows(B);
       const bE = b.filter((x) => x.label.startsWith("E2E"));
       check(bE.length === 2 && bE.every((x) => !x.remove && x.tag === "added"), `B after a reload (${secs(at)} s): ${JSON.stringify(bE)}`);
       at = Date.now();
       await A.reload();
-      await A.locator("button.tl-ev-toggle").waitFor({ timeout: 60_000 });
+      await evToggle(A).waitFor({ timeout: 60_000 });
       const aE = (await rows(A)).filter((x) => x.label.startsWith("E2E"));
       check(aE.length === 2 && aE.every((x) => x.remove), `A after a reload (${secs(at)} s), both with Remove: ${JSON.stringify(aE)}`);
     });
@@ -340,7 +344,7 @@ try {
       const r = await addMarker(A, "E2E while down");
       note(`after the click: ${r.which} in ${s(r.ms)} (POST ${r.status})${r.error ? `, it reads "${r.error}"` : ""}`);
       const row = await rowOf(A, "E2E while down");
-      note(`A's list: ${row ? `shows it (${row.remove ? "with Remove" : row.tag})` : "doesn't show it"}; panel note: "${(await A.locator(".tl-ev-note").innerText().catch(() => "")).trim()}"`);
+      note(`A's list: ${row ? `shows it (${row.remove ? "with Remove" : row.tag})` : "doesn't show it"}`);
       const text = await panelText(A);
       check(!HEDGE.test(text), `no hedging text${HEDGE.test(text) ? `: "${text.match(HEDGE)[0]}"` : ""}`);
       const at = Date.now();
@@ -352,7 +356,7 @@ try {
       if (r2.ok && (await apiHas("E2E after back"))) serverAdds++;
       check(await apiHas("E2E after back"), `A's next add in the same tab, the API back: ${r2.ok ? "shows for A" : `not shown (${r2.error})`}, POST ${r2.status}, the API ${(await apiHas("E2E after back")) ? "has it" : "doesn't have it"}`);
       await A.reload();
-      await A.locator("button.tl-ev-toggle").waitFor({ timeout: 60_000 });
+      await evToggle(A).waitFor({ timeout: 60_000 });
       const afterReload = await rowOf(A, "E2E while down");
       check(!!afterReload, `after a reload A ${afterReload ? "still shows" : "no longer shows"} "E2E while down"`);
       const F = await person("F");

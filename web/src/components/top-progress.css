@@ -1,0 +1,54 @@
+/* The top progress bar (TopProgress.tsx): it trickles toward 90% while loading, then fills and fades. */
+.ro-progress {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: calc(var(--zIndex-sticky) + 1);
+  height: var(--borderWidth-thick);
+  background: var(--fgColor-accent);
+  transform: scaleX(0);
+  transform-origin: left center;
+  opacity: 0;
+  pointer-events: none;
+  view-transition-name: ro-progress;
+}
+
+.ro-progress[data-state="loading"] {
+  opacity: 1;
+  transform: scaleX(0.9);
+  transition: transform var(--ro-duration-progress) var(--motion-easing-enter);
+}
+
+.ro-progress[data-state="done"] {
+  opacity: 0;
+  transform: scaleX(1);
+  transition:
+    transform var(--ro-duration-close) var(--motion-easing-move),
+    opacity var(--ro-duration-close) var(--motion-easing-exit);
+}
+
+/* Reduced motion: the bar doesn't move; it fades in at full width and fades out. */
+@media (prefers-reduced-motion: reduce) {
+  .ro-progress,
+  .ro-progress[data-state] {
+    transform: none;
+  }
+
+  .ro-progress[data-state="loading"] {
+    transition: opacity var(--ro-duration-open) var(--motion-easing-enter);
+  }
+
+  .ro-progress[data-state="done"] {
+    transition: opacity var(--ro-duration-close) var(--motion-easing-exit);
+  }
+}
+
+/* The page skeleton App shows while a route's code is on its way. */
+.ro-page-skeleton {
+  display: grid;
+  gap: var(--base-size-12);
+  padding-top: var(--base-size-24);
+}
+
+.ro-page-skeleton-body {
+  margin-top: var(--base-size-12);
+}

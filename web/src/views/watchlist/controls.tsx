@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useSyncExternalStore, type RefObject } from "react";
+import { useCallback, useEffect, useId, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { Button, LinkButton, Spinner } from "@primer/react";
+import { ArrowRightIcon, CheckIcon, EyeIcon, PlusIcon } from "@primer/octicons-react";
 import type { ClosedPick, OpenCard } from "../../types";
 import { href } from "../../lib/router";
 import { announce } from "../../lib/announce";
@@ -18,37 +20,59 @@ import {
   type PublicRequest,
 } from "../../lib/api";
 import { FRESH_MS, QUICK_MS, TICK_MS, askWait, pace, sitePace } from "../../lib/retry";
-import { PlusGlyph } from "../../components/AddMarket";
+import { InlineError } from "../../components/ui";
+import { duration, easing, useDelayed } from "../../lib/motion";
+import "./controls.css";
 
 // The Watchlist's two actions: "Add to main page" (closed card: the click
 // queues an add run on the backend, which puts the market on the main page
-// within minutes) and "Watch this market" (open card: the site has one
-// watchlist, the same for everyone; a watched market that closes with a result
-// is added to the main page by the daily run). Each shows in two places: on
-// the card's face, beside "Details" (CardAdd, CardWatch), and in the card's
-// details panel (AddToMain, WatchControl). Both places share one state per
-// market, so they always agree. Until the API first answers, a market shows
-// what this browser last saw of it (so a reload never offers "Watch this
-// market" for a watched one, and a click then is kept, not lost). A market's
-// state is asked of the API when its card shows, and again while the page is
-// in view: a watch every minute (someone else's watch shows by itself), a
-// market on its way to the main page every 3 seconds for two minutes after
-// the click, then every 15 seconds (less often after ten minutes, and after
-// an hour), and either one after asks the API
-// didn't answer (less often for each); once the add run has added a market,
-// the index is read past every cache instead, until it lists the market and
-// its page is served. With no API in
-// the build, or the API not answering, the controls work the same and keep
-// what this browser did, and a click kept that way is sent once the API
-// answers; only a refusal a visitor should
-// read (a daily limit, a failed bot check, an add that couldn't be made) is
-// shown. The home page's "+ Add a market" box (views/home/AddMarketBox.tsx)
+// within minutes) and "Watch" (open card: the site has one watchlist, the same
+// for everyone; a watched market that closes with a result is added to the
+// main page by the daily run). Each shows in two places: on the card's face,
+// beside "Details" (CardAdd, CardWatch), and in the card's details panel
+// (AddToMain, WatchControl). Both places share one state per market, so they
+// always agree. Until the API first answers, a market shows what this browser
+// last saw of it (so a reload never offers "Watch" for a watched one, and a
+// click then is kept, not lost). A market's state is asked of the API when its
+// card shows, and again while the page is in view: a watch every minute
+// (someone else's watch shows by itself), a market on its way to the main page
+// every 3 seconds for two minutes after the click, then every 15 seconds (less
+// often after ten minutes, and after an hour), and either one after asks the
+// API didn't answer (less often for each); once the add run has added a
+// market, the index is read past every cache instead, until it lists the
+// market and its page is served. With no API in the build, or the API not
+// answering, the controls work the same and keep what this browser did, and a
+// click kept that way is sent once the API answers; only a refusal a visitor
+// should read (a daily limit, a failed bot check, an add that couldn't be made)
+// is shown. The home page's "Add a market" box (views/home/AddMarketBox.tsx)
 // offers the same two controls for a market pasted as a Polymarket link: Add
 // for one closed with a winner (sent with its slug, which the API looks up on
 // Polymarket), Watch for one still open (its story "link:<slug>").
 
-/** Where the bot check shows if Cloudflare wants a click: a footer row of its own, empty (and hidden) otherwise. */
-const TsSlot = ({ slot }: { slot: RefObject<HTMLSpanElement | null> }) => <span className="ts-slot" ref={slot} />;
+/**
+ * Where the bot check shows if Cloudflare wants a click: a row of its own under the control, empty (and hidden)
+ * otherwise. It opens to the widget's height once the widget takes up room.
+ */
+function TsSlot({ slot }: { slot: RefObject<HTMLSpanElement | null> }) {
+  useEffect(() => {
+    const el = slot.current;
+    if (!el) return;
+    let last = 0;
+    const ro = new ResizeObserver(() => {
+      const h = el.scrollHeight;
+      const ms = duration("--ro-duration-expand");
+      if (h > 0 && last === 0 && ms > 0)
+        el.animate([{ height: "0px", opacity: 0 }, { height: `${h}px`, opacity: 1 }], { duration: ms, easing: easing("--motion-easing-move") });
+      last = h;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [slot]);
+  return <span className="ts-slot" ref={slot} />;
+}
+
+/** The market's question for a screen reader, after a card's button label. */
+const named = (q: string) => <span className="visually-hidden">: {q}</span>;
 
 /**
  * Moves focus to `ref` once `when` turns true, if the control's button had it (the button is gone). `state` is
@@ -68,9 +92,9 @@ function sayWatch(k: string) {
   if (!s.busy && !s.error) announce(s.got.watching ? "Watching" : "Stopped watching");
 }
 
-/** The same for "Add to main page". */
-function sayAdd(k: string) {
-  if (onItsWay(requests.get(k).got.request)) announce(ADDING);
+/** The same for "Add to main page", unless focus moves to the "Adding" line, which then reads it. */
+function sayAdd(k: string, focusMoves: boolean) {
+  if (!focusMoves && onItsWay(requests.get(k).got.request)) announce(ADDING);
 }
 
 /* ── One state per market, shared by the card and its panel ──────────── */
@@ -182,7 +206,7 @@ const requests = makeStore<RequestState>(
     onItsWay(before.request) && after.request?.status === "failed" ? { error: WORDS.add_failed, by: null } : undefined,
 );
 
-/** What a market on its way to the main page reads until the site serves it (then "On the main page →"). */
+/** What a market on its way to the main page reads until the site serves it (then "On the main page"). */
 const ADDING = "Adding to the main page";
 
 /** when each added market was last looked for on the site, so its card and its panel look once between them */
@@ -303,118 +327,88 @@ async function sendRequest(k: string, by: Where, slot: HTMLElement | null) {
   }
 }
 
-const addLabel = (
-  <>
-    <PlusGlyph /> Add to main page
-  </>
-);
-
 /**
- * "+ Add to main page" in the details panel: the closed market gets its own
- * page, which the add run the click queues builds; "Adding to the main page"
- * until then, and once it is there the link to it.
+ * "Add to main page" on a closed card's face (`by` "card", the card's question in hidden text) or in its details
+ * panel or the Add a market box ("panel", with the bot-check slot under it); "Adding to the main page" once
+ * clicked, until the add run has built the market's page; then the link to it.
  */
-export function AddToMain({ p, onMain }: { p: Pick<ClosedPick, "condition_id" | "slug">; onMain: string | null }) {
-  const id = `cl-note-${p.condition_id.slice(0, 12)}`;
-  const { got, busy, error, by } = useRequest(p, onMain);
+function AddControl({ p, onMain, by, name }: { p: Pick<ClosedPick, "condition_id" | "slug">; onMain: string | null; by: Where; name?: string }) {
+  const id = useId();
+  const { got, busy, error, by: from } = useRequest(p, onMain);
+  const pending = useDelayed(busy && from === by);
   const slot = useRef<HTMLSpanElement>(null);
   const status = useRef<HTMLSpanElement>(null);
   const hadFocus = useRef(false);
+  const clicked = useRef(false);
+  const wasAdding = useRef(false);
   const adding = onItsWay(got.request);
   useFocusAfter(status, adding, hadFocus);
+  useEffect(() => {
+    if (adding) wasAdding.current = true;
+  }, [adding]);
+  const wrap = (children: ReactNode) => (
+    <div className="wl-act" onClick={by === "card" ? stay : undefined}>
+      {children}
+    </div>
+  );
 
   if (onMain)
-    return (
-      <a className="cl-link cl-add-btn" href={href.market(onMain)}>
-        On the main page →
-      </a>
+    return wrap(
+      <LinkButton size="small" href={href.market(onMain)} trailingVisual={ArrowRightIcon} className={wasAdding.current ? "ro-flash" : undefined}>
+        On the main page
+        {name && named(name)}
+      </LinkButton>,
     );
 
   if (adding || got.request?.status === "removed")
-    return (
-      <span className="cl-add" ref={status} tabIndex={-1}>
-        <span className="cl-add-state">{adding ? ADDING : REMOVED}</span>
-      </span>
+    return wrap(
+      <span className={clicked.current ? "wl-act-state ro-result" : "wl-act-state"} ref={status} tabIndex={-1}>
+        {adding && <Spinner size="small" srText={null} />}
+        {adding ? ADDING : REMOVED}
+      </span>,
     );
 
-  const failed = error && by !== "card" ? error : null;
+  const failed = error && from !== (by === "card" ? "panel" : "card") ? error : null;
   // the bot-check slot stays mounted while sending: Cloudflare may ask for its click there
   return (
     <>
-      <span className="cl-add">
-        <button
-          type="button"
-          className="cl-link cl-add-btn"
-          aria-describedby={failed ? id : undefined}
-          aria-busy={busy || undefined}
-          onClick={() => {
-            if (busy) return;
-            hadFocus.current = document.activeElement instanceof HTMLButtonElement;
-            void sendRequest(p.condition_id, "panel", slot.current).then(() => sayAdd(p.condition_id));
-          }}
-        >
-          {addLabel}
-        </button>
-        {failed && (
-          <span className="cl-note cl-note-wrap" id={id} role="alert">
-            {failed}
-          </span>
-        )}
-      </span>
-      <TsSlot slot={slot} />
+      {wrap(
+        <>
+          <Button
+            size="small"
+            leadingVisual={PlusIcon}
+            loading={pending}
+            aria-describedby={failed ? id : undefined}
+            onClick={() => {
+              if (busy) return;
+              const had = document.activeElement instanceof HTMLButtonElement;
+              hadFocus.current = had;
+              clicked.current = true;
+              void sendRequest(p.condition_id, by, by === "card" ? null : slot.current).then(() => sayAdd(p.condition_id, had));
+            }}
+          >
+            Add to main page
+            {name && named(name)}
+          </Button>
+          {failed && <InlineError id={id}>{failed}</InlineError>}
+        </>,
+      )}
+      {by === "panel" && <TsSlot slot={slot} />}
     </>
   );
 }
 
-/** "+ Add to main page" on a closed card's face; "Adding to the main page" once clicked; "On the main page →" once there. */
-export function CardAdd({ p, onMain }: { p: ClosedPick; onMain: string | null }) {
-  const id = `cl-act-${p.condition_id.slice(0, 12)}`;
-  const { got, busy, error, by } = useRequest(p, onMain);
-  const status = useRef<HTMLSpanElement>(null);
-  const hadFocus = useRef(false);
-  const adding = onItsWay(got.request);
-  useFocusAfter(status, adding, hadFocus);
-
-  if (onMain)
-    return (
-      <span className="wl-act" onClick={stay}>
-        <a className="cl-link wl-act-btn" href={href.market(onMain)}>
-          On the main page →
-        </a>
-      </span>
-    );
-  if (adding || got.request?.status === "removed")
-    return (
-      <span className="wl-act" ref={status} tabIndex={-1} onClick={stay}>
-        <span className="wl-act-state">{adding ? ADDING : REMOVED}</span>
-      </span>
-    );
-  const failed = error && by !== "panel" ? error : null;
-  return (
-    <span className="wl-act" onClick={stay}>
-      <button
-        type="button"
-        className="cl-link wl-act-btn"
-        aria-describedby={failed ? id : undefined}
-        aria-busy={busy || undefined}
-        onClick={() => {
-          if (busy) return;
-          hadFocus.current = document.activeElement instanceof HTMLButtonElement;
-          void sendRequest(p.condition_id, "card", null).then(() => sayAdd(p.condition_id));
-        }}
-      >
-        {addLabel}
-      </button>
-      {failed && (
-        <span className="cl-note wl-act-error" id={id} role="alert">
-          {failed}
-        </span>
-      )}
-    </span>
-  );
+/** "Add to main page" in the details panel and the Add a market box. */
+export function AddToMain({ p, onMain }: { p: Pick<ClosedPick, "condition_id" | "slug">; onMain: string | null }) {
+  return <AddControl p={p} onMain={onMain} by="panel" />;
 }
 
-/* ── Watch this market (open card) ──────────────────────────────────── */
+/** "Add to main page" on a closed card's face. */
+export function CardAdd({ p, onMain }: { p: ClosedPick; onMain: string | null }) {
+  return <AddControl p={p} onMain={onMain} by="card" name={p.question} />;
+}
+
+/* ── Watch (open card) ──────────────────────────────────────────────── */
 
 /** `watching`: on the site's watchlist, for everyone. `local`: kept in this browser (before the API answers, no API, or the API couldn't answer). */
 type WatchState = { watching: boolean; local?: boolean };
@@ -487,97 +481,81 @@ async function saveWatch(k: string, on: boolean, by: Where, slot: HTMLElement | 
   }
 }
 
-const WATCH = "Watch this market";
+const WATCH = "Watch";
 
 /**
- * "Watch this market" in the details panel; "Watching" and "Stop watching" once watched. `onResolved`: Watch was
- * refused because the market has closed with a winner since it was shown (a pasted market's box looks it up again).
+ * "Watch" on an open card's face (`by` "card", the card's question in hidden text) or in its details panel or the
+ * Add a market box ("panel", with the bot-check slot under it); "Watching" and "Stop watching" once watched.
  */
-export function WatchControl({ card, onResolved }: { card: Pick<OpenCard, "id">; onResolved?: () => void }) {
-  const { got, busy: saving, error: err, by } = useWatch(card);
-  const error = by !== "card" ? err : null;
+function WatchButtons({ card, by, name, onResolved }: { card: Pick<OpenCard, "id">; by: Where; name?: string; onResolved?: () => void }) {
+  const id = useId();
+  const { got, busy: saving, error: err, by: from } = useWatch(card);
+  const error = from !== (by === "card" ? "panel" : "card") ? err : null;
+  const pending = useDelayed(saving && from === by);
   const slot = useRef<HTMLSpanElement>(null);
   const focusTo = useRef<HTMLButtonElement>(null);
   const hadFocus = useRef(false);
+  // what the market read when it was clicked here: the other state is then that click's result
+  const clickedFrom = useRef<boolean | null>(null);
   useFocusAfter(focusTo, !saving, hadFocus, got.watching);
+  const fresh = clickedFrom.current !== null && clickedFrom.current !== got.watching;
 
   const save = (on: boolean) => {
     if (saving) return;
     hadFocus.current = document.activeElement instanceof HTMLButtonElement;
-    void saveWatch(card.id, on, "panel", slot.current).then((code) => {
+    clickedFrom.current = got.watching;
+    void saveWatch(card.id, on, by, by === "card" ? null : slot.current).then((code) => {
       sayWatch(card.id);
       if (code === "resolved") onResolved?.();
     });
   };
-  const failed = error && (
-    <span className="cl-note cl-note-wrap" role="alert">
-      {error}
-    </span>
-  );
-
-  if (got.watching)
-    return (
-      <>
-        <span className="cl-add op-watch">
-          <span className="cl-add-state">Watching</span>
-          <button type="button" ref={focusTo} className="cl-link cl-add-btn wl-act-stop" aria-busy={saving || undefined} onClick={() => save(false)}>
-            Stop watching
-          </button>
-          {failed}
-        </span>
-        <TsSlot slot={slot} />
-      </>
-    );
+  const described = error ? id : undefined;
 
   return (
     <>
-      <span className="cl-add op-watch">
-        <button type="button" ref={focusTo} className="cl-link cl-add-btn" aria-busy={saving || undefined} onClick={() => save(true)}>
-          {WATCH}
-        </button>
-        {failed}
-      </span>
-      <TsSlot slot={slot} />
+      <div className={by === "card" ? "wl-act" : "wl-act op-watch"} onClick={by === "card" ? stay : undefined}>
+        {got.watching ? (
+          <>
+            <span key="state" className={fresh ? "wl-act-state ro-result" : "wl-act-state"}>
+              <CheckIcon className="wl-act-tick" />
+              Watching
+            </span>
+            <Button key="stop" ref={focusTo} variant="invisible" size="small" loading={pending} aria-describedby={described} onClick={() => save(false)}>
+              Stop watching
+              {name && named(name)}
+            </Button>
+          </>
+        ) : (
+          <Button
+            key="watch"
+            ref={focusTo}
+            size="small"
+            leadingVisual={EyeIcon}
+            loading={pending}
+            className={fresh ? "ro-result" : undefined}
+            aria-describedby={described}
+            onClick={() => save(true)}
+          >
+            {WATCH}
+            {name && named(name)}
+          </Button>
+        )}
+        {error && <InlineError id={id}>{error}</InlineError>}
+      </div>
+      {by === "panel" && <TsSlot slot={slot} />}
     </>
   );
 }
 
-/** "Watch this market" on an open card's face; "Watching" and "Stop watching" once watched. */
+/**
+ * "Watch" in the details panel and the Add a market box. `onResolved`: Watch was refused because the market has
+ * closed with a winner since it was shown (a pasted market's box looks it up again).
+ */
+export function WatchControl({ card, onResolved }: { card: Pick<OpenCard, "id">; onResolved?: () => void }) {
+  return <WatchButtons card={card} by="panel" onResolved={onResolved} />;
+}
+
+/** "Watch" on an open card's face. */
 export function CardWatch({ card }: { card: OpenCard }) {
-  const { got, busy: saving, error: err, by } = useWatch(card);
-  const error = by !== "panel" ? err : null;
-  const focusTo = useRef<HTMLButtonElement>(null);
-  const hadFocus = useRef(false);
-  useFocusAfter(focusTo, !saving, hadFocus, got.watching);
-
-  const save = (on: boolean) => {
-    if (saving) return;
-    hadFocus.current = document.activeElement instanceof HTMLButtonElement;
-    void saveWatch(card.id, on, "card", null).then(() => sayWatch(card.id));
-  };
-  const failed = error && (
-    <span className="cl-note wl-act-error" role="alert">
-      {error}
-    </span>
-  );
-
-  if (got.watching)
-    return (
-      <span className="wl-act" onClick={stay}>
-        <span className="wl-act-state">Watching</span>
-        <button type="button" ref={focusTo} className="cl-link wl-act-stop" aria-busy={saving || undefined} onClick={() => save(false)}>
-          Stop watching
-        </button>
-        {failed}
-      </span>
-    );
-
-  return (
-    <span className="wl-act" onClick={stay}>
-      <button type="button" ref={focusTo} className="cl-link wl-act-btn" aria-busy={saving || undefined} onClick={() => save(true)}>
-        {WATCH}
-      </button>
-      {failed}
-    </span>
-  );
+  return <WatchButtons card={card} by="card" name={card.question} />;
 }

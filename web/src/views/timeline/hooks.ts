@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import * as d3 from "d3";
-import { prefersReducedMotion } from "../../lib/useSize";
+import { duration, ease } from "../../lib/motion";
 
 /**
- * Smoothly animates a small vector of numbers toward `target` (cubic-out).
- * Instant under prefers-reduced-motion. The first value is the first target.
+ * Animates a small vector of numbers toward `target` over the duration token, on the move easing. The token is
+ * 0ms under reduced motion, so the change is then instant. The first value is the first target.
  */
-export function useTweened(target: readonly number[], duration = 320): number[] {
+export function useTweened(target: readonly number[], token = "--ro-duration-chart"): number[] {
   const [value, setValue] = useState<number[]>(() => [...target]);
   const cur = useRef<number[]>([...target]);
   const key = target.map((v) => (isFinite(v) ? v.toFixed(4) : String(v))).join(",");
@@ -15,14 +15,16 @@ export function useTweened(target: readonly number[], duration = 320): number[] 
     const from = cur.current;
     const to = [...target];
     if (from.length === to.length && from.every((v, i) => Math.abs(v - to[i]) < 1e-9)) return;
-    if (prefersReducedMotion() || duration <= 0 || from.length !== to.length) {
+    const ms = duration(token);
+    if (ms <= 0 || from.length !== to.length) {
       cur.current = to;
       setValue(to);
       return;
     }
+    const curve = ease("--motion-easing-move");
     const timer = d3.timer((elapsed) => {
-      const p = Math.min(1, elapsed / duration);
-      const e = d3.easeCubicOut(p);
+      const p = Math.min(1, elapsed / ms);
+      const e = curve(p);
       const v = to.map((t, i) => from[i] + (t - from[i]) * e);
       cur.current = v;
       setValue(v);
@@ -30,7 +32,7 @@ export function useTweened(target: readonly number[], duration = 320): number[] 
     });
     return () => timer.stop();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, duration]);
+  }, [key, token]);
 
   return value;
 }

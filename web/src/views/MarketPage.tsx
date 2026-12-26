@@ -1,23 +1,18 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Button, Link, SkeletonBox, UnderlineNav } from "@primer/react";
+import { ArrowLeftIcon, LinkExternalIcon } from "@primer/octicons-react";
 import type { MarketData, MarketIndex, MarketIndexEntry } from "../types";
 import { loadIndex, loadMarket, useAsync, type Async } from "../lib/data";
+import { trackLoad } from "../lib/progress";
 import { fmtInt, polymarketMarket, smartQuotes } from "../lib/format";
 import { href, replaceHash, useQuery, type MarketView, type Query } from "../lib/router";
-import { ErrorNote, Loading } from "../components/ui";
+import { ErrorNote } from "../components/ui";
 import { TimelineView } from "./timeline/TimelineView";
 import { TradersView } from "./traders/TradersView";
 import { ScoreView } from "./traders/ScoreView";
-import { flaggedBands, flaggedCount, hasSpectrum, indexFlaggedCount } from "./traders/spectrum";
+import { hasSpectrum } from "./traders/spectrum";
 import { NotFound } from "./NotFound";
-import { ResolvedChip, fmtSpan, shortTitle, spanTitle } from "./Home";
+import { ResolvedChip, fmtSpan, spanTitle } from "./Home";
 import "../components/shell.css";
 import "./market.css";
 
@@ -54,9 +49,8 @@ interface HeaderInfo {
   end: number;
   positions: number;
   flagged: number | null;
-  /** The Insider score tab: present when the market's page carries the rubric. `cut`: the score its count starts at
-   *  (the page's rubric; the index has no cut-offs, so null until the page is here). */
-  score: { label: string; flagged: number | null; cut: number | null } | null;
+  /** The Insider score tab's label: present when the market's page carries the rubric. */
+  score: string | null;
 }
 
 const fromEntry = (e: MarketIndexEntry): HeaderInfo => ({
@@ -68,7 +62,7 @@ const fromEntry = (e: MarketIndexEntry): HeaderInfo => ({
   end: e.end,
   positions: e.positions,
   flagged: e.flaggedAccounts,
-  score: e.spectrum && e.spectrum.bands.length > 0 ? { label: e.spectrum.name, flagged: indexFlaggedCount(e.spectrum), cut: null } : null,
+  score: e.spectrum && e.spectrum.bands.length > 0 ? e.spectrum.name : null,
 });
 
 const fromData = (d: MarketData): HeaderInfo => ({
@@ -80,26 +74,11 @@ const fromData = (d: MarketData): HeaderInfo => ({
   end: d.timeline.span.end,
   positions: d.timeline.positions,
   flagged: d.traders?.flaggedAccounts ?? null,
-  score: hasSpectrum(d.traders)
-    ? { label: d.traders.rubric.name, flagged: flaggedCount(d.traders), cut: flaggedBands(d.traders.rubric).from }
-    : null,
+  score: hasSpectrum(d.traders) ? d.traders.rubric.name : null,
 });
 
-/** The flagged count's key: critical red, as a dot beside the (ink) number. */
-const CRITICAL_KEY = { "--key": "var(--c-critical)" } as CSSProperties;
+/* ── View tabs ──────────────────────────────────────────────────────────── */
 
-/* ── View tabs (real links, text + sliding underline) ───────────────────── */
-
-/** The ids that tie each tab to the panel under it (the page's one tablist). */
-const tabId = (view: View) => `market-tab-${view}`;
-const PANEL_ID = "market-panel";
-
-/**
- * A tablist of links: each tab keeps its address (open in a new tab, copy,
- * Back), and the keys are a tablist's. Tab reaches the selected tab only; the
- * arrow keys, Home and End move focus along the row; Enter or Space opens the
- * focused one.
- */
 function ViewTabs({
   name,
   view,
@@ -110,101 +89,29 @@ function ViewTabs({
   name: string;
   view: View;
   flagged: number | null | undefined;
-  score: HeaderInfo["score"] | undefined;
+  score: string | null | undefined;
   /** The timeline's last URL state, so the Timeline tab brings back its zoom, pin and paused replay. */
   timelineQuery: Query | undefined;
 }) {
-  const ref = useRef<HTMLElement>(null);
-  const [ind, setInd] = useState<{ x: number; w: number } | null>(null);
-
-  useLayoutEffect(() => {
-    const nav = ref.current;
-    if (!nav) return;
-    const measure = () => {
-      const a = nav.querySelector<HTMLElement>('[aria-selected="true"]');
-      if (!a) return;
-      const next = { x: a.offsetLeft, w: a.offsetWidth };
-      setInd((p) => (p && p.x === next.x && p.w === next.w ? p : next));
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(nav);
-    nav.querySelectorAll("a").forEach((a) => ro.observe(a));
-    document.fonts?.ready.then(measure).catch(() => {});
-    return () => ro.disconnect();
-  }, [view, flagged, score?.label, score?.flagged]);
-
-  // `counted`: what the count's tooltip calls the wallets ("120 flagged accounts"; on the score tab "123 scored 60+")
-  const tabs: { key: View; label: string; count?: number | null; counted?: string }[] = [
-    { key: "timeline", label: "Timeline" },
-    { key: "traders", label: "Flagged traders", count: flagged, counted: "flagged accounts" },
-  ];
-  if (score)
-    tabs.push({ key: "score", label: score.label, count: score.flagged, counted: score.cut != null ? `scored ${score.cut}+` : undefined });
-
-  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
-    const all = [...(ref.current?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])];
-    const at = all.indexOf(e.target as HTMLElement);
-    if (at < 0 || e.altKey || e.metaKey || e.ctrlKey) return;
-    let to = -1;
-    if (e.key === "ArrowRight") to = (at + 1) % all.length;
-    else if (e.key === "ArrowLeft") to = (at - 1 + all.length) % all.length;
-    else if (e.key === "Home") to = 0;
-    else if (e.key === "End") to = all.length - 1;
-    else if (e.key === " ") {
-      e.preventDefault();
-      all[at].click();
-      return;
-    } else return;
-    e.preventDefault();
-    all[to].focus();
-  };
-
+  const current = (v: View) => (view === v ? "page" : undefined);
   return (
-    <nav
-      ref={ref}
-      className={`view-tabs${ind ? " measured" : ""}`}
-      role="tablist"
-      aria-label="Market views"
-      onKeyDown={onKeyDown}
-    >
-      {ind && (
-        <span
-          className="view-tabs-ind"
-          style={{ width: ind.w, transform: `translateX(${ind.x}px)` }}
-          aria-hidden
-        />
+    <UnderlineNav aria-label="Market views" variant="flush" className="market-tabs">
+      <UnderlineNav.Item href={href.market(name, "timeline", timelineQuery)} aria-current={current("timeline")}>
+        Timeline
+      </UnderlineNav.Item>
+      <UnderlineNav.Item
+        href={href.market(name, "traders")}
+        aria-current={current("traders")}
+        counter={flagged != null ? fmtInt(flagged) : undefined}
+      >
+        Flagged traders
+      </UnderlineNav.Item>
+      {score && (
+        <UnderlineNav.Item href={href.market(name, "score")} aria-current={current("score")}>
+          {score}
+        </UnderlineNav.Item>
       )}
-      {tabs.map((t) => (
-        <a
-          key={t.key}
-          className="view-tab"
-          href={href.market(
-            name,
-            t.key,
-            t.key === "timeline" ? timelineQuery : undefined,
-          )}
-          role="tab"
-          id={tabId(t.key)}
-          aria-selected={view === t.key}
-          aria-controls={PANEL_ID}
-          tabIndex={view === t.key ? 0 : -1}
-        >
-          {t.label}
-          {t.count != null && (
-            <span
-              className="tab-count tabular"
-              title={t.counted ? `${fmtInt(t.count)} ${t.counted}` : undefined}
-            >
-              {t.count > 0 && (
-                <span className="key-dot" style={CRITICAL_KEY} aria-hidden />
-              )}
-              {fmtInt(t.count)}
-            </span>
-          )}
-        </a>
-      ))}
-    </nav>
+    </UnderlineNav>
   );
 }
 
@@ -214,10 +121,13 @@ function MarketHeader({
   name,
   view,
   info,
+  failed,
 }: {
   name: string;
   view: View;
   info: HeaderInfo | null;
+  /** The load failed with no header to show: the skeleton goes, the Banner below says what happened. */
+  failed: boolean;
 }) {
   // The timeline keeps its state (zoom, pin, toggles, paused replay) in the
   // query string and unmounts on the traders view. Remember its last query
@@ -239,9 +149,10 @@ function MarketHeader({
     <header className="market-head">
       <div className="container">
         {/* Home restores its own scroll position, so this lands back where the visitor left the list. */}
-        <a className="market-back label" href={href.home()}>
-          <span aria-hidden>←</span> All markets
-        </a>
+        <Link muted className="market-back" href={href.home()}>
+          <ArrowLeftIcon size={16} />
+          All markets
+        </Link>
         {info ? (
           <>
             <h1 className="market-title">{smartQuotes(info.title)}</h1>
@@ -253,34 +164,74 @@ function MarketHeader({
               <span title="Every position in the market, whales and crowd">
                 <b className="tabular">{fmtInt(info.positions)}</b> positions
               </span>
-              <a
-                href={polymarketMarket(info.slug)}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Polymarket ↗
+              <Link className="market-pm" href={polymarketMarket(info.slug)} target="_blank" rel="noopener noreferrer">
+                Polymarket
+                <LinkExternalIcon size={12} />
                 <span className="visually-hidden"> (opens in a new tab)</span>
-              </a>
+              </Link>
             </div>
           </>
         ) : (
-          <div className="market-head-sk" aria-hidden>
-            <span className="msk msk-title" />
-            <span className="msk msk-meta" />
-          </div>
+          !failed && (
+            <div className="market-head-sk" aria-hidden>
+              <div className="market-sk-title">
+                <SkeletonBox delay="short" height="1em" width="min(36rem, 85%)" />
+              </div>
+              <div className="market-sk-meta">
+                <SkeletonBox delay="short" height="var(--base-size-12)" width="min(24rem, 60%)" />
+              </div>
+            </div>
+          )
         )}
-
-        <div className="market-toolbar">
-          <ViewTabs
-            name={name}
-            view={view}
-            flagged={info?.flagged}
-            score={info?.score}
-            timelineQuery={timelineQuery}
-          />
-        </div>
+        <ViewTabs name={name} view={view} flagged={info?.flagged} score={info?.score} timelineQuery={timelineQuery} />
       </div>
     </header>
+  );
+}
+
+/* ── Body skeletons, one per tab, at the final heights ─────────────────── */
+
+function Bar({ h, w }: { h: string; w: string }) {
+  return (
+    <div className="market-sk-bar" style={{ height: h }}>
+      <SkeletonBox delay="short" height="100%" width={w} />
+    </div>
+  );
+}
+
+function BodySkeleton({ view }: { view: View }) {
+  if (view === "timeline")
+    return (
+      <div className="market-sk" aria-hidden>
+        <Bar h="var(--base-size-32)" w="min(14rem, 60%)" />
+        <Bar h="var(--base-size-16)" w="min(22rem, 80%)" />
+        <div className="card market-sk-card">
+          <Bar h="var(--base-size-28)" w="100%" />
+          <div className="market-sk-chart market-sk-chart-tl">
+            <SkeletonBox delay="short" height="100%" />
+          </div>
+        </div>
+      </div>
+    );
+  return (
+    <div className="market-sk" aria-hidden>
+      <div className="market-sk-tiles">
+        {Array.from({ length: 5 }, (_, i) => (
+          <Bar key={i} h="var(--base-size-48)" w="100%" />
+        ))}
+      </div>
+      <Bar h="var(--base-size-16)" w="min(36rem, 90%)" />
+      <div className="market-sk-cards">
+        {[0, 1].map((i) => (
+          <div key={i} className="card market-sk-card">
+            <Bar h="var(--base-size-24)" w="min(14rem, 60%)" />
+            <div className="market-sk-chart market-sk-chart-tr">
+              <SkeletonBox delay="short" height="100%" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -299,11 +250,20 @@ export function MarketPage({
   // A newer version of the page (the index, read again while the page is open, names it: the scores published)
   // loads in the old one's place; the old one stays on screen meanwhile.
   const version = (entry as { v?: string } | undefined)?.v ?? "";
-  const market = useAsync(() => fetchMarket(name), `${name}@${version}`);
+  // The top bar runs only while nothing of this market is on screen; a version refresh keeps the old page up.
+  const market = useAsync(
+    () => (resolved.has(name) ? fetchMarket(name) : trackLoad(fetchMarket(name))),
+    `${name}@${version}`,
+  );
+
+  // A market already seen this session renders at once; one that loads fades up when it lands.
+  const [arrival, setArrival] = useState({ name, cached: resolved.has(name) });
+  if (arrival.name !== name) setArrival({ name, cached: resolved.has(name) });
+
   if (market.status === "ready") resolved.set(name, market.data);
   const data = resolved.get(name);
 
-  // Keep the last market on screen (dimmed) while the next one loads: no layout jump.
+  // Keep the last market on screen (dimmed, inert) while the next one loads: no layout jump.
   const [shown, setShown] = useState<MarketData | null>(data ?? null);
   if (data && data !== shown) setShown(data);
   const display = data ?? shown;
@@ -317,12 +277,10 @@ export function MarketPage({
   }, [noScore, name]);
 
   // the live index decides (fetchMarket): the copy kept in this browser may predate a newly added market
-  const unknown = market.status === "error" && market.error instanceof MarketNotFound;
-  if (unknown) {
+  if (market.status === "error" && market.error instanceof MarketNotFound) {
     return (
       <NotFound title="Market not found">
-        There’s no market called <code>{name}</code> here. Pick one of the
-        analyzed markets from the home page.
+        There’s no market called <code>{name}</code>.
       </NotFound>
     );
   }
@@ -330,16 +288,28 @@ export function MarketPage({
   // The tabs follow the loaded page once it is here (it decides whether the Insider score tab shows).
   const base = entry ? fromEntry(entry) : data ? fromData(data) : null;
   const info = base && entry && data ? { ...base, score: fromData(data).score } : base;
-  const loadingLabel = `Loading ${info ? shortTitle(info) : "market"}…`;
+  const failed = market.status === "error" && !data;
 
   let body: ReactNode;
-  if (market.status === "error" && !data)
-    body = <ErrorNote error={market.error} />;
+  if (failed)
+    body = (
+      <ErrorNote error={market.error} title="Couldn’t load this market.">
+        <Button
+          onClick={() => {
+            // Retry unmounts this button; park focus on main so it isn't lost to <body>.
+            document.getElementById("main")?.focus({ preventScroll: true });
+            market.retry();
+          }}
+        >
+          Retry
+        </Button>
+      </ErrorNote>
+    );
   else if (display)
     body = (
       <div
-        className={`market-view${stale ? " is-stale" : ""}`}
-        aria-busy={stale || undefined}
+        key={display.name}
+        className={`market-view${stale ? " ro-stale" : ""}${arrival.cached || display.name !== name ? "" : " ro-enter"}`}
         inert={stale || undefined}
       >
         {view === "score" && hasSpectrum(display.traders) ? (
@@ -351,22 +321,12 @@ export function MarketPage({
         )}
       </div>
     );
-  else body = <Loading label={loadingLabel} />;
+  else body = <BodySkeleton view={view} />;
 
   return (
     <div className="market-page">
-      <MarketHeader name={name} view={view} info={info} />
-      <div className="container market-body" id={PANEL_ID} role="tabpanel" aria-labelledby={tabId(view)}>
-        {stale && (
-          <div className="stale-note" role="status">
-            <span className="stale-pill">
-              <span className="spinner" aria-hidden />
-              {loadingLabel}
-            </span>
-          </div>
-        )}
-        {body}
-      </div>
+      <MarketHeader name={name} view={view} info={info} failed={failed} />
+      <div className="container market-body">{body}</div>
     </div>
   );
 }

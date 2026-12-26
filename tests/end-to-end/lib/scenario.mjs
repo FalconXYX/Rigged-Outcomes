@@ -103,8 +103,8 @@ export class Report {
 // ---------- what the person sees ----------
 
 export const cardOf = (page, pick) => page.locator("article.cl-card").filter({ has: page.locator("h3.cl-card-title", { hasText: pick.question }) });
-export const addButton = (page, pick) => cardOf(page, pick).locator("button.wl-act-btn", { hasText: "Add to main page" });
-export const onMainLink = (page, pick) => cardOf(page, pick).locator("a.wl-act-btn", { hasText: "On the main page" });
+export const addButton = (page, pick) => cardOf(page, pick).locator(".wl-act button", { hasText: "Add to main page" });
+export const onMainLink = (page, pick) => cardOf(page, pick).locator(".wl-act a", { hasText: "On the main page" });
 
 /** What the card's action reads now (its button, its state or its link, with an error under it). */
 export async function faceOf(page, pick) {
@@ -129,7 +129,7 @@ export function polymarketMarket(slug) {
 export async function polymarketLinks(page, stack) {
   const get = (f) => fetch(`${stack.urls.api}/api/data/${f}`).then((r) => r.json(), () => ({}));
   const [closed, open] = await Promise.all([get("closed.json"), get("open.json")]);
-  const day = await page.locator(".wl-closed select[aria-label=Day]").inputValue({ timeout: 5000 }).catch(() => null);
+  const day = await page.locator(".wl-closed .cl-daypick select").inputValue({ timeout: 5000 }).catch(() => null);
   const want = {
     closed: new Map(((closed.days ?? []).find((d) => d.day === day)?.picks ?? []).map((p) => [norm(p.question), p.slug ? polymarketMarket(p.slug) : p.url])),
     open: new Map((open.days?.[0]?.cards ?? []).map((c) => [norm(c.question), c.polymarket?.slug ? polymarketMarket(c.polymarket.slug) : c.polymarket?.url])),
@@ -160,7 +160,7 @@ export async function polymarketLinks(page, stack) {
 
 /** What the open details panel's action reads now. */
 export async function panelOf(page) {
-  const add = page.locator(".cl-add, a.cl-add-btn").first();
+  const add = page.locator(".wl-panel-foot .wl-act").first();
   if (!(await add.count().catch(() => 0))) return "(no panel open)";
   return norm(await add.innerText({ timeout: 1500 }));
 }

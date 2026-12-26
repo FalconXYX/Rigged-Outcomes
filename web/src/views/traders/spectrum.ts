@@ -15,7 +15,8 @@
 //   Treemap          bandGrouping(): top-level groups are bands.
 //   Wallet card      levelSegments(): one stacked bar per score question, its
 //                    segments coloured by where each level sits on the scale;
-//                    likeliestLevel() for the label beside it; formatFact().
+//                    likeliestLevel() for the label beside it; formatFact()
+//                    (spokenFact() for screen readers).
 //   Stat tiles       bandGrouping() flags = bands with flagged = true.
 //   Market tab       flaggedCount(): the scored whales in flagged bands.
 
@@ -321,7 +322,13 @@ export function answerOf(s: TraderSpectrum, q: RubricQuestion) {
 const int = (v: number) => Math.round(v).toLocaleString("en-US");
 
 /** A factor value as the card shows it, by the rubric's format. */
-export function formatFact(v: number | boolean | null | undefined, format: RubricFormat | string): string {
+export const formatFact = (v: number | boolean | null | undefined, format: RubricFormat | string) => factText(v, format, false);
+
+/** The same value as a screen reader should hear it: "55.6 hours" where the card shows "55.6 h". */
+export const spokenFact = (v: number | boolean | null | undefined, format: RubricFormat | string) => factText(v, format, true);
+
+function factText(v: number | boolean | null | undefined, format: RubricFormat | string, spoken: boolean): string {
+  const h = (n: string) => (spoken ? `${n} ${n === "1" ? "hour" : "hours"}` : `${n} h`);
   if (v == null || (typeof v === "number" && !Number.isFinite(v))) return "—";
   if (typeof v === "boolean" || format === "flag") return v ? "Yes" : "No";
   const neg = v < 0 ? "−" : "";
@@ -337,11 +344,11 @@ export function formatFact(v: number | boolean | null | undefined, format: Rubri
       return `${neg}${int(a)}`;
     case "hours":
       if (a < 1) return `${neg}${Math.max(1, Math.round(a * 60))} min`;
-      if (a < 48) return `${neg}${a.toFixed(a < 10 ? 1 : 0)} h`;
+      if (a < 48) return `${neg}${h(a.toFixed(a < 10 ? 1 : 0))}`;
       return `${neg}${int(a / 24)} days`;
     case "days":
-      if (a < 1 / 24) return `${neg}<1 h`;
-      if (a < 1) return `${neg}${Math.round(a * 24)} h`;
+      if (a < 1 / 24) return spoken ? `${neg}under 1 hour` : `${neg}<1 h`;
+      if (a < 1) return `${neg}${h(String(Math.round(a * 24)))}`;
       return `${neg}${int(a)} day${Math.round(a) === 1 ? "" : "s"}`;
     case "x":
       return `${neg}${a < 10 ? a.toFixed(1) : int(a)}×`;

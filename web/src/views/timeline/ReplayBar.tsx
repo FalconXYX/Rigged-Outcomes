@@ -1,4 +1,6 @@
 import { useRef, type CSSProperties, type FormEvent } from "react";
+import { Button, Tooltip } from "@primer/react";
+import { PauseIcon, PlayIcon } from "@primer/octicons-react";
 import { Segmented } from "../../components/ui";
 import { fmtT } from "../../lib/format";
 import { SCRUB_STEPS, SPEEDS, useReplayFrames, useReplaySnapshot, type ReplayEngine, type Speed } from "./replay";
@@ -35,22 +37,18 @@ export function ReplayBar({ engine }: { engine: ReplayEngine }) {
 
   return (
     <div className={`tl-transport${r.active ? " on" : ""}${r.playing ? " playing" : ""}`} role="group" aria-label="Market replay">
-      <button
-        type="button"
-        className={`btn btn-sm tl-play ${r.playing ? "btn-solid" : "btn-ghost"}`}
-        onClick={() => engine.toggle()}
-        aria-label={r.playing ? "Pause replay" : "Play replay"}
-        title="Play / pause the replay (Space)"
-      >
-        <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden>
-          {r.playing ? (
-            <path d="M2.3 1.5h2.6a.6.6 0 0 1 .6.6v7.8a.6.6 0 0 1-.6.6H2.3a.6.6 0 0 1-.6-.6V2.1a.6.6 0 0 1 .6-.6Zm4.8 0h2.6a.6.6 0 0 1 .6.6v7.8a.6.6 0 0 1-.6.6H7.1a.6.6 0 0 1-.6-.6V2.1a.6.6 0 0 1 .6-.6Z" />
-          ) : (
-            <path d="M3.2 1.9a.7.7 0 0 1 1.06-.6l6.2 4.1a.7.7 0 0 1 0 1.2l-6.2 4.1a.7.7 0 0 1-1.06-.6V1.9Z" />
-          )}
-        </svg>
-        {r.playing ? "Pause" : "Play"}
-      </button>
+      <Tooltip text="Space plays and pauses" type="description">
+        <Button
+          variant={r.playing ? "primary" : "default"}
+          size="small"
+          className="tl-play"
+          leadingVisual={r.playing ? PauseIcon : PlayIcon}
+          onClick={() => engine.toggle()}
+          aria-label={r.playing ? "Pause replay" : "Play replay"}
+        >
+          {r.playing ? "Pause" : "Play"}
+        </Button>
+      </Tooltip>
       <div className="tl-speed">
         <Segmented<Speed> value={r.speed} options={SPEEDS} onChange={(s) => engine.setSpeed(s)} label="Replay speed" />
       </div>
@@ -67,18 +65,13 @@ export function ReplayBar({ engine }: { engine: ReplayEngine }) {
         aria-valuetext={fmtT(engine.t)}
         style={{ "--p": `${(engine.progress * 100).toFixed(2)}%` } as CSSProperties}
       />
-      <span ref={time} className="tl-transport-time tabular" aria-live={r.playing ? "off" : "polite"}>
+      {/* No live region: the slider speaks its own time, and the chart's arrow-key nudge announces it. */}
+      <span ref={time} className="tl-transport-time tabular">
         {fmtT(engine.t)}
       </span>
-      <button
-        type="button"
-        className="btn btn-ghost btn-sm tl-transport-reset"
-        onClick={() => engine.reset()}
-        disabled={!r.active}
-        title="Leave the replay and show everything (Esc)"
-      >
+      <Button variant="invisible" size="small" className="tl-transport-reset" onClick={() => engine.reset()} disabled={!r.active}>
         Reset
-      </button>
+      </Button>
     </div>
   );
 }

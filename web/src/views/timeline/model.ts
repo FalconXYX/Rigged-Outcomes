@@ -2,6 +2,9 @@
 import * as d3 from "d3";
 import type { TimelineData, Whale } from "../../types";
 import { timeTickFormat } from "../../lib/format";
+import { cssVar } from "../../lib/motion";
+import { fontSans } from "../../components/ui";
+import { textWidth } from "../traders/paint";
 
 export type View = "whales" | "crowd" | "cmp";
 /** Visible x-domain in exported seconds (Eastern wall clock read as UTC). */
@@ -304,22 +307,10 @@ export function whaleRadius(w: Whale, maxDisplay: number, scale = 1): number {
 
 /* ── Text measurement ──────────────────────────────────────────────── */
 
-let ctx: CanvasRenderingContext2D | null | undefined;
-const widthCache = new Map<string, number>();
+/** The canvas font string for chart text (--ro-chart-text) at the weight it is painted with. */
+export const chartFont = (weight: 500 | 600) => `${weight} ${cssVar("--ro-chart-text")} ${fontSans()}`;
 
-export function textWidth(s: string, font: string): number {
-  const key = font + "|" + s;
-  const hit = widthCache.get(key);
-  if (hit != null) return hit;
-  if (ctx === undefined) ctx = typeof document !== "undefined" ? document.createElement("canvas").getContext("2d") : null;
-  let w = s.length * 6.6;
-  if (ctx) {
-    ctx.font = font;
-    w = ctx.measureText(s).width;
-  }
-  widthCache.set(key, w);
-  return w;
-}
+export { textWidth };
 
 /**
  * Time ticks for a UTC scale, thinned so their (multi-scale) labels never
@@ -472,7 +463,8 @@ export function layoutLabels(
           const ax = anchor === "end" ? Math.min(lx + 2, W - 3) : Math.max(lx - 2, 3);
           const rect = box(anchor, ax, y);
           if (!free(rect, avoidDots)) continue;
-          const run: Rect = { x0: lx - 1, x1: lx + 1, y0: y + 4, y1: top };
+          // The leader is a hairline at lx; label boxes already carry their own clearance.
+          const run: Rect = { x0: lx, x1: lx, y0: y + 4, y1: top };
           if (len > 3 && placed.some((p) => overlaps(p, run))) continue;
           found.push({ anchor, ax, y, lx, len, rect });
           if (avoidDots) return found; // the first clear slot is the closest one

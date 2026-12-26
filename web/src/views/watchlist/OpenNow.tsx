@@ -1,37 +1,26 @@
-import { Fragment } from "react";
+import { useState, type CSSProperties } from "react";
+import { Details as Disclosure, SkeletonBox } from "@primer/react";
+import { ChevronDownIcon, EyeIcon } from "@primer/octicons-react";
 import type { OpenCard, OpenData } from "../../types";
-import { calDate, fmtDate, fmtDay, fmtDayAt, fmtInt, fmtStamp, httpsOnly, polymarketMarket, torontoDay } from "../../lib/format";
+import { calDate, fmtDate, fmtDay, fmtDayAt, fmtInt, fmtStamp, httpsOnly, plural, polymarketMarket, torontoDay } from "../../lib/format";
 import { closeSheet, useQuery } from "../../lib/router";
-import {
-  COLS,
-  Chevron,
-  FewNote,
-  FillCells,
-  MoreButton,
-  NewsList,
-  Panel,
-  PolymarketLink,
-  ms,
-  openPanel,
-  panelId,
-  plural,
-  useMinute,
-} from "./shared";
+import { useExit } from "../../lib/motion";
+import { COLS, MoreButton, NewsList, Panel, PolymarketLink, ms, openPanel, panelId, useMinute } from "./shared";
 import { CardWatch, WatchControl } from "./controls";
+import "./open-now.css";
 
 // "Open now": markets still open where a few people will know the answer
 // before the public, and this week's news shows them moving toward it
-// (watchlist/opennow.py → open.json, served by the API). The latest list's
-// cards (at most 3), in the closed cards' grid, each under the section's
-// indigo rule: Polymarket's question, the headline that put it on the list
-// as a quote (a dated card with no headline shows its date there instead:
-// when the answer comes out and why it is already decided), who knows
-// first, and at the foot "Details", "Polymarket ↗" (the market the question
-// names, in a new tab) and "Watch this market" (controls.tsx).
-// No checks, counts, prices, odds or red on them (red is the closed list's
-// "Potential case"). "Details" opens the rest in a panel of its own under
-// the row (shared.tsx); `?open=` holds which card is open across both
-// sections, so only one ever is.
+// (watchlist/opennow.py writes open.json, served by the API). The latest list's
+// cards (at most 3), in the closed cards' grid, each under an indigo rule:
+// Polymarket's question, the headline that put it on the list as a quote (a
+// dated card with no headline shows its date there instead: when the answer
+// comes out and why it is already decided), who knows first, and at the foot
+// Details, Polymarket (the market the question names, in a new tab) and Watch
+// (controls.tsx). No checks, counts, prices, odds or red on them (red is the
+// closed list's "Potential case"). Details opens the rest in a panel of its
+// own under the row (shared.tsx); `?open=` holds which card is open across
+// both sections, so only one ever is.
 
 /** A string's FNV-1a hash in base 36: a short, stable id from a story key. */
 function hash(s: string): string {
@@ -152,13 +141,14 @@ function Quote({ c, day }: { c: OpenCard; day: string }) {
   return (
     <a className="op-quote" href={url} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>
       {words}
+      <span className="visually-hidden"> (opens in a new tab)</span>
     </a>
   );
 }
 
 /**
  * The names in the kind's "who knows first" sentence: "If Lutnick goes, the
- * President, Lutnick and a few aides will know before the public does." →
+ * President, Lutnick and a few aides will know before the public does." gives
  * "the President, Lutnick and a few aides". Null when the sentence names
  * no one in that shape (the card then shows it whole).
  */
@@ -169,12 +159,14 @@ function knowers(s: string): string | null {
 
 const close = (k: string) => closeSheet(k, { open: null });
 
-function Card({ c, day, open }: { c: OpenCard; day: string; open: boolean }) {
+/** `enter`: the card's place in the row, when it fades up on arriving after the skeletons. */
+function Card({ c, day, open, enter }: { c: OpenCard; day: string; open: boolean; enter?: number }) {
   const k = openKey(c);
   const names = knowers(c.who_knows);
   return (
     <article
-      className="card cl-card op-card"
+      className={enter === undefined ? "card cl-card op-card" : "card cl-card op-card ro-enter"}
+      style={enter === undefined ? undefined : ({ "--ro-i": enter } as CSSProperties)}
       data-open={open || undefined}
       // while shut it opens from anywhere on it, unless the click ended a text selection
       onClick={() => !open && !window.getSelection()?.toString() && openPanel(k)}
@@ -191,11 +183,22 @@ function Card({ c, day, open }: { c: OpenCard; day: string; open: boolean }) {
         )}
       </p>
       <div className="cl-card-foot">
-        <MoreButton id={moreId(k)} open={open} panel={panelId(k)} onToggle={() => (open ? close(k) : openPanel(k))} />
+        <MoreButton id={moreId(k)} open={open} panel={panelId(k)} name={c.question} onToggle={() => (open ? close(k) : openPanel(k))} />
         <PolymarketLink href={marketUrl(c)} name={c.question} className="cl-card-pm" />
         <CardWatch card={c} />
       </div>
     </article>
+  );
+}
+
+/** A card and, while open or collapsing shut, its panel. */
+function Entry({ c, day, open, enter }: { c: OpenCard; day: string; open: boolean; enter?: number }) {
+  const { shown, closing } = useExit(open);
+  return (
+    <>
+      <Card c={c} day={day} open={open} enter={enter} />
+      {shown && <Details c={c} day={day} closing={closing} />}
+    </>
   );
 }
 
@@ -207,22 +210,22 @@ const norm = (q: string) => q.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
  * for the nearest date, the other dates; when its question is the card's,
  * which the panel's first line already says, only the other dates), why
  * this kind is watched, the other side if a headline denies the step; under
- * them since when it is listed, Polymarket and "Watch this market"
- * (controls.tsx) on a line of its own. On the right the recent news as a
- * plain list, folded when long, the card's headline always shown, and
- * whether the answer is reported out yet.
+ * them since when it is listed, Polymarket and Watch (controls.tsx) on a
+ * line of its own. On the right the recent news as a plain list, folded
+ * when long, the card's headline always shown, and when the news was last
+ * checked.
  */
-function Details({ c, day }: { c: OpenCard; day: string }) {
+function Details({ c, day, closing }: { c: OpenCard; day: string; closing: boolean }) {
   const k = openKey(c);
   const more = c.polymarket.other_dates;
   const same = norm(c.polymarket.question) === norm(c.question);
-  const done = c.timing.kind === "dated" ? "the answer is out" : "it has happened";
   return (
     <Panel
       id={panelId(k)}
       question={c.question}
       returnTo={moreId(k)}
       onClose={() => close(k)}
+      closing={closing}
       main={
         <>
           {same ? (
@@ -253,25 +256,21 @@ function Details({ c, day }: { c: OpenCard; day: string }) {
         </>
       }
       side={
-        <section className="wl-panel-sec" aria-labelledby={`op-news-${k}`}>
-          <h4 className="cl-h" id={`op-news-${k}`}>
-            Recent news
-          </h4>
-          {c.headlines.length ? (
-            <NewsList
-              id={`op-news-${k}-list`}
-              items={c.headlines}
-              mark={(h) => (h.on_card ? "On the card" : h.step ? "Step" : null)}
-              pin={(h) => !!h.on_card}
-            />
-          ) : (
-            <p className="cl-empty">None found.</p>
+        <section className="wl-panel-sec" aria-labelledby={c.headlines.length ? `op-news-${k}` : undefined}>
+          {c.headlines.length > 0 && (
+            <>
+              <h4 className="cl-h" id={`op-news-${k}`}>
+                Recent news
+              </h4>
+              <NewsList
+                id={`op-news-${k}-list`}
+                items={c.headlines}
+                mark={(h) => (h.on_card ? "On the card" : h.step ? "Step" : null)}
+                pin={(h) => !!h.on_card}
+              />
+            </>
           )}
-          {c.checked_at && (
-            <p className="op-checked">
-              No report yet that {done} (checked {fmtDayAt(c.checked_at)})
-            </p>
-          )}
+          {c.checked_at && <p className="op-checked">News checked {fmtDayAt(c.checked_at)}</p>}
         </section>
       }
       foot={
@@ -288,11 +287,11 @@ function Details({ c, day }: { c: OpenCard; day: string }) {
 function HowPicked({ data }: { data: OpenData }) {
   const r = data.rules;
   return (
-    <details className="cl-more cl-dayinfo">
-      <summary>
+    <Disclosure className="ro-details cl-more cl-dayinfo">
+      <Disclosure.Summary>
         How these were picked
-        <Chevron />
-      </summary>
+        <ChevronDownIcon size={16} className="cl-chev" />
+      </Disclosure.Summary>
       <p>
         Polymarket markets with at least ${fmtInt(r.min_volume)} traded whose answer a few people learn before the public
         (no games, prices, weather, elections, public counts, mention markets or scheduled releases). A market qualifies
@@ -303,39 +302,17 @@ function HowPicked({ data }: { data: OpenData }) {
         go to an answer decided in advance that comes out within {plural(r.dated_days, "day")}. A market leaves the list
         once its answer is public, which includes the game, film, show, album or book it is about coming out.
       </p>
-    </details>
+    </Disclosure>
   );
 }
 
-/** The ghost cards, the message in the middle: narrower screens keep it and the one after it. */
-const GHOSTS = ["prev", "msg", "next"] as const;
-
-/**
- * No list to show: three ghost cards in the open cards' shape (a question,
- * the headline row, the sentence), still and faint, the middle one saying
- * why. Nothing in them is data.
- */
-function Ghosts({ msg }: { msg: string }) {
+/** A card's shape while the list loads: its four rows at their usual heights, so nothing below moves when it lands. */
+function SkeletonCard() {
   return (
-    <div className="wl-ghosts">
-      {GHOSTS.map((pos) => (
-        <div key={pos} className="wl-ghost" data-pos={pos} aria-hidden={pos !== "msg" || undefined}>
-          {pos === "msg" ? (
-            <p className="wl-ghost-head wl-ghost-msg">{msg}</p>
-          ) : (
-            <span className="wl-ghost-head">
-              <span className="wl-bone" data-w="xs" />
-              <span className="wl-bone" data-w="l" />
-            </span>
-          )}
-          <span className="wl-ghost-line" aria-hidden>
-            <span className="wl-bone" data-w="xs" />
-            <span className="wl-bone" data-w="m" />
-          </span>
-          <span className="wl-ghost-who" aria-hidden>
-            <span className="wl-bone" data-w="l" />
-            <span className="wl-bone" data-w="s" />
-          </span>
+    <div className="card cl-card op-card op-skel" aria-hidden>
+      {(["title", "quote", "who", "foot"] as const).map((row) => (
+        <div key={row} className={`op-skel-${row}`}>
+          <SkeletonBox delay="short" height="100%" />
         </div>
       ))}
     </div>
@@ -343,16 +320,20 @@ function Ghosts({ msg }: { msg: string }) {
 }
 
 /**
- * The open section. `data`: undefined while loading, null when there is no
- * list yet (a quiet placeholder holds the place).
+ * The open section. `data`: undefined while loading (the header over three
+ * skeleton cards), null when there is no list; with no cards to show it
+ * renders nothing.
  */
 export function OpenNow({ data }: { data: OpenData | null | undefined }) {
   const query = useQuery();
   useMinute();
+  // cards that arrive after the skeletons fade up; a list already kept in the browser shows at once
+  const [waited] = useState(data === undefined);
   const day = data?.days[0];
   // 3 at most on screen, whatever a list holds (one published before the cap, or the copy this browser kept)
   const cards = day?.cards.slice(0, COLS) ?? [];
   const n = cards.length;
+  if (data !== undefined && (!day || n === 0)) return null;
   // the new cards among those shown (a list from before the cap counted its five places' new ones), as open_doc does
   const fresh = day ? Math.min(day.new_today, cards.filter((c) => c.label === "new").length) : 0;
   // missed today's run: the pipeline said so, or no run since yesterday's
@@ -360,24 +341,15 @@ export function OpenNow({ data }: { data: OpenData | null | undefined }) {
   const lastRun = data?.days.find((d) => d.status === "updated")?.run_at ?? day?.run_at;
   // "today" only while the list's day lasts in Toronto; after midnight it names its day ("3 new on Nov 13")
   const current = !!day && !stale && day.day === torontoDay();
-  const onItsDay = day && !stale && !current ? ` on ${onDay(day.day, day.day)}` : "";
-  const few = stale
-    ? `${n === 1 ? "Only 1 market qualifies" : `Only ${fmtInt(n)} markets qualify`}.`
-    : current
-      ? `${n === 1 ? "Only 1 market qualifies" : `Only ${fmtInt(n)} markets qualify`} today.`
-      : `${n === 1 ? "Only 1 market qualified" : `Only ${fmtInt(n)} markets qualified`}${onItsDay}.`;
-  const none = stale
-    ? "No market qualifies."
-    : `No market ${current ? "qualifies today" : `qualified${onItsDay}`}.`;
   return (
-    <section className="wl-open" aria-labelledby="wl-open-title">
+    <section className="wl-open section-head" aria-labelledby="wl-open-title" aria-busy={!day || undefined}>
       <header className="cl-top">
         <div className="cl-heading">
           <h2 className="wl-sec-title" id="wl-open-title">
-            <span className="wl-dot" aria-hidden />
+            <EyeIcon size={16} className="wl-sec-icon" />
             Open now
           </h2>
-          {day && (
+          {day ? (
             <ul className="meta-line label cl-meta tabular">
               <li>
                 <b>{fmtInt(n)}</b> {n === 1 ? "market" : "markets"}
@@ -389,39 +361,31 @@ export function OpenNow({ data }: { data: OpenData | null | undefined }) {
               )}
               <li>Updated {fmtStamp(stale ? (lastRun ?? day.run_at) : day.run_at)}</li>
             </ul>
+          ) : (
+            <div className="label cl-meta op-skel-meta" aria-hidden>
+              <SkeletonBox delay="short" height="100%" />
+            </div>
           )}
+          <p className="op-lede">Open markets with the potential for insider trading.</p>
         </div>
       </header>
 
-      {day && (
-        <p className="op-lede">Open markets with the potential for insider trading.</p>
-      )}
-
-      {data === null || (data && !day) ? (
-        <Ghosts msg="Open markets worth watching will appear here." />
-      ) : day && n === 0 ? (
-        <Ghosts msg={none} />
+      {day ? (
+        <div className="cl-cards" data-cards={n}>
+          {cards.map((c, i) => {
+            const open = query.open === openKey(c);
+            return <Entry key={c.id} c={c} day={day.day} open={open} enter={waited ? i : undefined} />;
+          })}
+        </div>
       ) : (
-        day && (
-          <div className="cl-cards">
-            {cards.map((c) => {
-              const open = query.open === openKey(c);
-              return (
-                <Fragment key={c.id}>
-                  <Card c={c} day={day.day} open={open} />
-                  {open && <Details c={c} day={day.day} />}
-                </Fragment>
-              );
-            })}
-            {/* a short row: its empty columns say why, the first in words */}
-            <FillCells n={n} why={few} />
-          </div>
-        )
+        <div className="cl-cards" data-cards={COLS}>
+          {Array.from({ length: COLS }, (_, i) => (
+            <SkeletonCard key={i} />
+          ))}
+        </div>
       )}
 
-      {data && day && n > 0 && n < COLS && <FewNote why={few} />}
-
-      {data && day && <HowPicked data={data} />}
+      {data && <HowPicked data={data} />}
     </section>
   );
 }

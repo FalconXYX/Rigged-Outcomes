@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { Tooltip } from "@primer/react";
 import type { MarketData, RubricDisplay, TradersData } from "../../types";
 import { DataTable, StatTile } from "../../components/ui";
 import { fmtInt, fmtPct, fmtUSD, smartQuotes } from "../../lib/format";
@@ -10,6 +11,7 @@ import {
   groupOf,
   restRowsByGroup,
   sameFocus,
+  type ChartCard,
   type Focus,
   type FocusSource,
   type Grouping,
@@ -18,10 +20,11 @@ import {
 import { andList, bandGrouping, countedQuestions, flaggedBands, hasSpectrum, orList, rangeText, spectrumData, spectrumGuide } from "./spectrum";
 import { useViewportHeight } from "../../lib/useSize";
 import { ZOOM_MOD, useEscape } from "./paint";
-import { GroupKey, scoreText } from "./ScoreCard";
-import { ScoreConstellation } from "./ScoreConstellation";
+import { GroupKey, PinCard, WalletTipBody, scoreText } from "./ScoreCard";
+import { Constellation } from "./Constellation";
 import { SpectrumStrip } from "./SpectrumStrip";
-import { ScoreTreemap } from "./ScoreTreemap";
+import { Treemap } from "./Treemap";
+import { TreemapCrumbs } from "./TradersView";
 import "./traders.css";
 import "./score.css";
 
@@ -36,7 +39,7 @@ export function ScoreView({ market }: { market: MarketData }) {
   const t = market.traders;
   if (!hasSpectrum(t)) return null;
   // Fresh view state (hidden bands, pins, zoom) per market.
-  return <ScoreBody key={market.name} title={market.title} data={t} />;
+  return <ScoreBody key={market.name} data={t} />;
 }
 
 /** The one chrome hue on this view: flagged keys and the pull-quote rule. */
@@ -48,13 +51,20 @@ const CHROME_H = 412;
 const CHART_MIN = 360;
 const CHART_MAX = 560;
 
-function ScoreBody({ title, data }: { title: string; data: TradersData & { rubric: RubricDisplay } }) {
+function ScoreBody({ data }: { data: TradersData & { rubric: RubricDisplay } }) {
   const rubric = data.rubric;
   const view = useMemo(() => spectrumData(data), [data]);
   const grouping = useMemo(() => bandGrouping(rubric, view.traders), [rubric, view]);
   const summary = useMemo(() => computeGroupSummary(view, grouping), [view, grouping]);
   const counts = useMemo(() => countByGroup(grouping), [grouping]);
   const guide = useMemo(() => spectrumGuide(rubric), [rubric]);
+  const card = useMemo<ChartCard>(
+    () => ({
+      TipBody: (p) => <WalletTipBody {...p} rubric={rubric} />,
+      PinCard: (p) => <PinCard {...p} rubric={rubric} />,
+    }),
+    [rubric],
+  );
   const words = useMemo(() => spectrumWords(rubric), [rubric]);
 
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
@@ -83,7 +93,7 @@ function ScoreBody({ title, data }: { title: string; data: TradersData & { rubri
     if (!pin) return;
     const onClick = (e: MouseEvent) => {
       const el = e.target instanceof Element ? e.target : null;
-      if (el?.closest(".tr-pin, .tr-svg, .tr-zoom")) return;
+      if (el?.closest(".tr-pin, .ro-pop, .tr-svg, .tr-zoom")) return;
       setPin(null);
     };
     document.addEventListener("click", onClick);
@@ -120,21 +130,20 @@ function ScoreBody({ title, data }: { title: string; data: TradersData & { rubri
   const zoomed = zoomCat ? tree.children.find((c) => c.category === zoomCat) : undefined;
   const zoomGroup = zoomCat ? grouping.byId.get(zoomCat) : undefined;
   const chartH = Math.round(Math.min(CHART_MAX, Math.max(CHART_MIN, viewportH - CHROME_H)));
-  const quoted = smartQuotes(title, { nested: true });
 
   return (
     <div className="traders">
       <div className="stat-strip">
-        <StatTile label="Total whale vol" value={fmtUSD(summary.totalVolume)} hint="Sum of every scored whale's position in this market" />
-        <StatTile label="Flagged vol" value={fmtUSD(summary.suspiciousVolume)} color={CRITICAL} hint={`Volume held by wallets rated ${words.flagged}`} />
+        <StatTile label="Whale volume" value={fmtUSD(summary.totalVolume)} hint="Sum of every scored whale's position in this market" />
+        <StatTile label="Flagged volume" value={fmtUSD(summary.suspiciousVolume)} color={CRITICAL} hint={`Volume held by wallets rated ${words.flagged}`} />
         <StatTile
           label={words.cut ? `Capital scored ${words.cut}` : "Flagged capital"}
           value={fmtPct(summary.pctSuspicious)}
           color={CRITICAL}
           emphasis
-          hint={`Share of whale capital held by wallets rated ${words.flagged} (flagged volume ÷ total whale volume)`}
+          hint={`Share of whale capital held by wallets rated ${words.flagged} (flagged volume ÷ whale volume)`}
         />
-        <StatTile label="Total whales" value={fmtInt(summary.totalWhales)} />
+        <StatTile label="Whales" value={fmtInt(summary.totalWhales)} />
         <StatTile
           label={words.cut ? `Scored ${words.cut}` : "Flagged accounts"}
           value={fmtInt(summary.flaggedAccounts)}
@@ -147,21 +156,21 @@ function ScoreBody({ title, data }: { title: string; data: TradersData & { rubri
         {summary.flaggedAccounts === 0 ? (
           <p className="tr-lead">
             {summary.totalWhales === 1 ? (
-              <>The only whale in “{quoted}” isn’t rated {words.flagged}.</>
+              <>The only whale here isn’t rated {words.flagged}.</>
             ) : (
               <>
-                None of the <span className="tabular">{fmtInt(summary.totalWhales)}</span> whales in “{quoted}” is rated {words.flagged}.
+                None of the <span className="tabular">{fmtInt(summary.totalWhales)}</span> whales here is rated {words.flagged}.
               </>
             )}
           </p>
         ) : summary.pctSuspicious < 10 ? (
           <p className="tr-lead">
             <span className="tabular">{fmtPct(summary.pctSuspicious)}</span> of whale capital (
-            <span className="tabular">{fmtUSD(summary.suspiciousVolume)}</span>) in “{quoted}” sits with wallets rated {words.flagged}.
+            <span className="tabular">{fmtUSD(summary.suspiciousVolume)}</span>) sits with wallets rated {words.flagged}.
           </p>
         ) : (
           <>
-            <p className="tr-lead">In “{quoted}”, a large share of the whale capital sits with flagged wallets.</p>
+            <p className="tr-lead">A large share of the whale capital sits with flagged wallets.</p>
             <p className="tr-callout rule-key" style={keyed(CRITICAL)}>
               <strong className="tabular">{fmtPct(summary.pctSuspicious)}</strong> of whale capital (
               <strong className="tabular">{fmtUSD(summary.suspiciousVolume)}</strong>) is held by{" "}
@@ -196,8 +205,7 @@ function ScoreBody({ title, data }: { title: string; data: TradersData & { rubri
             </p>
           </div>
           <p className="tr-card-desc">
-            Every whale on the <span className="tabular">{words.span}</span> scale, sized by position and coloured by band. The score weighs{" "}
-            {words.questions}.
+            Across is the score, <span className="tabular">{words.span}</span> · size is position · colour is {grouping.noun}
           </p>
         </header>
         <SpectrumStrip
@@ -225,16 +233,14 @@ function ScoreBody({ title, data }: { title: string; data: TradersData & { rubri
                 <span className="tr-hint-coarse">Pinch to zoom · tap to pin</span>
               </p>
             </div>
-            <p className="tr-card-desc">
-              Wallets orbit the market by {rubric.name.toLowerCase()} and are sized by position: the higher the score, the closer to the core.
-              Rings mark the band cut-offs.
-            </p>
+            <p className="tr-card-desc">Nearer the core scores higher · size is position · rings are {grouping.noun} cut-offs</p>
           </header>
-          <ScoreConstellation
+          <Constellation
             data={view}
             grouping={grouping}
             guide={guide}
             rubric={rubric}
+            card={card}
             hidden={hidden}
             focus={focus}
             onFocus={updateFocus}
@@ -254,23 +260,7 @@ function ScoreBody({ title, data }: { title: string; data: TradersData & { rubri
               <h2 id="tr-treemap-title">Capital by band</h2>
               {/* Zoomed into a band, the hint gives way to the breadcrumb back out. */}
               {zoomCat && zoomed && zoomGroup ? (
-                <div className="tr-crumbs-row">
-                  <nav className="tr-crumbs" aria-label="Treemap level">
-                    <button type="button" className="tr-crumb link" onClick={() => setZoomCat(null)}>
-                      All whales
-                    </button>
-                    <span className="tr-crumb-sep" aria-hidden>
-                      ›
-                    </span>
-                    <span className="tr-crumb current" aria-current="page">
-                      <GroupKey group={zoomGroup} />
-                      {zoomGroup.label}
-                    </span>
-                  </nav>
-                  <span className="tr-crumbs-meta tabular">
-                    {fmtUSD(zoomed.value)} · {fmtPct(zoomed.pctOfTotal)} of stake
-                  </span>
-                </div>
+                <TreemapCrumbs group={zoomGroup} value={zoomed.value} pct={zoomed.pctOfTotal} onBack={() => setZoomCat(null)} />
               ) : (
                 <p className="tr-hint">
                   <span className="tr-hint-fine">Click a {grouping.noun} to zoom · click a wallet to pin</span>
@@ -279,14 +269,15 @@ function ScoreBody({ title, data }: { title: string; data: TradersData & { rubri
               )}
             </div>
             <p className="tr-card-desc">
-              Tile area is position size: each band’s share of the whale stake, its {TOP_N} largest wallets named and the rest pooled.
+              Area is position · colour is {grouping.noun} · the top <span className="tabular">{TOP_N}</span> per {grouping.noun} named
             </p>
           </header>
-          <ScoreTreemap
+          <Treemap
             data={view}
             tree={tree}
             grouping={grouping}
             rubric={rubric}
+            card={card}
             focus={focus}
             onFocus={updateFocus}
             onLeave={leaveTreemap}
@@ -339,7 +330,7 @@ function spectrumWords(rubric: RubricDisplay) {
   };
 }
 
-/** Band toggles: hairline tags with the key dot, the band name and a count; hovering lights every chart. */
+/** Band toggles under their label: the key dot, the band name and a count; hovering lights every chart. */
 function BandLegend({
   grouping,
   counts,
@@ -355,32 +346,38 @@ function BandLegend({
 }) {
   const present = grouping.groups.filter((g) => (counts.get(g.id) ?? 0) > 0);
   return (
-    <ul className="legend tr-legend" aria-label="Bands (toggle to hide or show)">
-      {present.map((g) => {
-        const off = hidden.has(g.id);
-        return (
-          <li key={g.id}>
-            <button
-              type="button"
-              className={`legend-item keyed${off ? " off" : ""}`}
-              aria-pressed={!off}
-              onClick={() => {
-                onToggle(g.id);
-                onHover(off ? g.id : null);
-              }}
-              onPointerEnter={() => !off && onHover(g.id)}
-              onPointerLeave={() => onHover(null)}
-              onFocus={() => !off && onHover(g.id)}
-              onBlur={() => onHover(null)}
-              title={off ? `Show ${g.label}` : `Hide ${g.label}`}
-            >
-              <GroupKey group={g} />
-              {g.short}
-              <span className="tr-legend-count tabular">{fmtInt(counts.get(g.id) ?? 0)}</span>
-            </button>
-          </li>
-        );
-      })}
-    </ul>
+    <div className="tr-legend-group">
+      <span className="tr-legend-label" id="tr-legend-label">
+        Wallets per {grouping.noun}
+      </span>
+      <ul className="legend tr-legend" aria-labelledby="tr-legend-label">
+        {present.map((g) => {
+          const off = hidden.has(g.id);
+          return (
+            <li key={g.id}>
+              <Tooltip text={off ? `Show ${g.label}` : `Hide ${g.label}`} type="description">
+                <button
+                  type="button"
+                  className={`legend-item keyed${off ? " off" : ""}`}
+                  aria-pressed={!off}
+                  onClick={() => {
+                    onToggle(g.id);
+                    onHover(off ? g.id : null);
+                  }}
+                  onPointerEnter={() => !off && onHover(g.id)}
+                  onPointerLeave={() => onHover(null)}
+                  onFocus={() => !off && onHover(g.id)}
+                  onBlur={() => onHover(null)}
+                >
+                  <GroupKey group={g} />
+                  {g.short}
+                  <span className="tr-legend-count tabular">{fmtInt(counts.get(g.id) ?? 0)}</span>
+                </button>
+              </Tooltip>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }

@@ -1,0 +1,126 @@
+/* ── Events overlay: the timeline's markers and the form that adds one ── */
+
+/* Primer's Overlay caps itself at 100vh at (0,1,0); this keeps the box clear of the header and the keyboard. */
+.app .ro-overlay.tl-ev-overlay {
+  max-height: calc(100dvh - var(--ro-header-h) - var(--base-size-24));
+  overflow-y: auto;
+}
+
+/* Primer pins a box wider than the space left of its button flush to the window's edge; on phones it keeps the
+   page's 16 px gutter instead. Primer caps its width at the window less 32 px. */
+@media (max-width: 591.98px) {
+  .app .ro-overlay.tl-ev-overlay {
+    left: var(--base-size-16) !important;
+  }
+}
+
+.tl-ev-box {
+  display: grid;
+  gap: var(--base-size-12);
+  padding: var(--base-size-16);
+}
+
+.tl-ev-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--base-size-8);
+  min-width: 0;
+}
+
+.tl-ev-title {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  font: var(--text-title-shorthand-small);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tl-ev-form {
+  display: grid;
+  gap: var(--base-size-12);
+  min-width: 0;
+}
+
+@media (min-width: 544px) {
+  .tl-ev-form {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+
+/* label over field, as Primer's FormControl spaces them */
+.tl-ev-field {
+  display: grid;
+  gap: var(--base-size-4);
+  min-width: 0;
+}
+
+.tl-ev-field-label {
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.tl-ev-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--base-size-8);
+}
+
+/* where the bot check shows if Cloudflare asks for a click (empty otherwise) */
+.tl-ev-box .ts-slot:empty {
+  display: none;
+}
+
+.tl-ev-list {
+  display: grid;
+  margin: 0;
+  padding: var(--base-size-8) 0 0;
+  border-top: var(--borderWidth-thin) solid var(--borderColor-muted);
+  list-style: none;
+}
+
+/* the inline padding gives the highlight flash room around the text, which stays on the box's edge */
+.tl-ev-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--base-size-12);
+  min-height: var(--control-small-size);
+  margin-inline: var(--base-size-negative-8);
+  padding-inline: var(--base-size-8);
+  border-radius: var(--borderRadius-medium);
+  font-size: var(--text-body-size-medium);
+}
+
+.tl-ev-row.is-closing {
+  min-height: 0;
+}
+
+.tl-ev-time,
+.tl-ev-from {
+  font-size: var(--text-body-size-small);
+  color: var(--fgColor-muted);
+}
+
+/* level with the word "Remove" inside its button */
+.tl-ev-from {
+  padding-inline: var(--control-small-paddingInline-condensed);
+}
+
+.tl-ev-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tl-ev-row .ro-inline-error {
+  grid-column: 1 / -1;
+  margin-block-end: var(--base-size-4);
+}
+
+/* the invisible button's text lines up with the fields' left edge */
+.tl-ev-replay {
+  margin-inline-start: var(--base-size-negative-8);
+}

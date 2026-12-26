@@ -2,8 +2,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as
 import * as d3 from "d3";
 import type { TimelineData } from "../../types";
 import { timeTickFormat, toDate } from "../../lib/format";
-import { FONT_SANS } from "../../components/ui";
-import { HOUR, areaPath, clampDomain, linePath, timeTicks, type Domain } from "./model";
+import { HOUR, areaPath, chartFont, clampDomain, linePath, timeTicks, type Domain } from "./model";
 
 export const OVERVIEW_H = 44;
 const AXIS_H = 20;
@@ -20,7 +19,7 @@ type Mode = "move" | "w" | "e" | "new";
  * window to pan, its edges to resize, elsewhere to draw a new window; a click
  * recentres the window there.
  *
- * Pointer events (not d3-brush) so the strip keeps `touch-action: pan-y`:
+ * Pointer events (not d3-brush) so the strip keeps `touch-action: pan-y pinch-zoom`:
  * vertical swipes scroll the page, horizontal drags brush.
  */
 export function Overview({
@@ -65,7 +64,7 @@ export function Overview({
       .call(
         d3
           .axisBottom(s)
-          .tickValues(timeTicks(s, width, `500 10.5px ${FONT_SANS}`, 120))
+          .tickValues(timeTicks(s, width, chartFont(500), 120))
           .tickSize(0)
           .tickPadding(6)
           .tickFormat((d) => timeTickFormat(d as Date)),
@@ -167,8 +166,7 @@ export function Overview({
         ref={svgRef}
         width={width}
         height={H + AXIS_H}
-        role="group"
-        aria-label="Overview of the full time span. Drag the window to change the visible range."
+        aria-hidden="true"
       >
         <defs>
           <clipPath id={clipId}>

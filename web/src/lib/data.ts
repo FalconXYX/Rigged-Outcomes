@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { ClosedData, MarketData, MarketIndex, MarketIndexEntry, OpenData } from "../types";
 import { API_BASE, readKey, writeKey } from "./api";
+import { trackLoad } from "./progress";
 
 // Where the site's data comes from (docs/BACKEND.md). Every market, the 7 original ones and those added with
 // "Add to main page" (the index and each market's page), and the Watchlist's two lists, the Worker serves from
@@ -146,6 +147,8 @@ function first<T>(key: Key): Promise<T> {
     });
     p.catch(() => cache.delete(key));
     cache.set(key, p);
+    // A visitor waits on a first read, except the index's while its kept copy shows.
+    if (key !== "index" || !(LIVE && keptIndexAtStart())) trackLoad(p);
   }
   return p;
 }
@@ -183,28 +186,31 @@ export const loadOpen = (): Promise<OpenData | null> => first<OpenData | null>("
 export type Async<T> =
   | { status: "loading"; data?: undefined; error?: undefined }
   | { status: "ready"; data: T; error?: undefined }
-  | { status: "error"; data?: undefined; error: Error };
+  | { status: "error"; data?: undefined; error: Error; retry: () => void };
 
-/** Load a promise-returning resource keyed by `key`; re-runs when key changes. */
+/** Load a promise-returning resource keyed by `key`; re-runs when key changes, or on `retry` after an error. */
 export function useAsync<T>(fn: () => Promise<T>, key: string): Async<T> {
-  const [state, setState] = useState<{ key: string; value: Async<T> }>({
-    key,
+  const [attempt, setAttempt] = useState(0);
+  const run = `${attempt}:${key}`;
+  const [state, setState] = useState<{ run: string; value: Async<T> }>({
+    run,
     value: { status: "loading" },
   });
 
   useEffect(() => {
     let live = true;
+    const retry = () => setAttempt((n) => n + 1);
     fn().then(
-      (data) => live && setState({ key, value: { status: "ready", data } }),
-      (error: Error) => live && setState({ key, value: { status: "error", error } }),
+      (data) => live && setState({ run, value: { status: "ready", data } }),
+      (error: Error) => live && setState({ run, value: { status: "error", error, retry } }),
     );
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [run]);
 
-  return state.key === key ? state.value : { status: "loading" };
+  return state.run === run ? state.value : { status: "loading" };
 }
 
 /* ── The files the backend republishes ────────────────────────────────── */

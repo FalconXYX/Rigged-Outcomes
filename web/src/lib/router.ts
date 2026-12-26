@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
+import { viewTransition } from "./motion";
 
 // Hash routing: GitHub Pages has no SPA fallback, so routes live after `#`.
 //   #/                     home
@@ -60,19 +62,58 @@ export function parseRoute(path: string): Route {
 // Forward over a pushed entry arrive as popstate.
 const ROUTE_EVENT = "rigged:routechange";
 
+/** What a route shows (page, market, view), without its query: a change of it cross-fades. */
+function pathKey(path: string) {
+  const r = parseRoute(path);
+  return r.page === "market" ? `m/${r.name}/${r.view}` : r.page === "notfound" ? `404${path.split("?")[0]}` : r.page;
+}
+
+// The hash every render reads: it changes only in notifyAll, so no render shows a new path outside its transition.
+let shown = typeof window === "undefined" ? "/" : currentPath();
+// The last hash acted on: Back fires popstate, then hashchange, and the second must not start another transition.
+let latest = shown;
+let transition: ViewTransition | null = null;
+const subs = new Set<() => void>();
+
+function notifyAll() {
+  shown = latest = currentPath();
+  subs.forEach((f) => f());
+}
+
+function onLocation(e: Event) {
+  const next = currentPath();
+  if (next === latest) return;
+  latest = next;
+  if (e.type === ROUTE_EVENT || pathKey(next) === pathKey(shown)) {
+    notifyAll();
+    return;
+  }
+  const root = document.documentElement;
+  root.classList.add("ro-route");
+  const vt = viewTransition(() => flushSync(notifyAll));
+  transition = vt;
+  const settle = () => {
+    if (transition === vt) root.classList.remove("ro-route");
+  };
+  if (vt) vt.finished.then(settle, settle);
+  else settle();
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("hashchange", onLocation);
+  window.addEventListener("popstate", onLocation);
+  window.addEventListener(ROUTE_EVENT, onLocation);
+}
+
 function subscribe(cb: () => void) {
-  window.addEventListener("hashchange", cb);
-  window.addEventListener("popstate", cb);
-  window.addEventListener(ROUTE_EVENT, cb);
+  subs.add(cb);
   return () => {
-    window.removeEventListener("hashchange", cb);
-    window.removeEventListener("popstate", cb);
-    window.removeEventListener(ROUTE_EVENT, cb);
+    subs.delete(cb);
   };
 }
 
 export function useRoute(): Route {
-  const path = useSyncExternalStore(subscribe, currentPath, () => "/");
+  const path = useSyncExternalStore(subscribe, () => shown, () => "/");
   return parseRoute(path);
 }
 

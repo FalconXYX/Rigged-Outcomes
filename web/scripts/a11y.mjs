@@ -51,9 +51,9 @@ const states = (market) => [
       await p.waitForTimeout(500);
     },
   },
-  { name: "market, Timeline", go: (p) => open(p, market, ".view-tab") },
-  { name: "market, Flagged traders", go: (p) => open(p, `${market}/traders`, ".view-tab") },
-  { name: "market, Insider score", go: (p) => open(p, `${market}/score`, ".view-tab") },
+  { name: "market, Timeline", go: (p) => open(p, market, 'nav[aria-label="Market views"]') },
+  { name: "market, Flagged traders", go: (p) => open(p, `${market}/traders`, 'nav[aria-label="Market views"]') },
+  { name: "market, Insider score", go: (p) => open(p, `${market}/score`, 'nav[aria-label="Market views"]') },
   { name: "watchlist", go: (p) => open(p, "/watchlist", "h1") },
   {
     name: "watchlist, Details open",

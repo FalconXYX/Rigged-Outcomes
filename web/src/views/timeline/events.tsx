@@ -11,11 +11,16 @@
 // in this browser, then sent once the API takes it (when the page asks again,
 // every half minute while one waits, or when the browser is back online). With
 // no API in the build the editor keeps markers in this browser.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { AnchoredOverlay, Button, IconButton, SkeletonBox, TextInput, Tooltip } from "@primer/react";
+import { XIcon } from "@primer/octicons-react";
+import { InlineError } from "../../components/ui";
+import { duration, useDelayed, useExit } from "../../lib/motion";
 import type { AddedEvent, MarketData, MarketEvent } from "../../types";
 import { dayAfter, fmtT, torontoDay } from "../../lib/format";
 import { OFFLINE, WORDS, apiConfigured, apiGet, apiSend, dropUndo, localMarkers, saveUndo, setLocalMarkers, undoOf, type Marker } from "../../lib/api";
 import { byTime, merged, unsent, type Waiting } from "../../lib/retry";
+import "./events.css";
 
 const MAX_LABEL = 40;
 
@@ -122,8 +127,12 @@ export function useAddedEvents(name: string): AddedEvents {
     const load = async () => {
       asked = Date.now();
       const r = await apiGet<MarkersReply>(`/api/markers?market=${encodeURIComponent(name)}`);
-      // no answer (or not listed): what shows stays, and the next ask tries again
-      if (!live || !r || r.listed !== true || !Array.isArray(r.markers)) return;
+      // no answer: the button shows with the kept markers; not listed: what shows stays. The next ask tries again
+      if (!r) {
+        if (live) show();
+        return;
+      }
+      if (!live || r.listed !== true || !Array.isArray(r.markers)) return;
       show({ events: r.markers.map(fromMarker).sort(byTime) });
       if (!sending && waiting(name).length) {
         sending = true;
@@ -228,6 +237,37 @@ const fromInput = (v: string) => {
 /** The tag on a row: where the marker came from. */
 const FROM: Record<AddedEvent["source"], string> = { manual: "added", ai: "AI" };
 
+type Row = { key: string; t: number; label: string; from: string; id: string | null; closing?: boolean };
+
+const sameAs = (r: { t: number; label: string }) => `${r.t}|${r.label}`;
+
+/**
+ * The rows on screen: `rows`, plus the ones that just left, kept (closing) until they finish collapsing. A row
+ * replaced by its confirmed copy (same time and label, a new id) doesn't collapse.
+ */
+function settleRows(prev: Row[], rows: Row[]): Row[] {
+  const keys = new Set(rows.map((r) => r.key));
+  const here = new Set(rows.map(sameAs));
+  const gone = prev.filter((r) => !keys.has(r.key) && (r.closing || !here.has(sameAs(r)))).map((r) => ({ ...r, closing: true }));
+  return gone.length ? [...rows, ...gone].sort((a, b) => a.t - b.t) : rows;
+}
+
+function RemoveButton({ label, busy, errorId, onRemove }: { label: string; busy: boolean; errorId?: string; onRemove: (b: HTMLButtonElement) => void }) {
+  return (
+    <Button
+      variant="invisible"
+      size="small"
+      className="tl-ev-remove"
+      loading={useDelayed(busy)}
+      aria-label={`Remove “${label}”`}
+      aria-describedby={errorId}
+      onClick={(e) => onRemove(e.currentTarget)}
+    >
+      Remove
+    </Button>
+  );
+}
+
 /**
  * The editor: the market's markers (the ones from markets.json, "original",
  * can't be removed here; a visitor's own, for 24 hours, can) and a form to
@@ -247,171 +287,227 @@ export function EventsEditor({
   playhead: () => number;
 }) {
   const [open, setOpen] = useState(false);
+  const [outside, setOutside] = useState(false);
+  const { shown, closing } = useExit(open);
   const [label, setLabel] = useState("");
   const [when, setWhen] = useState("");
-  const [busy, setBusy] = useState(false);
+  /** the marker being sent (its time and label), or null */
+  const [sending, setSending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const root = useRef<HTMLDivElement>(null);
+  /** the confirmed marker that flashes */
+  const [flash, setFlash] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set());
+  const [rowErrors, setRowErrors] = useState<Readonly<Record<string, string>>>({});
+  const anchor = useRef<HTMLButtonElement>(null);
   const labelInput = useRef<HTMLInputElement>(null);
-  const toggle = useRef<HTMLButtonElement>(null);
   const slot = useRef<HTMLSpanElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLUListElement>(null);
 
   const rows = useMemo(
     () =>
       [
-        ...fixed.map((e) => ({ key: `f${e.t}${e.label}`, t: e.t, label: e.label, from: "original", id: null as string | null })),
-        ...api.events.map((e) => ({ key: e.id, t: e.t, label: e.label, from: FROM[e.source], id: e.id })),
+        ...fixed.map((e): Row => ({ key: `f${e.t}${e.label}`, t: e.t, label: e.label, from: "original", id: null })),
+        ...api.events.map((e): Row => ({ key: e.id, t: e.t, label: e.label, from: FROM[e.source], id: e.id })),
       ].sort((a, b) => a.t - b.t),
     [fixed, api.events],
   );
 
-  const clamp = (t: number) => Math.min(bounds[1], Math.max(bounds[0], t));
-  const show = () => {
-    setWhen(toInput(clamp(playhead())));
-    setError(null);
-    setOpen(true);
-  };
-
-  // the panel hangs from the button's right edge; on a phone the button sits left of the screen's edge,
-  // so the panel is nudged back inside the page's 16px margins
-  useLayoutEffect(() => {
-    const el = panel.current;
-    if (!open || !el) return;
-    el.style.transform = "";
-    const r = el.getBoundingClientRect();
-    const shift = r.left < 16 ? 16 - r.left : r.right > window.innerWidth - 16 ? window.innerWidth - 16 - r.right : 0;
-    if (shift) el.style.transform = `translateX(${Math.round(shift)}px)`;
-  }, [open]);
+  // Rows that leave stay through their collapse; settled during render, so no frame drops them early.
+  const [onScreen, setOnScreen] = useState(rows);
+  const [seen, setSeen] = useState("");
+  const keys = rows.map((r) => r.key).join("\n");
+  if (keys !== seen) {
+    setSeen(keys);
+    setOnScreen(settleRows(onScreen, rows));
+  }
+  const collapsing = onScreen.some((r) => r.closing);
+  useEffect(() => {
+    if (!collapsing) return;
+    const timer = window.setTimeout(() => setOnScreen((s) => s.filter((r) => !r.closing)), duration("--ro-duration-close"));
+    return () => window.clearTimeout(timer);
+  }, [collapsing, onScreen]);
 
   useEffect(() => {
-    if (!open) return;
-    labelInput.current?.focus();
-    const away = (e: PointerEvent) => {
-      if (root.current && !root.current.contains(e.target as Node)) setOpen(false);
-    };
-    window.addEventListener("pointerdown", away);
-    return () => window.removeEventListener("pointerdown", away);
-  }, [open]);
+    if (!flash) return;
+    const timer = window.setTimeout(() => setFlash(null), duration("--ro-duration-highlight"));
+    return () => window.clearTimeout(timer);
+  }, [flash]);
 
-  const run = async (job: () => Promise<string | null>) => {
-    setBusy(true);
-    setError(null);
-    const err = await job();
-    setBusy(false);
-    setError(err);
-    return !err;
+  const clamp = (t: number) => Math.min(bounds[1], Math.max(bounds[0], t));
+  const close = (gesture: string) => {
+    if (!open) return; // already fading out
+    setOutside(gesture === "click-outside"); // focus stays where the visitor clicked
+    setOpen(false);
   };
+
+  const clean = label.trim().replace(/\s+/g, " ");
+  const valid = clean !== "" && fromInput(when) != null;
 
   const add = async (e: FormEvent) => {
     e.preventDefault();
     const t = fromInput(when);
-    const text = label.trim().replace(/\s+/g, " ");
-    if (!text || t == null || busy) return;
+    if (sending || !clean || t == null) return; // one request per marker
     if (t < bounds[0] || t > bounds[1]) {
       setError(WORDS.bad_time);
       return;
     }
-    if (await run(() => api.add(t, text, slot.current))) setLabel("");
+    const mine = sameAs({ t, label: clean });
+    setSending(mine);
+    setError(null);
+    const err = await api.add(t, clean, slot.current);
+    setSending(null);
+    if (err) {
+      setError(err);
+      return;
+    }
+    setLabel("");
+    setFlash(mine);
+    labelInput.current?.focus();
   };
 
+  const remove = async (r: Row, button: HTMLButtonElement) => {
+    if (!r.id || removing.has(r.key)) return;
+    setRemoving((s) => new Set(s).add(r.key));
+    setRowErrors(({ [r.key]: _, ...rest }) => rest);
+    const err = await api.remove(r.id);
+    setRemoving((s) => {
+      const next = new Set(s);
+      next.delete(r.key);
+      return next;
+    });
+    if (err) {
+      setRowErrors((m) => ({ ...m, [r.key]: err }));
+      return;
+    }
+    const focused = document.activeElement;
+    if (focused !== button && focused !== document.body) return;
+    const all = [...(list.current?.querySelectorAll<HTMLButtonElement>("button.tl-ev-remove") ?? [])];
+    const next = all.slice(all.indexOf(button) + 1).find((b) => !b.closest(".is-closing"));
+    (next ?? labelInput.current)?.focus();
+  };
+
+  const pending = useDelayed(sending != null);
+  if (api.status === "loading") return <SkeletonBox width="var(--base-size-80)" height="var(--base-size-24)" />;
+
   return (
-    <div
-      className="tl-ev"
-      ref={root}
-      onKeyDown={(e) => {
-        e.stopPropagation(); // typing here is not a replay shortcut
-        if (e.key === "Escape" && open) {
-          setOpen(false);
-          toggle.current?.focus(); // the panel's focus would otherwise drop to the page
-        }
+    <AnchoredOverlay
+      open={shown}
+      onOpen={() => {
+        setWhen(toInput(clamp(playhead())));
+        setError(null);
+        setOutside(false);
+        setOpen(true);
+      }}
+      onClose={close}
+      anchorRef={anchor}
+      renderAnchor={(props) => (
+        <Tooltip text="Add a marker: what happened, and when (ET)" type="description" direction="n">
+          <Button {...props} ref={anchor} aria-haspopup="dialog" size="small" count={rows.length > 0 ? rows.length : undefined}>
+            Events
+          </Button>
+        </Tooltip>
+      )}
+      align="end"
+      width="large"
+      className={closing ? "ro-overlay tl-ev-overlay is-closing" : "ro-overlay tl-ev-overlay"}
+      focusTrapSettings={closing ? { disabled: true } : { initialFocusRef: labelInput }}
+      focusZoneSettings={{ disabled: true }}
+      overlayProps={{
+        role: "dialog",
+        "aria-label": "Timeline events",
+        initialFocusRef: labelInput,
+        preventFocusOnClose: outside,
       }}
     >
-      <button
-        type="button"
-        ref={toggle}
-        className={`btn btn-ghost btn-sm tl-ev-toggle${open ? " on" : ""}`}
-        onClick={() => (open ? setOpen(false) : show())}
-        aria-expanded={open}
-        title="Add a marker to this timeline: what happened, and when (ET)"
-      >
-        Events
-        {rows.length > 0 && <span className="tl-ev-count tabular">{rows.length}</span>}
-      </button>
+      <div className="tl-ev-box">
+        <div className="tl-ev-head">
+          <h2 className="tl-ev-title">Events</h2>
+          <IconButton icon={XIcon} variant="invisible" size="small" aria-label="Close" onClick={() => close("close")} />
+        </div>
 
-      {open && (
-        <div className="tl-ev-panel" ref={panel} role="dialog" aria-label="Timeline events">
-          <p className="label">Events on this timeline</p>
-          {rows.length > 0 ? (
-            <ul className="tl-ev-list">
-              {rows.map((r) => (
-                <li key={r.key}>
+        {/* noValidate: a time outside the market's span gets this page's words, not the browser's bubble */}
+        <form className="tl-ev-form" onSubmit={add} noValidate>
+          <div className="tl-ev-field">
+            <label className="tl-ev-field-label" htmlFor="tl-ev-label">
+              What happened
+            </label>
+            <TextInput
+              id="tl-ev-label"
+              ref={labelInput}
+              block
+              className="ro-field"
+              type="text"
+              enterKeyHint="done"
+              autoComplete="off"
+              maxLength={MAX_LABEL}
+              placeholder="e.g. Strikes reported"
+              value={label}
+              aria-describedby={error ? "tl-ev-error" : undefined}
+              onChange={(e) => {
+                setLabel(e.target.value);
+                setError(null);
+              }}
+            />
+          </div>
+          <div className="tl-ev-field">
+            <label className="tl-ev-field-label" htmlFor="tl-ev-when">
+              When (ET)
+            </label>
+            <TextInput
+              id="tl-ev-when"
+              block
+              className="ro-field"
+              type="datetime-local"
+              enterKeyHint="done"
+              autoComplete="off"
+              min={toInput(bounds[0])}
+              max={toInput(bounds[1])}
+              value={when}
+              aria-describedby={error ? "tl-ev-error" : undefined}
+              onChange={(e) => {
+                setWhen(e.target.value);
+                setError(null);
+              }}
+            />
+          </div>
+          <div className="tl-ev-actions">
+            <Button variant="invisible" size="small" className="tl-ev-replay" onClick={() => setWhen(toInput(clamp(playhead())))}>
+              Use replay time
+            </Button>
+            <Button type="submit" variant="primary" size="small" loading={pending} disabled={!valid}>
+              Add marker
+            </Button>
+          </div>
+        </form>
+
+        <span className="ts-slot" ref={slot} />
+        {error && <InlineError id="tl-ev-error">{error}</InlineError>}
+
+        {onScreen.length > 0 && (
+          <ul className="tl-ev-list" ref={list} aria-label="Markers on this timeline">
+            {onScreen.map((r) => {
+              const err = r.closing ? undefined : rowErrors[r.key];
+              // the marker being sent isn't removable until the API has it
+              const own = r.id != null && api.canRemove(r.id) && sending !== sameAs(r);
+              const cls = r.closing ? "tl-ev-row ro-expand is-closing" : r.id && flash === sameAs(r) ? "tl-ev-row ro-flash" : "tl-ev-row";
+              return (
+                <li key={r.key} className={cls} inert={r.closing}>
                   <span className="tl-ev-time tabular">{fmtT(r.t)}</span>
                   <span className="tl-ev-label" title={r.label}>
                     {r.label}
                   </span>
-                  {r.id && api.canRemove(r.id) ? (
-                    <button
-                      type="button"
-                      className="tl-ev-remove"
-                      disabled={busy}
-                      onClick={() => run(() => api.remove(r.id!))}
-                      aria-label={`Remove “${r.label}”`}
-                    >
-                      Remove
-                    </button>
+                  {own ? (
+                    <RemoveButton label={r.label} busy={removing.has(r.key)} errorId={err ? `tl-ev-err-${r.key}` : undefined} onRemove={(b) => void remove(r, b)} />
                   ) : (
                     <span className="tl-ev-from">{r.from}</span>
                   )}
+                  {err && <InlineError id={`tl-ev-err-${r.key}`}>{err}</InlineError>}
                 </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="tl-ev-empty">None yet.</p>
-          )}
-
-          {/* noValidate: a time outside the market's span gets this page's words, not the browser's bubble */}
-          <form className="tl-ev-form" onSubmit={add} noValidate>
-            <fieldset className="tl-ev-fields">
-              <label>
-                <span className="label">What happened</span>
-                <input
-                  ref={labelInput}
-                  value={label}
-                  maxLength={MAX_LABEL}
-                  onChange={(e) => setLabel(e.target.value)}
-                  placeholder="e.g. Strikes reported"
-                />
-              </label>
-              <label>
-                <span className="label">When (ET)</span>
-                <input
-                  type="datetime-local"
-                  value={when}
-                  min={toInput(bounds[0])}
-                  max={toInput(bounds[1])}
-                  onChange={(e) => setWhen(e.target.value)}
-                />
-              </label>
-              <div className="tl-ev-actions">
-                <button type="button" className="tl-ev-link" onClick={() => setWhen(toInput(clamp(playhead())))}>
-                  Use the replay time
-                </button>
-                <button type="submit" className="btn btn-solid btn-sm" disabled={busy || !label.trim() || !fromInput(when)}>
-                  {busy ? "Adding…" : "Add marker"}
-                </button>
-              </div>
-            </fieldset>
-          </form>
-          <span className="ts-slot" ref={slot} />
-          {error && (
-            <p className="tl-ev-error" role="alert">
-              {error}
-            </p>
-          )}
-          <p className="tl-ev-note">Markers you add are shown to everyone. You can remove yours for 24 hours.</p>
-        </div>
-      )}
-    </div>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </AnchoredOverlay>
   );
 }

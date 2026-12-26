@@ -1,0 +1,93 @@
+/*
+ * The one theme override: Primer's look in the site's ink and indigo, set in Montserrat. Every colour, font
+ * and radius that differs from Primer lives here, and no other file declares a value that differs by theme.
+ * :root plus Primer's own attribute pair is (0,3,0), above Primer's (0,2,0) theme blocks in any load order.
+ */
+
+:root {
+  --fontStack-sansSerif: "Montserrat Variable", Montserrat, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+  --fontStack-sansSerifDisplay: var(--fontStack-sansSerif);
+  --fontStack-system: var(--fontStack-sansSerif);
+}
+
+:root[data-color-mode="light"][data-light-theme="light"] {
+  color-scheme: light;
+
+  /* brand palette (contrast on white: indigo 6.15:1; steel carries white tile labels at 4.55:1) */
+  --brand-indigo: #505da0;
+  --brand-indigo-fill: #505da0;
+  --brand-red: #cf203e;
+  --brand-teal: #0d9488;
+  --brand-orange: #e8730c;
+  --brand-violet: #7c5cd6;
+  --brand-steel: #68778d;
+  --brand-slate: #64748b;
+  --ro-crowd-stop-top: 0.3;
+  --ro-crowd-stop-bottom: 0.06;
+
+  /* accent: links, focus, selection, checked controls, current nav and tab */
+  --fgColor-accent: var(--brand-indigo);
+  --bgColor-accent-emphasis: var(--brand-indigo-fill);
+  --bgColor-accent-muted: #eef0fa;
+  --borderColor-accent-emphasis: var(--brand-indigo-fill);
+  --borderColor-accent-muted: #505da066;
+  --focus-outline-color: var(--brand-indigo);
+  --control-checked-bgColor-hover: #46529a;
+  --control-checked-bgColor-active: #3d4888;
+  --selection-bgColor: #505da033;
+  --underlineNav-borderColor-active: var(--brand-indigo);
+
+  /* primary button in ink (white text 14.6:1) */
+  --button-primary-bgColor-rest: #25292e;
+  --button-primary-bgColor-hover: #32383f;
+  --button-primary-bgColor-active: #1f2328;
+  --button-primary-bgColor-disabled: #818b98;
+  --button-primary-borderColor-disabled: #818b98;
+  --button-primary-fgColor-rest: #ffffff;
+  --button-primary-iconColor-rest: #ffffffcc;
+  --button-primary-fgColor-disabled: #ffffffcc;
+  --button-primary-shadow-selected: inset 0 1px 0 0 #0104094d;
+  --buttonCounter-primary-bgColor-rest: #ffffff33;
+  --button-default-borderColor-hover: #818b98;
+}
+
+:root[data-color-mode="dark"][data-dark-theme="dark"] {
+  color-scheme: dark;
+
+  /* brand palette (contrast on #0d1117: indigo 5.68:1; the fill takes white text at 5.35:1) */
+  --brand-indigo: #7b86de;
+  --brand-indigo-fill: #5763bd;
+  --brand-red: #ec4a64;
+  --brand-teal: #1a9e90;
+  --brand-orange: #d07f0a;
+  --brand-violet: #8a78e6;
+  --brand-steel: #94a0b2;
+  --brand-slate: #8d9bb0;
+  --ro-crowd-stop-top: 0.42;
+  --ro-crowd-stop-bottom: 0.08;
+
+  /* accent */
+  --fgColor-accent: var(--brand-indigo);
+  --bgColor-accent-emphasis: var(--brand-indigo-fill);
+  --bgColor-accent-muted: #7b86de1f;
+  --borderColor-accent-emphasis: var(--brand-indigo-fill);
+  --borderColor-accent-muted: #7b86de66;
+  --focus-outline-color: var(--brand-indigo);
+  --control-checked-bgColor-hover: #5a66c2;
+  --control-checked-bgColor-active: #5e6ac8;
+  --selection-bgColor: #5763bdb3;
+  --underlineNav-borderColor-active: var(--brand-indigo);
+
+  /* primary button in near-white ink (#0d1117 text 17.4:1) */
+  --button-primary-bgColor-rest: #f0f6fc;
+  --button-primary-bgColor-hover: #d1d9e0;
+  --button-primary-bgColor-active: #b7bdc8;
+  --button-primary-bgColor-disabled: #3d444d;
+  --button-primary-borderColor-disabled: #3d444d;
+  --button-primary-fgColor-rest: #0d1117;
+  --button-primary-iconColor-rest: #0d1117cc;
+  --button-primary-fgColor-disabled: #f0f6fc66;
+  --button-primary-shadow-selected: 0 0 0 0 #00000000;
+  --buttonCounter-primary-bgColor-rest: #0d111733;
+  --button-default-borderColor-hover: #656c76;
+}

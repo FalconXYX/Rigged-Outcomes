@@ -1,14 +1,16 @@
-import { useMemo, type CSSProperties } from "react";
+import { useMemo } from "react";
 import * as d3 from "d3";
 import type { MarketIndexEntry } from "../../types";
-import { fmtDay, timeTickFormat, toDate } from "../../lib/format";
+import { fmtDay, plural, timeTickFormat, toDate } from "../../lib/format";
+import { cssVar } from "../../lib/motion";
 import { useSize } from "../../lib/useSize";
+import { font, textWidth, useFontVersion } from "../traders/paint";
 
 /*
  * Thumbnail of the Timeline view's whale chart for a home-page card: crowd
  * volume as a wash along the bottom, the odds line over the full height, whale
  * positions as dots, events as dashed hairlines. Display only — no axes, no
- * hover; the card itself links to the full chart. Entrance motion lives in
+ * hover; the card itself links to the full chart. The first-view draw lives in
  * preview.css, driven by the card's data-phase (useReveal).
  */
 
@@ -19,6 +21,11 @@ const PAD_BOTTOM = 22; // time labels
 const PAD_X = 14;
 /** Crowd volume keeps to the bottom share of the plot. */
 const CROWD_SHARE = 0.36;
+/** Clear space between neighbouring time labels. */
+const TICK_GAP = 4;
+/** Under two days the ends carry their time too, so a midnight tick can't repeat an end's date. */
+const SHORT_SPAN = 48 * 3600;
+const fmtDayTime = d3.utcFormat("%b %-d, %H:%M");
 
 type Pt = [number, number];
 
@@ -28,7 +35,7 @@ interface Geometry {
   crowdArea: string;
   crowdEdge: string;
   odds: string;
-  dots: { x: number; y: number; r: number; hi: boolean; delay: number }[];
+  dots: { x: number; y: number; r: number; hi: boolean }[];
   ticks: { x: number; text: string; anchor: "start" | "middle" | "end" }[];
   events: {
     key: string;
@@ -49,7 +56,6 @@ function build(m: MarketIndexEntry, w: number, h: number): Geometry {
   const top = hasEvents ? PAD_TOP_EVENTS : PAD_TOP;
   const bottom = h - PAD_BOTTOM;
   const plotH = bottom - top;
-  const plotW = w - 2 * PAD_X;
 
   // Odds: 0–100 % over the full plot height.
   const oy = d3.scaleLinear().domain([0, 100]).range([bottom, top]);
@@ -108,29 +114,33 @@ function build(m: MarketIndexEntry, w: number, h: number): Geometry {
       y: wy(Math.max(vMin, d.v)),
       r,
       hi: d.hi,
-      delay: Math.round(140 + ((dx - PAD_X) / plotW) * 900),
     };
   };
-  // Biggest on top (input is small → big); highlighted users above every whale.
+  // Biggest on top (input runs small to big); highlighted users above every whale.
   const dots = [...p.whales.filter((d) => !d.hi).map(dot), ...p.whales.filter((d) => d.hi).map(dot)];
 
-  // Time labels: both ends, plus up to two round ticks that clear them.
-  const edge = 56;
+  // Time labels: both ends, plus up to two round ticks, measured so none touch.
+  const tickFont = font(500, parseFloat(cssVar("--ro-chart-text")) || 12);
+  const half = (s: string) => textWidth(s, tickFont) / 2;
+  const endFmt = end - start < SHORT_SPAN ? fmtDayTime : fmtDay;
+  const first = endFmt(toDate(start));
+  const last = endFmt(toDate(end));
+  const lo = PAD_X + 2 * half(first) + TICK_GAP;
+  const hi = w - PAD_X - 2 * half(last) - TICK_GAP;
   const inner = x
     .ticks(w < 420 ? 2 : 4)
-    .map((d) => ({ x: x(d), d }))
-    .filter((t) => t.x > PAD_X + edge && t.x < w - PAD_X - edge);
+    .map((d) => ({ x: x(d), text: timeTickFormat(d) }))
+    .filter((t) => t.text !== first && t.text !== last && t.x - half(t.text) > lo && t.x + half(t.text) < hi);
   const n = inner.length;
-  const keep =
+  const picked =
     n <= 2 ? inner : n === 3 ? [inner[1]] : [inner[Math.round((n - 1) / 3)], inner[Math.round(((n - 1) * 2) / 3)]];
+  const keep = picked.filter(
+    (t, k) => k === 0 || t.x - half(t.text) > picked[k - 1].x + half(picked[k - 1].text) + TICK_GAP,
+  );
   const ticks: Geometry["ticks"] = [
-    { x: PAD_X, text: fmtDay(toDate(start)), anchor: "start" },
-    ...keep.map((t) => ({
-      x: t.x,
-      text: timeTickFormat(t.d),
-      anchor: "middle" as const,
-    })),
-    { x: w - PAD_X, text: fmtDay(toDate(end)), anchor: "end" },
+    { x: PAD_X, text: first, anchor: "start" },
+    ...keep.map((t) => ({ ...t, anchor: "middle" as const })),
+    { x: w - PAD_X, text: last, anchor: "end" },
   ];
 
   const events = m.events
@@ -162,12 +172,15 @@ function describe(m: MarketIndexEntry) {
     : "no odds data";
   const whales = m.preview.whales.filter((d) => !d.hi).length;
   const hi = m.preview.whales.length - whales;
-  return `Timeline preview: ${odds}; dots mark the ${whales} biggest whale positions${hi ? ` and ${hi} highlighted users` : ""}.`;
+  const marks = m.events.filter((e) => e.t >= m.start && e.t <= m.end).map((e) => e.label);
+  return `Timeline preview: ${odds}; dots mark the ${plural(whales, "biggest whale position")}${hi ? ` and ${plural(hi, "highlighted user")}` : ""}${marks.length ? `; ${marks.length === 1 ? "marker" : "markers"}: ${marks.join(", ")}` : ""}.`;
 }
 
 export function MiniTimeline({ m }: { m: MarketIndexEntry }) {
   const [ref, { width, height }] = useSize<HTMLDivElement>();
-  const geo = useMemo(() => (width > 40 && height > 60 ? build(m, width, height) : null), [m, width, height]);
+  const fonts = useFontVersion();
+  // `fonts` in the deps re-measures the time labels once Montserrat has loaded.
+  const geo = useMemo(() => (width > 40 && height > 60 ? build(m, width, height) : null), [m, width, height, fonts]);
   const gid = `mt-crowd-${m.name}`;
 
   return (
@@ -194,14 +207,7 @@ export function MiniTimeline({ m }: { m: MarketIndexEntry }) {
               <path className="mt-odds" d={geo.odds} pathLength={1} />
               <g className="mt-dots">
                 {geo.dots.map((d, k) => (
-                  <circle
-                    key={k}
-                    className={d.hi ? "mt-dot is-hi" : "mt-dot"}
-                    cx={d.x}
-                    cy={d.y}
-                    r={d.r}
-                    style={{ "--d": `${d.delay}ms` } as CSSProperties}
-                  />
+                  <circle key={k} className={d.hi ? "mt-dot is-hi" : "mt-dot"} cx={d.x} cy={d.y} r={d.r} />
                 ))}
               </g>
               <g className="mt-ticks">

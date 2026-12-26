@@ -1,26 +1,28 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { Button, Tooltip } from "@primer/react";
+import { ChevronRightIcon } from "@primer/octicons-react";
 import type { MarketData, TraderCategory, TradersData } from "../../types";
 import { DataTable, StatTile } from "../../components/ui";
-import { fmtInt, fmtPct, fmtUSD, smartQuotes } from "../../lib/format";
+import { fmtInt, fmtPct, fmtUSD } from "../../lib/format";
+import { CATEGORY_ORDER, TOP_N, categoryNames, fmtThreshold, rowsByWallet, type CategoryName } from "./model";
 import {
-  CATEGORY_ORDER,
-  TOP_N,
-  buildTreemapTree,
-  categoryNames,
-  computeTraderSummary,
-  countByCategory,
-  fmtThreshold,
-  restRowsByCategory,
-  rowsByWallet,
+  buildGroupTreemap,
+  categoryGrouping,
+  categoryGuide,
+  computeGroupSummary,
+  countByGroup,
+  restRowsByGroup,
   sameFocus,
-  type CategoryName,
+  type ChartCard,
   type Focus,
   type FocusSource,
+  type Group,
   type Pin,
-} from "./model";
+} from "./groups";
 import { useViewportHeight } from "../../lib/useSize";
 import { ZOOM_MOD, useEscape } from "./paint";
-import { CategoryKey } from "./TraderCard";
+import { CategoryKey, PinCard, WalletTipBody } from "./TraderCard";
+import { GroupKey } from "./ScoreCard";
 import { Constellation } from "./Constellation";
 import { Treemap } from "./Treemap";
 import "./traders.css";
@@ -29,7 +31,7 @@ export function TradersView({ market }: { market: MarketData }) {
   if (!market.traders || market.traders.traders.length === 0) {
     return (
       <div className="traders">
-        <div className="card card-pad tr-empty">
+        <div className="card tr-empty">
           <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden>
             <circle cx="20" cy="20" r="17" className="tr-empty-ring" />
             <circle cx="20" cy="20" r="9" className="tr-empty-ring" />
@@ -42,7 +44,7 @@ export function TradersView({ market }: { market: MarketData }) {
     );
   }
   // Fresh view state (hidden categories, pins, zoom) per market.
-  return <TradersBody key={market.name} title={market.title} data={market.traders} />;
+  return <TradersBody key={market.name} data={market.traders} />;
 }
 
 /** The one chrome hue on this view: flagged keys and the pull-quote rule. */
@@ -52,25 +54,34 @@ const keyed = (color: string) => ({ "--key": color }) as CSSProperties;
 /**
  * Everything on screen besides the chart itself when the view is scrolled to
  * the stat strip: sticky header, stats, summary, card chrome and a little air.
- * The charts take the rest, so the whole view fits one screen.
+ * The charts take the rest, so the whole view fits one screen. Measured on usiran at 1440×900: 387 px of chrome
+ * with the stat strip under the header, plus 25 px of air below the cards.
  */
 const CHROME_H = 412;
 const CHART_MIN = 360;
 const CHART_MAX = 560;
 
-function TradersBody({ title, data }: { title: string; data: TradersData }) {
-  const summary = useMemo(() => computeTraderSummary(data), [data]);
+function TradersBody({ data }: { data: TradersData }) {
   const names = useMemo(() => categoryNames(data.thresholds), [data]);
-  const counts = useMemo(() => countByCategory(data), [data]);
+  const grouping = useMemo(() => categoryGrouping(names, data.traders), [names, data]);
+  const summary = useMemo(() => computeGroupSummary(data, grouping), [data, grouping]);
+  const counts = useMemo(() => countByGroup(grouping), [grouping]);
+  const card = useMemo<ChartCard>(
+    () => ({
+      TipBody: (p) => <WalletTipBody {...p} names={names} />,
+      PinCard: (p) => <PinCard {...p} names={names} />,
+    }),
+    [names],
+  );
 
-  const [hidden, setHidden] = useState<ReadonlySet<TraderCategory>>(() => new Set());
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
   const [focus, setFocus] = useState<Focus>(null);
   const [pin, setPin] = useState<Pin | null>(null);
-  const [zoomCat, setZoomCat] = useState<TraderCategory | null>(null);
+  const [zoomCat, setZoomCat] = useState<string | null>(null);
   const viewportH = useViewportHeight();
 
-  const tree = useMemo(() => buildTreemapTree(data, hidden), [data, hidden]);
-  const restRows = useMemo(() => restRowsByCategory(tree), [tree]);
+  const tree = useMemo(() => buildGroupTreemap(data, grouping, hidden), [data, grouping, hidden]);
+  const restRows = useMemo(() => restRowsByGroup(tree), [tree]);
   const walletRows = useMemo(() => rowsByWallet(data), [data]);
 
   const updateFocus = useCallback((f: Focus) => setFocus((prev) => (sameFocus(prev, f) ? prev : f)), []);
@@ -89,7 +100,7 @@ function TradersBody({ title, data }: { title: string; data: TradersData }) {
     if (!pin) return;
     const onClick = (e: MouseEvent) => {
       const el = e.target instanceof Element ? e.target : null;
-      if (el?.closest(".tr-pin, .tr-svg, .tr-zoom")) return;
+      if (el?.closest(".tr-pin, .ro-pop, .tr-svg, .tr-zoom")) return;
       setPin(null);
     };
     document.addEventListener("click", onClick);
@@ -133,21 +144,22 @@ function TradersBody({ title, data }: { title: string; data: TradersData }) {
   const firstX = fmtThreshold(data.thresholds.firstX);
   const pctVol = fmtThreshold(data.thresholds.percentVolume);
   const zoomed = zoomCat ? tree.children.find((c) => c.category === zoomCat) : undefined;
+  const zoomGroup = zoomCat ? grouping.byId.get(zoomCat) : undefined;
   const chartH = Math.round(Math.min(CHART_MAX, Math.max(CHART_MIN, viewportH - CHROME_H)));
 
   return (
     <div className="traders">
       <div className="stat-strip">
-        <StatTile label="Total whale vol" value={fmtUSD(summary.totalVolume)} hint="Sum of every whale's position in this market" />
-        <StatTile label="Suspicious vol" value={fmtUSD(summary.suspiciousVolume)} color={CRITICAL} hint="Volume held by flagged accounts" />
+        <StatTile label="Whale volume" value={fmtUSD(summary.totalVolume)} hint="Sum of every whale's position in this market" />
+        <StatTile label="Flagged volume" value={fmtUSD(summary.suspiciousVolume)} color={CRITICAL} hint="Volume held by flagged accounts" />
         <StatTile
           label="Flagged capital"
           value={fmtPct(summary.pctSuspicious)}
           color={CRITICAL}
           emphasis
-          hint="Share of whale capital held by flagged accounts (suspicious volume ÷ total whale volume)"
+          hint="Share of whale capital held by flagged accounts (flagged volume ÷ whale volume)"
         />
-        <StatTile label="Total whales" value={fmtInt(summary.totalWhales)} />
+        <StatTile label="Whales" value={fmtInt(summary.totalWhales)} />
         <StatTile label="Flagged accounts" value={fmtInt(summary.flaggedAccounts)} color={CRITICAL} hint="Wallets matching one or both flags" />
       </div>
 
@@ -155,24 +167,23 @@ function TradersBody({ title, data }: { title: string; data: TradersData }) {
         {summary.flaggedAccounts === 0 ? (
           <p className="tr-lead">
             {summary.totalWhales === 1 ? (
-              <>The only whale in “{smartQuotes(title, { nested: true })}” doesn’t match either flag.</>
+              <>The only whale here doesn’t match either flag.</>
             ) : (
               <>
-                None of the <span className="tabular">{fmtInt(summary.totalWhales)}</span> whales in “
-                {smartQuotes(title, { nested: true })}” match either flag.
+                None of the <span className="tabular">{fmtInt(summary.totalWhales)}</span> whales here match either flag.
               </>
             )}
           </p>
         ) : summary.pctSuspicious < 10 ? (
           <p className="tr-lead">
             <span className="tabular">{fmtPct(summary.pctSuspicious)}</span> of whale capital (
-            <span className="tabular">{fmtUSD(summary.suspiciousVolume)}</span>) in “{smartQuotes(title, { nested: true })}” sits
-            with flagged accounts.
+            <span className="tabular">{fmtUSD(summary.suspiciousVolume)}</span>) sits with flagged
+            accounts.
           </p>
         ) : (
           <>
             <p className="tr-lead">
-              In “{smartQuotes(title, { nested: true })}”, a large share of the whale capital sits with flagged accounts.
+              A large share of the whale capital sits with flagged accounts.
             </p>
             {/* the flag rule in words (scrape_insiders.analyze_whale): at most firstX trades before the account's first
                 trade here, or this position at least pctVol% of everything it had staked by then */}
@@ -191,6 +202,7 @@ function TradersBody({ title, data }: { title: string; data: TradersData }) {
             lifetime volume in this market.
           </p>
           <CategoryLegend
+            noun={grouping.noun}
             names={names}
             counts={counts}
             hidden={hidden}
@@ -210,14 +222,13 @@ function TradersBody({ title, data }: { title: string; data: TradersData }) {
                 <span className="tr-hint-coarse">Pinch to zoom · tap to pin</span>
               </p>
             </div>
-            <p className="tr-card-desc">
-              Wallets orbit the market by risk score and are sized by position; flagged accounts with no history and an outsized
-              stake are pulled into the core.
-            </p>
+            <p className="tr-card-desc">Nearer the core is riskier · size is position · colour is category</p>
           </header>
           <Constellation
             data={data}
-            names={names}
+            grouping={grouping}
+            guide={categoryGuide}
+            card={card}
             hidden={hidden}
             focus={focus}
             onFocus={updateFocus}
@@ -236,24 +247,8 @@ function TradersBody({ title, data }: { title: string; data: TradersData }) {
             <div className="tr-card-title">
               <h2 id="tr-treemap-title">Capital concentration</h2>
               {/* Zoomed into a category, the hint gives way to the breadcrumb back out. */}
-              {zoomCat && zoomed ? (
-                <div className="tr-crumbs-row">
-                  <nav className="tr-crumbs" aria-label="Treemap level">
-                    <button type="button" className="tr-crumb link" onClick={() => setZoomCat(null)}>
-                      All whales
-                    </button>
-                    <span className="tr-crumb-sep" aria-hidden>
-                      ›
-                    </span>
-                    <span className="tr-crumb current" aria-current="page">
-                      <CategoryKey category={zoomCat} />
-                      {names[zoomCat].label}
-                    </span>
-                  </nav>
-                  <span className="tr-crumbs-meta tabular">
-                    {fmtUSD(zoomed.value)} · {fmtPct(zoomed.pctOfTotal)} of stake
-                  </span>
-                </div>
+              {zoomGroup && zoomed ? (
+                <TreemapCrumbs group={zoomGroup} value={zoomed.value} pct={zoomed.pctOfTotal} onBack={() => setZoomCat(null)} />
               ) : (
                 <p className="tr-hint">
                   <span className="tr-hint-fine">Click a category to zoom · click a wallet to pin</span>
@@ -262,14 +257,14 @@ function TradersBody({ title, data }: { title: string; data: TradersData }) {
               )}
             </div>
             <p className="tr-card-desc">
-              Tile area is position size: each risk category’s share of the whale stake, its {TOP_N} largest wallets named and
-              the rest pooled.
+              Area is position · colour is category · the top <span className="tabular">{TOP_N}</span> per category named
             </p>
           </header>
           <Treemap
             data={data}
             tree={tree}
-            names={names}
+            grouping={grouping}
+            card={card}
             focus={focus}
             onFocus={updateFocus}
             onLeave={leaveTreemap}
@@ -287,48 +282,79 @@ function TradersBody({ title, data }: { title: string; data: TradersData }) {
   );
 }
 
-/** Category toggles: hairline tags with the key dot, the short name and a count; hovering lights both charts. */
+/**
+ * The treemap's way back once zoomed: "All whales", the current level and its share.
+ */
+export function TreemapCrumbs({ group, value, pct, onBack }: { group: Group; value: number; pct: number; onBack: () => void }) {
+  return (
+    <div className="tr-crumbs-row">
+      <nav className="tr-crumbs" aria-label="Treemap level">
+        <Button variant="invisible" size="small" className="tr-crumb-back" onClick={onBack}>
+          All whales
+        </Button>
+        <ChevronRightIcon size={12} className="tr-crumb-sep" />
+        <span className="tr-crumb-current" aria-current="location">
+          <GroupKey group={group} />
+          <span className="tr-crumb-label">{group.label}</span>
+        </span>
+      </nav>
+      <span className="tr-crumbs-meta tabular">
+        {fmtUSD(value)} · {fmtPct(pct)} of stake
+      </span>
+    </div>
+  );
+}
+
+/** Category toggles under their label: the key dot, the short name and a count; hovering lights both charts. */
 function CategoryLegend({
+  noun,
   names,
   counts,
   hidden,
   onToggle,
   onHover,
 }: {
+  noun: string;
   names: Record<TraderCategory, CategoryName>;
-  counts: Record<TraderCategory, number>;
-  hidden: ReadonlySet<TraderCategory>;
+  counts: ReadonlyMap<string, number>;
+  hidden: ReadonlySet<string>;
   onToggle: (c: TraderCategory) => void;
   onHover: (c: TraderCategory | null) => void;
 }) {
-  const present = CATEGORY_ORDER.filter((c) => counts[c] > 0);
+  const present = CATEGORY_ORDER.filter((c) => (counts.get(c) ?? 0) > 0);
   return (
-    <ul className="legend tr-legend" aria-label="Risk categories (toggle to hide or show)">
-      {present.map((c) => {
-        const off = hidden.has(c);
-        return (
-          <li key={c}>
-            <button
-              type="button"
-              className={`legend-item keyed${off ? " off" : ""}`}
-              aria-pressed={!off}
-              onClick={() => {
-                onToggle(c);
-                onHover(off ? c : null);
-              }}
-              onPointerEnter={() => !off && onHover(c)}
-              onPointerLeave={() => onHover(null)}
-              onFocus={() => !off && onHover(c)}
-              onBlur={() => onHover(null)}
-              title={off ? `Show ${names[c].label}` : `Hide ${names[c].label}`}
-            >
-              <CategoryKey category={c} />
-              {names[c].short}
-              <span className="tr-legend-count tabular">{fmtInt(counts[c])}</span>
-            </button>
-          </li>
-        );
-      })}
-    </ul>
+    <div className="tr-legend-group">
+      <span className="tr-legend-label" id="tr-legend-label">
+        Wallets per {noun}
+      </span>
+      <ul className="legend tr-legend" aria-labelledby="tr-legend-label">
+        {present.map((c) => {
+          const off = hidden.has(c);
+          return (
+            <li key={c}>
+              <Tooltip text={off ? `Show ${names[c].label}` : `Hide ${names[c].label}`} type="description">
+                <button
+                  type="button"
+                  className={`legend-item keyed${off ? " off" : ""}`}
+                  aria-pressed={!off}
+                  onClick={() => {
+                    onToggle(c);
+                    onHover(off ? c : null);
+                  }}
+                  onPointerEnter={() => !off && onHover(c)}
+                  onPointerLeave={() => onHover(null)}
+                  onFocus={() => !off && onHover(c)}
+                  onBlur={() => onHover(null)}
+                >
+                  <CategoryKey category={c} />
+                  {names[c].short}
+                  <span className="tr-legend-count tabular">{fmtInt(counts.get(c) ?? 0)}</span>
+                </button>
+              </Tooltip>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }

@@ -2,11 +2,13 @@ import * as d3 from "d3";
 import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import type { RubricDisplay, TradersData } from "../../types";
 import { Tooltip } from "../../components/ui";
-import { fmtInt, fmtUSDCompact } from "../../lib/format";
+import { fmtInt, fmtUSDCompact, plural } from "../../lib/format";
+import { cssVar } from "../../lib/motion";
 import { useSize } from "../../lib/useSize";
 import { groupOf, type Focus, type Grouping, type Pin } from "./groups";
 import { font, textWidth, useFontVersion } from "./paint";
 import { bandColor, layoutSpectrum, scoreX } from "./spectrum";
+import "./spectrum.css";
 import { WalletTipBody } from "./ScoreCard";
 
 /**
@@ -21,9 +23,6 @@ const HIT = 18;
 const R_MIN = 2.5;
 const R_MAX = 11;
 const RAIL = 6;
-const NAME_FS = 12;
-const META_FS = 11;
-const TICK_FS = 11;
 /** Below this radius a dot is too small for the top band's surface core (it would read as a ring). */
 const CORE_MIN_R = 3.5;
 
@@ -66,6 +65,8 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
   const kbIdx = useRef(-1);
   const [svgFocused, setSvgFocused] = useState(false);
   const fontVersion = useFontVersion();
+  // Chart text size (--ro-chart-text); spectrum.css paints it, the label layout measures with it.
+  const FS = useMemo(() => parseFloat(cssVar("--ro-chart-text")) || 12, []);
 
   const narrow = W < 560;
   const swarmMax = narrow ? 150 : 180;
@@ -92,14 +93,14 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
   /**
    * Band labels under the rail: the name (wrapped to fit the band) over
    * "count · stake". One form for every band: when one name does not fit, no
-   * band is named (the legend above names them), and the stake is dropped
-   * before the count.
+   * band is labelled (the legend above names each band with its count), and
+   * the stake is dropped before the count.
    */
   const bandLabels = useMemo(() => {
     void fontVersion;
     if (W <= 0) return { items: [], lines: 0 };
-    const fName = font(600, NAME_FS);
-    const fMeta = font(500, META_FS);
+    const fName = font(600, FS);
+    const fMeta = font(500, FS);
     const base = rubric.bands.map((b) => {
       const x0 = scoreX(rubric, b.min, W, pad);
       const x1 = scoreX(rubric, b.max, W, pad);
@@ -113,11 +114,11 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
     const items = base.map((it, i) => ({
       ...it,
       name: showNames ? names[i] : null,
-      meta: fullFits ? `${fmtInt(it.t.count)} · ${fmtUSDCompact(it.t.stake)}` : countFits ? fmtInt(it.t.count) : null,
+      meta: !showNames ? null : fullFits ? `${fmtInt(it.t.count)} · ${fmtUSDCompact(it.t.stake)}` : countFits ? fmtInt(it.t.count) : null,
     }));
     const lines = showNames ? Math.max(0, ...names.map((n) => n?.length ?? 0)) : 0;
     return { items, lines };
-  }, [rubric, totals, W, pad, fontVersion]);
+  }, [rubric, totals, W, pad, fontVersion, FS]);
 
   const top = 6;
   const swarmH = Math.ceil(Math.max(R_MAX * 2, swarm?.height ?? 0));
@@ -125,8 +126,8 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
   const railY = base + 4;
   const tickY = railY + RAIL + 13;
   const nameY = tickY + 18;
-  const metaY = bandLabels.lines > 0 ? nameY + bandLabels.lines * (NAME_FS * 1.25) + 2 : tickY + 17;
-  const H = Math.ceil(metaY + META_FS + 6);
+  const metaY = nameY + bandLabels.lines * (FS * 1.25) + 2;
+  const H = Math.ceil(bandLabels.lines > 0 ? metaY + FS + 6 : tickY + 6);
 
   const dots = useMemo(
     () =>
@@ -212,6 +213,11 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
   const focusDot = focus?.kind === "wallet" ? byRow.get(focus.row) : undefined;
   const pinDot = pin ? byRow.get(pin.row) : undefined;
   const showTip = !!focusDot && focus?.source === "spectrum" && !hidden.has(focusDot.g.id);
+  // The tooltip stays mounted (its live region must exist before the first arrow step) and keeps the last
+  // wallet while it fades out.
+  const lastTip = useRef(focusDot);
+  if (showTip) lastTip.current = focusDot;
+  const tipDot = lastTip.current;
 
   const cuts = useMemo(() => {
     const s = new Set<number>([lo, hi]);
@@ -229,10 +235,10 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
               width={W}
               height={H}
               className="tr-svg tr-sp"
-              role="img"
-              aria-label={`${rubric.name} of ${data.traders.length} whale wallets, ${lo} to ${hi}. Arrow keys step through wallets, Enter pins one.`}
+              role="application"
+              aria-label={`${rubric.name} of ${plural(data.traders.length, "whale wallet")}, ${lo} to ${hi}. Arrow keys step through wallets, Enter pins one.`}
               tabIndex={0}
-              style={{ cursor: focusDot && focus?.source === "spectrum" ? "pointer" : "default", touchAction: "pan-y" }}
+              style={{ cursor: focusDot && focus?.source === "spectrum" ? "pointer" : "default" }}
               onPointerMove={onPointerMove}
               onPointerLeave={onLeave}
               onClick={onClick}
@@ -289,7 +295,6 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
                     y={tickY}
                     textAnchor={i === 0 ? "start" : i === cuts.length - 1 ? "end" : "middle"}
                     dx={i === 0 ? -pad + 2 : i === cuts.length - 1 ? pad - 2 : 0}
-                    style={{ fontSize: TICK_FS }}
                   >
                     {c}
                   </text>
@@ -300,16 +305,16 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
                 {bandLabels.items.map((it) => (
                   <g key={it.band.id} className={hidden.has(it.band.id) ? "off" : litBand && litBand !== it.band.id ? "dim" : undefined}>
                     {it.name && (
-                      <text className="sp-name" x={it.cx} y={nameY} textAnchor="middle" style={{ fontSize: NAME_FS }}>
+                      <text className="sp-name" x={it.cx} y={nameY} textAnchor="middle">
                         {it.name.map((l, i) => (
-                          <tspan key={i} x={it.cx} dy={i === 0 ? 0 : NAME_FS * 1.25}>
+                          <tspan key={i} x={it.cx} dy={i === 0 ? 0 : FS * 1.25}>
                             {l}
                           </tspan>
                         ))}
                       </text>
                     )}
                     {it.meta && (
-                      <text className="sp-meta" x={it.cx} y={metaY} textAnchor="middle" style={{ fontSize: META_FS }}>
+                      <text className="sp-meta" x={it.cx} y={metaY} textAnchor="middle">
                         {it.meta}
                       </text>
                     )}
@@ -331,17 +336,17 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
               })}
             </svg>
 
-            {showTip && focusDot && (
-              <Tooltip x={focusDot.x} y={focusDot.sy} visible containerWidth={W} containerHeight={H}>
+            <Tooltip x={tipDot?.x ?? 0} y={tipDot?.sy ?? 0} visible={showTip} containerWidth={W} containerHeight={H}>
+              {tipDot && data.traders[tipDot.row] && (
                 <WalletTipBody
-                  trader={data.traders[focusDot.row]}
-                  group={focusDot.g}
+                  trader={data.traders[tipDot.row]}
+                  group={tipDot.g}
                   rubric={rubric}
-                  siblings={(walletRows.get(data.traders[focusDot.row].id)?.length ?? 1) - 1}
-                  footer={pin?.row === focusDot.row ? "Pinned · click again to unpin" : svgFocused ? "Enter to pin details" : "Click to pin details"}
+                  siblings={(walletRows.get(data.traders[tipDot.row].id)?.length ?? 1) - 1}
+                  footer={pin?.row === tipDot.row ? "Pinned · click again to unpin" : svgFocused ? "Enter to pin details" : "Click to pin details"}
                 />
-              </Tooltip>
-            )}
+              )}
+            </Tooltip>
           </>
         )}
       </div>

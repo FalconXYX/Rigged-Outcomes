@@ -1,11 +1,11 @@
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { Banner, Button as PrimerButton, SegmentedControl, Select as PrimerSelect, ToggleSwitch, Tooltip as PrimerTooltip } from "@primer/react";
+import { AlertFillIcon, FilterIcon } from "@primer/octicons-react";
+import { cssVar, useExit } from "../lib/motion";
 import "./ui.css";
 
-/**
- * The UI face for canvas / SVG measurement strings (`${weight} ${px}px ${FONT_SANS}`).
- * Mirrors --font-sans in tokens.css; CSS should use the token, never this.
- */
-export const FONT_SANS = `"Montserrat Variable", Montserrat, ui-sans-serif, system-ui, sans-serif`;
+/** The UI face for canvas / SVG measurement strings (`${weight} ${px}px ${fontSans()}`): brand.css's --fontStack-sansSerif. */
+export const fontSans = () => cssVar("--fontStack-sansSerif");
 
 /** Inline style carrying a key color as `--key` (keyed marks read it: rules, dots, icons, meter fills). */
 export const keyStyle = (color: string | undefined): CSSProperties | undefined =>
@@ -14,8 +14,8 @@ export const keyStyle = (color: string | undefined): CSSProperties | undefined =
 /* ── Stat tile ─────────────────────────────────────────────────────────── */
 
 /**
- * One cell of a `.stat-strip` (a ruled row; `.stat-grid` is the old name).
- * With `color` a 6px dot in that series hue sits before the label (the key);
+ * One cell of a `.stat-strip` (a ruled row).
+ * With `color` an 8px dot in that series hue sits before the label (the key);
  * surface, border and text never take the hue. Without `color` it's plain.
  */
 export function StatTile({
@@ -34,7 +34,7 @@ export function StatTile({
   hint?: string;
   /** Optional 12px line icon before the label, drawn in the key color (replaces the dot). */
   icon?: ReactNode;
-  /** The one figure a set leads with: value at 700. */
+  /** The one figure a set leads with: value at 600. */
   emphasis?: boolean;
   className?: string;
 }) {
@@ -44,11 +44,15 @@ export function StatTile({
     <div className={cls} title={hint} style={keyStyle(color)}>
       <div className="stat-label">
         {icon ? (
-          <span className="stat-icon" aria-hidden>
+          <span className="stat-key stat-icon" aria-hidden>
             {icon}
           </span>
         ) : (
-          keyed && <span className="key-dot" aria-hidden />
+          keyed && (
+            <span className="stat-key" aria-hidden>
+              <span className="key-dot" />
+            </span>
+          )
         )}
         <span className="stat-label-text">{label}</span>
       </div>
@@ -59,51 +63,37 @@ export function StatTile({
 
 /* ── Segmented control ─────────────────────────────────────────────────── */
 
+/** Primer's SegmentedControl; `narrow="dropdown"` turns it into a menu under 768 px (the default from 4 options up). */
 export function Segmented<T extends string>({
   value,
   options,
   onChange,
   label,
+  narrow = options.length >= 4 ? "dropdown" : undefined,
 }: {
   value: T;
   options: { value: T; label: string }[];
   onChange: (v: T) => void;
   label: string;
+  narrow?: "dropdown";
 }) {
-  const group = useRef<HTMLDivElement>(null);
-  const current = options.findIndex((o) => o.value === value);
-  // ARIA radio-group pattern: one Tab stop (the checked option), arrow keys
-  // move the selection and focus together, wrapping at the ends.
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const n = options.length;
-    if (!n) return;
-    const from = current < 0 ? 0 : current;
-    let to: number;
-    if (e.key === "ArrowRight" || e.key === "ArrowDown") to = (from + 1) % n;
-    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") to = (from - 1 + n) % n;
-    else if (e.key === "Home") to = 0;
-    else if (e.key === "End") to = n - 1;
-    else return;
-    e.preventDefault();
-    group.current?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[to]?.focus();
-    if (to !== current) onChange(options[to].value);
-  };
   return (
-    <div ref={group} className="segmented" role="radiogroup" aria-label={label} onKeyDown={onKeyDown}>
-      {options.map((o, i) => (
-        <button
-          key={o.value}
-          type="button"
-          role="radio"
-          aria-checked={o.value === value}
-          tabIndex={i === (current < 0 ? 0 : current) ? 0 : -1}
-          className={o.value === value ? "on" : undefined}
-          onClick={() => onChange(o.value)}
-        >
+    <SegmentedControl
+      className="ro-segmented"
+      size="small"
+      aria-label={label}
+      variant={narrow ? { narrow } : undefined}
+      onChange={(i) => {
+        const next = options[i];
+        if (next && next.value !== value) onChange(next.value);
+      }}
+    >
+      {options.map((o) => (
+        <SegmentedControl.Button key={o.value} selected={o.value === value}>
           {o.label}
-        </button>
+        </SegmentedControl.Button>
       ))}
-    </div>
+    </SegmentedControl>
   );
 }
 
@@ -118,18 +108,19 @@ export function Switch({
   onChange: (v: boolean) => void;
   label: string;
 }) {
+  const id = useId();
   return (
-    <label className="switch">
-      <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-      <span className="switch-track" aria-hidden>
-        <span className="switch-thumb" />
+    <span className="ro-switch">
+      {/* Not a <label>: Primer's On/Off text toggles too, so a label's forwarded click would toggle twice. */}
+      <span id={id} className="ro-switch-label" onClick={() => onChange(!checked)}>
+        {label}
       </span>
-      <span className="switch-label">{label}</span>
-    </label>
+      <ToggleSwitch size="small" statusLabelPosition="end" checked={checked} onChange={onChange} aria-labelledby={id} />
+    </span>
   );
 }
 
-/* ── Select (native, styled) ───────────────────────────────────────────── */
+/* ── Select (native, Primer) ───────────────────────────────────────────── */
 
 export function Select<T extends string>({
   value,
@@ -145,9 +136,9 @@ export function Select<T extends string>({
   placeholder?: string;
 }) {
   return (
-    <label className="select">
+    <label className="ro-select">
       <span className="visually-hidden">{label}</span>
-      <select value={value} onChange={(e) => onChange(e.target.value as T)} aria-label={label}>
+      <PrimerSelect size="small" className="ro-field" value={value} onChange={(e) => onChange(e.target.value as T)}>
         {placeholder && (
           <option value="" disabled>
             {placeholder}
@@ -158,61 +149,21 @@ export function Select<T extends string>({
             {o.label}
           </option>
         ))}
-      </select>
-      <svg className="select-chevron" width="12" height="12" viewBox="0 0 12 12" aria-hidden>
-        <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
+      </PrimerSelect>
     </label>
-  );
-}
-
-/* ── Button ────────────────────────────────────────────────────────────── */
-
-export function Button({
-  children,
-  onClick,
-  variant = "ghost",
-  size,
-  title,
-  disabled,
-  className,
-}: {
-  children: ReactNode;
-  onClick?: () => void;
-  /** ghost = hairline surface; solid = ink fill (one per view). "brand" is kept as an alias of solid. */
-  variant?: "ghost" | "solid" | "brand";
-  /** sm = 12px text, 3px 8px padding (popover rows, card corners). */
-  size?: "sm";
-  title?: string;
-  disabled?: boolean;
-  className?: string;
-}) {
-  const cls = ["btn", `btn-${variant}`, size === "sm" && "btn-sm", className].filter(Boolean).join(" ");
-  return (
-    <button type="button" className={cls} onClick={onClick} title={title} disabled={disabled}>
-      {children}
-    </button>
   );
 }
 
 /* ── Toolbar: every page's sort / filter controls, collapsed behind one button ── */
 
-const FilterGlyph = () => (
-  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden>
-    <path d="M2 4h12M4.5 8h7M7 12h2" />
-  </svg>
-);
-
 /**
- * One flat "Filter" button; the bar of controls pushes out underneath it and
- * is otherwise not on the page at all. Nothing is applied by default: `active`
- * is true only when the visitor has changed something (a dot on the button and
- * a Clear link in the bar say so). Starts open only when `active` on mount
- * (a shared link that already carries a sort or filter), or `defaultOpen`.
- * Escape, from the button or anything in the bar, closes it and puts focus
- * back on the button.
+ * One "Sort & filter" button and, while open, the bar of controls under it. The two render as siblings with no
+ * wrapper, so a page can put the button in its heading row and the bar on the next row (the bar spans a grid's
+ * columns). `active` is true only when the visitor has changed something: a dot on the button and a Clear in
+ * the bar say so. Starts open only when `active` on mount (a shared link that already carries a sort or filter),
+ * or `defaultOpen`. Escape from the button or the bar closes it and puts focus back on the button.
  *
- *   <Toolbar label="Filter" active={active} onClear={clear} aria-label="Filter wallets">
+ *   <Toolbar label="Sort & filter" active={active} onClear={clear} aria-label="Sort and filter markets">
  *     <ToolbarGroup label="Sort"><Segmented … /></ToolbarGroup>
  *     <ToolbarGroup><Switch … /></ToolbarGroup>
  *   </Toolbar>
@@ -229,46 +180,67 @@ export function Toolbar({
   /** A sort or filter is applied (not the default view). */
   active?: boolean;
   defaultOpen?: boolean;
-  /** Resets to the default view; the Clear link shows while `active`. */
+  /** Resets to the default view; Clear shows while `active`. */
   onClear?: () => void;
   children: ReactNode;
   "aria-label"?: string;
 }) {
   const [open, setOpen] = useState(() => defaultOpen ?? active);
+  const { shown, closing } = useExit(open);
   const id = `tb${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const button = useRef<HTMLButtonElement>(null);
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== "Escape" || !open || e.defaultPrevented) return;
+  // Only keys from the toolbar's own DOM: a portalled menu (the phone Sort dropdown) bubbles here through React,
+  // and its Escape closes only the menu.
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key !== "Escape" || !open || e.defaultPrevented || !e.currentTarget.contains(e.target as Node)) return;
     e.preventDefault();
     setOpen(false);
     button.current?.focus();
   };
   return (
-    <div className="toolbar" onKeyDown={onKeyDown}>
-      <button
+    <>
+      <PrimerButton
         ref={button}
-        type="button"
-        className={`toolbar-btn${open ? " is-open" : ""}${active ? " is-active" : ""}`}
+        variant="default"
+        size="small"
+        leadingVisual={FilterIcon}
+        notificationIndicator={active ? "leadingVisual" : undefined}
         aria-expanded={open}
-        aria-controls={id}
+        aria-controls={open ? id : undefined}
         onClick={() => setOpen((o) => !o)}
+        onKeyDown={onKeyDown}
       >
-        <FilterGlyph />
         {label}
-        {active && <span className="toolbar-dot" aria-hidden />}
         {active && <span className="visually-hidden"> (changed)</span>}
-      </button>
-      {open && (
-        <div id={id} className="toolbar-bar" role="group" aria-label={ariaLabel ?? label}>
-          {children}
-          {active && onClear && (
-            <button type="button" className="toolbar-clear" onClick={onClear}>
-              Clear
-            </button>
-          )}
+      </PrimerButton>
+      {shown && (
+        <div
+          id={id}
+          className={`toolbar-bar ro-expand${closing ? " is-closing" : ""}`}
+          role="group"
+          aria-label={ariaLabel ?? label}
+          onKeyDown={onKeyDown}
+          inert={closing || undefined}
+        >
+          <div className="toolbar-inner">
+            {children}
+            {active && onClear && (
+              <PrimerButton
+                variant="invisible"
+                size="small"
+                className="toolbar-clear"
+                onClick={() => {
+                  onClear();
+                  button.current?.focus();
+                }}
+              >
+                Clear
+              </PrimerButton>
+            )}
+          </div>
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -304,17 +276,18 @@ export function Legend({ items, onToggle }: { items: LegendItem[]; onToggle?: (k
         return (
           <li key={it.key}>
             {onToggle && it.active !== undefined ? (
-              <button
-                type="button"
-                className={`legend-item keyed${off ? " off" : ""}`}
-                style={keyStyle(it.color)}
-                aria-pressed={!off}
-                onClick={() => onToggle(it.key)}
-                title={off ? `Show ${it.label}` : `Hide ${it.label}`}
-              >
-                {key}
-                {it.label}
-              </button>
+              <PrimerTooltip text={off ? `Show ${it.label}` : `Hide ${it.label}`} type="description">
+                <button
+                  type="button"
+                  className={`legend-item keyed${off ? " off" : ""}`}
+                  style={keyStyle(it.color)}
+                  aria-pressed={!off}
+                  onClick={() => onToggle(it.key)}
+                >
+                  {key}
+                  {it.label}
+                </button>
+              </PrimerTooltip>
             ) : (
               <span className="legend-item">
                 {key}
@@ -363,7 +336,7 @@ export function Tooltip({
   children: ReactNode;
   containerWidth: number;
   containerHeight?: number;
-  /** Optional 2px top rule keyed to the hovered series: a CSS color (var(--c-*)); "brand" maps to --accent. */
+  /** Optional 2px top border keyed to the hovered series: a CSS color (var(--c-*)); "brand" maps to --fgColor-accent. */
   accent?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -389,9 +362,7 @@ export function Tooltip({
       className={`tooltip${visible ? " show" : ""}${accent ? " has-accent" : ""}`}
       style={{
         transform: `translate(${Math.round(left)}px, ${Math.round(top)}px)`,
-        ...(accent
-          ? ({ "--tip-accent": `linear-gradient(${accent === "brand" ? "var(--accent)" : accent} 0 0)` } as CSSProperties)
-          : null),
+        ...(accent ? ({ "--tip-accent": accent === "brand" ? "var(--fgColor-accent)" : accent } as CSSProperties) : null),
       }}
       role="status"
       aria-live="polite"
@@ -464,17 +435,9 @@ export function DataTable({
   );
 }
 
-/* ── Loading / error ───────────────────────────────────────────────────── */
+/* ── Errors ──────────────────────────────────────────────────────────── */
 
-export function Loading({ label = "Loading…" }: { label?: string }) {
-  return (
-    <div className="loading" role="status">
-      <span className="spinner" aria-hidden />
-      {label}
-    </div>
-  );
-}
-
+/** A load or page error: Primer's critical Banner, with `children` (Retry, All markets) as its actions. */
 export function ErrorNote({
   error,
   title = "Couldn’t load data.",
@@ -482,13 +445,28 @@ export function ErrorNote({
 }: {
   error: Error;
   title?: string;
-  /** Optional actions shown under the message (e.g. a way back home). */
   children?: ReactNode;
 }) {
   return (
-    <div className="error-note" role="alert">
-      <strong>{title}</strong> {error.message}
-      {children && <div className="error-actions">{children}</div>}
-    </div>
+    <Banner
+      className="ro-error-note"
+      variant="critical"
+      role="alert"
+      title={title}
+      description={error.message}
+      primaryAction={children}
+    />
+  );
+}
+
+/** An error under a button-only control; the control points at `id` with aria-describedby. */
+export function InlineError({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <p id={id} className="ro-inline-error ro-result" role="alert">
+      <span className="ro-inline-error-icon" aria-hidden>
+        <AlertFillIcon size={12} />
+      </span>
+      {children}
+    </p>
   );
 }

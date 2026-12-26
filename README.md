@@ -1,6 +1,6 @@
 # Rigged Outcomes
 
-Detects potential insider trading on Polymarket prediction markets by analyzing who traded profitably before major outcomes occurred.
+Shows who really wins on prediction markets: the few who knew first, and the few who bet big.
 
 Live at **https://parthjain.ca/Rigged-Outcomes/**. Why things are built the way they are: [`docs/DECISIONS.md`](docs/DECISIONS.md). What runs where and how it connects: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 

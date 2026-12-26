@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { prefersReducedMotion } from "../../lib/useSize";
+import { duration } from "../../lib/motion";
 
 /**
- * "static": drawn in its final state (reduced motion, a return visit, or no
+ * "static": drawn in its final state (no reveal time under reduced motion, a return visit, or no
  *   IntersectionObserver). "armed": waiting off-screen, marks hidden.
  * "play": entered the viewport; the CSS entrance runs once.
  */
@@ -12,7 +12,7 @@ export type RevealPhase = "static" | "armed" | "play";
 export function useReveal<T extends Element>(enabled: boolean) {
   const ref = useRef<T>(null);
   const [phase, setPhase] = useState<RevealPhase>(() =>
-    enabled && typeof IntersectionObserver !== "undefined" && !prefersReducedMotion() ? "armed" : "static",
+    enabled && typeof IntersectionObserver !== "undefined" && duration("--ro-duration-reveal") > 0 ? "armed" : "static",
   );
 
   useEffect(() => {

@@ -1,10 +1,14 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { IconButton, Link } from "@primer/react";
+import { LinkExternalIcon, XIcon } from "@primer/octicons-react";
 import type { RubricDisplay, Trader, TraderSpectrum } from "../../types";
 import { TipRow } from "../../components/ui";
 import { fmtInt, fmtPct, fmtUSD, polymarketProfile, shortAddr } from "../../lib/format";
 import type { Group } from "./groups";
-import { answerOf, bandColor, bandOf, formatFact, levelSegments, likeliestLevel } from "./spectrum";
+import { answerOf, bandColor, bandOf, formatFact, levelSegments, likeliestLevel, spokenFact } from "./spectrum";
 import { prefersReducedMotion } from "../../lib/useSize";
+import { useExitCopy } from "./TraderCard";
+import "./cards.css";
 
 /* ── Group key (dot; the top tier gets a surface-colored core) ──────── */
 
@@ -13,7 +17,7 @@ export function GroupKey({ group, size = 12 }: { group: Pick<Group, "color" | "c
   return (
     <svg className="tr-key" width={size + 4} height={size} viewBox={`0 0 ${size + 4} ${size}`} aria-hidden>
       <circle cx={(size + 4) / 2} cy={size / 2} r={r} style={{ fill: group.color }} />
-      {group.core && <circle cx={(size + 4) / 2} cy={size / 2} r={r * 0.36} style={{ fill: "var(--surface)" }} />}
+      {group.core && <circle cx={(size + 4) / 2} cy={size / 2} r={r * 0.36} style={{ fill: "var(--ro-key-core, var(--bgColor-default))" }} />}
     </svg>
   );
 }
@@ -128,6 +132,7 @@ export function PinCard({
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 280, h: 240 });
   const s = trader.spectrum;
+  useExitCopy(ref);
 
   useLayoutEffect(() => {
     if (!ref.current || docked) return;
@@ -172,7 +177,7 @@ export function PinCard({
   return (
     <div
       ref={ref}
-      className={`tr-pin${docked ? " docked" : ""}${s ? " wide" : ""}`}
+      className={`tr-pin ro-pop${docked ? " docked" : ""}${s ? " wide" : ""}`}
       style={style}
       role="dialog"
       aria-label={`Wallet ${trader.id}`}
@@ -185,11 +190,7 @@ export function PinCard({
           <GroupKey group={group} />
           {group.label}
         </span>
-        <button type="button" className="icon-btn sm" onClick={onClose} aria-label="Close details" title="Close (Esc)">
-          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
-            <path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-          </svg>
-        </button>
+        <IconButton variant="invisible" size="small" className="tr-pin-close" icon={XIcon} onClick={onClose} aria-label="Close details" description="Esc" />
       </div>
 
       {/* One click selects the whole address. */}
@@ -215,12 +216,11 @@ export function PinCard({
         </div>
       )}
 
-      <div className="tr-pin-actions">
-        <a className="btn btn-ghost btn-sm" href={polymarketProfile(trader.id)} target="_blank" rel="noopener noreferrer">
-          Polymarket <span aria-hidden>↗</span>
-          <span className="visually-hidden"> (opens in a new tab)</span>
-        </a>
-      </div>
+      <Link className="tr-pin-link" href={polymarketProfile(trader.id)} target="_blank" rel="noopener noreferrer">
+        Polymarket
+        <LinkExternalIcon size={12} />
+        <span className="visually-hidden"> (opens in a new tab)</span>
+      </Link>
     </div>
   );
 }
@@ -327,7 +327,7 @@ function SpectrumBreakdown({ rubric, s, trader, share }: { rubric: RubricDisplay
           {facts.map((f) => (
             <div key={f.id} className="tr-fact" title={`${f.label}: ${f.description}`}>
               <dt>{f.label}</dt>
-              <dd className="tabular">{formatFact(s.facts[f.id], f.format)}</dd>
+              <dd className="tabular"><span aria-hidden="true">{formatFact(s.facts[f.id], f.format)}</span><span className="visually-hidden">{spokenFact(s.facts[f.id], f.format)}</span></dd>
             </div>
           ))}
         </dl>

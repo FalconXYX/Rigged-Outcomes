@@ -1,11 +1,14 @@
 // Timeline view — port of VisualizeBetTiming.py (Dash) to React + D3.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent } from "react";
 import * as d3 from "d3";
+import { Button, IconButton } from "@primer/react";
+import { CheckIcon, LinkIcon } from "@primer/octicons-react";
 import type { MarketData } from "../../types";
 import { DataTable, Legend, Segmented, Select, StatTile, Switch, type LegendItem } from "../../components/ui";
 import { fmtInt, fmtPct, fmtT, fmtUSD } from "../../lib/format";
 import { fmtOdds } from "./WhaleCard";
-import { prefersReducedMotion } from "../../lib/useSize";
+import { duration, ease } from "../../lib/motion";
+import { announce } from "../../lib/announce";
 import { useQuery } from "../../lib/router";
 import { computeTimelineStats } from "./stats";
 import { TimelineChart } from "./TimelineChart";
@@ -69,8 +72,6 @@ export function TimelineView({ market }: { market: MarketData }) {
   );
 }
 
-/** The Events control: always, once the API has answered (or at once with no API: markers kept in this browser). */
-const showEditor = (a: AddedEvents) => a.status !== "loading";
 
 function TimelineInner({
   market,
@@ -143,11 +144,12 @@ function TimelineInner({
     setDomain(d);
   }, []);
 
-  const animateTo = useCallback((to: Domain) => {
+  const animateTo = useCallback((to: Domain, token: string) => {
     anim.current?.stop();
     anim.current = null;
     const from = domainRef.current;
-    if (sameDomain(from, to, 0) || prefersReducedMotion()) {
+    const dur = duration(token);
+    if (sameDomain(from, to, 0) || dur === 0) {
       setTarget(null);
       setDomain(to);
       return;
@@ -157,7 +159,7 @@ function TimelineInner({
     const c1 = (to[0] + to[1]) / 2;
     const lw0 = Math.log(from[1] - from[0]);
     const lw1 = Math.log(to[1] - to[0]);
-    const dur = 460;
+    const curve = ease("--motion-easing-move");
     const timer = d3.timer((elapsed) => {
       const p = Math.min(1, elapsed / dur);
       if (p >= 1) {
@@ -167,7 +169,7 @@ function TimelineInner({
         setDomain(to);
         return;
       }
-      const e = d3.easeCubicInOut(p);
+      const e = curve(p);
       const w = Math.exp(lw0 + (lw1 - lw0) * e);
       const c = c0 + (c1 - c0) * e;
       setDomain([c - w / 2, c + w / 2]);
@@ -175,10 +177,10 @@ function TimelineInner({
     anim.current = timer;
   }, []);
 
-  const resetZoom = useCallback(() => animateTo(baseRef.current), [animateTo]);
+  const resetZoom = useCallback(() => animateTo(baseRef.current, "--ro-duration-chart"), [animateTo]);
   const onRange = (label: string) => {
     setRangeLabel(label);
-    animateTo(presetDomain(label));
+    animateTo(presetDomain(label), "--ro-duration-chart-zoom");
   };
 
   const heading = target ?? domain;
@@ -208,6 +210,8 @@ function TimelineInner({
 
   /* ── keyboard, anywhere in the card: Space plays, ← → nudge, Esc stops ── */
   const onCardKey = (e: RKeyboardEvent<HTMLDivElement>) => {
+    // Keys from a portal (the Events overlay) bubble here through React; only the card's own elements count.
+    if (!e.currentTarget.contains(e.target as Node)) return;
     if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey) return;
     const el = e.target as HTMLElement;
     const tag = el.tagName;
@@ -218,7 +222,7 @@ function TimelineInner({
       e.preventDefault();
       replay.toggle();
     } else if (e.key === "Escape") {
-      // A pinned card closes first (the window listener below); the next Esc stops the replay.
+      // A pinned card closes first (its own window listener); the next Esc stops the replay.
       if (pinned != null || !replay.active) return;
       e.preventDefault();
       replay.reset();
@@ -226,19 +230,11 @@ function TimelineInner({
       if (typing || scrubber || !replay.active) return;
       e.preventDefault();
       replay.nudge(e.key === "ArrowRight" ? 1 : -1, e.shiftKey);
+      announce(fmtT(replay.t));
     }
   };
 
-  /* ── pinning ─────────────────────────────────────────────────────── */
-  useEffect(() => {
-    if (pinned == null) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPinned(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [pinned]);
-
+  /* ── pinning (Escape is the card's own, so it can play its exit) ───── */
   useEffect(() => {
     if (pinned == null) return;
     const w = tl.whales[pinned];
@@ -285,7 +281,7 @@ function TimelineInner({
   if (hasOdds) legend.push({ key: "odds", label: "Odds (% chance)", color: "var(--c-odds)", shape: "line", active: showOdds });
   if (hasEvents) legend.push({ key: "events", label: "Events", color: "var(--c-event)", shape: "dash", active: toggles.events });
   if (view === "whales")
-    legend.push({ key: "threshold", label: "Whale threshold", color: "var(--text-3)", shape: "dash", active: toggles.threshold });
+    legend.push({ key: "threshold", label: "Whale threshold", color: "var(--fgColor-muted)", shape: "dash", active: toggles.threshold });
 
   const onToggle = (key: string) => {
     if (key === "odds") setShowOdds((v) => !v);
@@ -295,6 +291,7 @@ function TimelineInner({
   /* ── the chart for screen readers: the odds and events in words, every whale position as a row ── */
   const dataTable = useMemo(() => {
     const { pct } = tl.odds;
+    const busiest = d3.maxIndex(tl.crowdHourly.vol);
     const rows = [...tl.whales]
       .sort((a, b) => a.t - b.t)
       .map((w, i) => ({
@@ -309,6 +306,11 @@ function TimelineInner({
             {pct.length > 1 && (
               <p>
                 Odds moved from {fmtPct(pct[0], 0)} to {fmtPct(pct[pct.length - 1], 0)}. Total volume {fmtUSD(tl.totalVolume)}.
+              </p>
+            )}
+            {busiest >= 0 && (
+              <p>
+                Busiest crowd hour: {fmtUSD(tl.crowdHourly.vol[busiest])} at {fmtT(tl.crowdHourly.t[busiest])}.
               </p>
             )}
             {tl.events.length > 0 && (
@@ -328,11 +330,11 @@ function TimelineInner({
     );
   }, [tl]);
 
-  const coarse = useMedia("(hover: none)");
+  const coarse = useMedia("(pointer: coarse)");
   // The one hint for the chart. Times say ET where they are read (tooltips,
   // the replay clock, the caption), so there is no "All times Eastern" line.
   const hint = coarse
-    ? "Drag the strip below to zoom · tap a dot for details"
+    ? "Drag the strip to zoom · tap a dot for details"
     : `${ZOOM_MOD} + scroll to zoom · drag to pan · double-click to reset`;
 
   // Shown only while "Filter stats" is on: what the strips below cover.
@@ -345,38 +347,38 @@ function TimelineInner({
   return (
     <section className="tl" aria-labelledby="tl-heading">
       <div className="tl-head">
-        <h2 id="tl-heading" className="section-title">
-          Timeline of contract activity
+        <h2 id="tl-heading" className="tl-title">
+          Contract activity
         </h2>
         <p className="tl-hint">{hint}</p>
       </div>
 
       <div className="card tl-card" tabIndex={-1} onKeyDown={onCardKey}>
         <div className="tl-controls" role="group" aria-label="Chart controls">
-          <div className="tl-ctrl tl-ctrl-view">
-            <Segmented value={view} options={VIEWS} onChange={setView} label="Chart view" />
-          </div>
-          {ranges.length > 0 && (
-            <div className="tl-ctrl tl-ctrl-range">
-              <Select
-                value={rangeLabel ?? ""}
-                options={ranges.map((r) => ({ value: r.label, label: r.label }))}
-                onChange={onRange}
-                label="Time range"
-              />
+          <div className="tl-view">
+            <div className="tl-ctrl-view">
+              <Segmented value={view} options={VIEWS} onChange={setView} label="Chart view" />
             </div>
-          )}
-          <div className="tl-switches">
-            {hasOdds && <Switch checked={showOdds} onChange={setShowOdds} label="Odds axis" />}
-            <Switch checked={filterStats} onChange={setFilterStats} label="Filter stats" />
+            {ranges.length > 0 && (
+              <div className="tl-ctrl-range">
+                <Select
+                  value={rangeLabel ?? ""}
+                  options={ranges.map((r) => ({ value: r.label, label: r.label }))}
+                  onChange={onRange}
+                  label="Time range"
+                />
+              </div>
+            )}
+            <div className="tl-switches">
+              {hasOdds && <Switch checked={showOdds} onChange={setShowOdds} label="Odds axis" />}
+              <Switch checked={filterStats} onChange={setFilterStats} label="Filter stats" />
+            </div>
           </div>
           <div className="tl-ctrl-end">
-            <div className={`tl-reset${isZoomed ? " show" : ""}`} aria-hidden={!isZoomed}>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={resetZoom} title="Reset zoom (or double-click the chart)" disabled={!isZoomed}>
-                Reset zoom
-              </button>
-            </div>
-            {showEditor(added) && <EventsEditor fixed={fixedEvents} api={added} bounds={bounds} playhead={() => replay.t} />}
+            <Button variant="invisible" size="small" onClick={resetZoom} disabled={!isZoomed}>
+              Reset
+            </Button>
+            <EventsEditor fixed={fixedEvents} api={added} bounds={bounds} playhead={() => replay.t} />
             <CopyLink beforeCopy={flushQuery} />
           </div>
         </div>
@@ -410,37 +412,43 @@ function TimelineInner({
           </p>
         )}
         <div className="tl-stat-groups">
-          <section className="tl-group tl-group-all" aria-label="Overall">
-            <h3 className="label tl-group-head">Overall</h3>
+          <section className="tl-group tl-group-all" aria-labelledby="tl-g-all">
+            <h3 id="tl-g-all" className="tl-group-head">
+              Overall
+            </h3>
             <div className="stat-strip accent-rule">
               <StatTile label="Total volume" value={<span className="tabular">{fmtUSD(stats.totalVolume)}</span>} hint="Sum of every position's cost" />
             </div>
           </section>
-          <section className="tl-group tl-group-whale" aria-label="Whales">
-            <h3 className="label tl-group-head">Whales</h3>
+          <section className="tl-group tl-group-whale" aria-labelledby="tl-g-whale">
+            <h3 id="tl-g-whale" className="tl-group-head">
+              Whales
+            </h3>
             <div className="stat-strip accent-rule">
               <StatTile
-                label="Whale threshold"
+                label="Threshold"
                 value={<span className="tabular">≥ {fmtUSD(stats.threshold)}</span>}
                 hint="Winning positions at or above this size count as whales"
               />
-              <StatTile label="Whale volume" value={<span className="tabular">{fmtUSD(stats.whaleVolume)}</span>} />
-              <StatTile label="Whale bettors" value={<span className="tabular">{fmtInt(stats.whaleCount)}</span>} />
-              <StatTile label="Whale share" value={<span className="tabular">{fmtPct(stats.whaleSharePct)}</span>} hint="Whale volume ÷ total volume" />
-              <StatTile label="Whale winnings" value={<span className="tabular">{fmtUSD(stats.whaleWinnings)}</span>} hint="Net profit taken home by whales" />
+              <StatTile label="Volume" value={<span className="tabular">{fmtUSD(stats.whaleVolume)}</span>} />
+              <StatTile label="Bettors" value={<span className="tabular">{fmtInt(stats.whaleCount)}</span>} />
+              <StatTile label="Share of volume" value={<span className="tabular">{fmtPct(stats.whaleSharePct)}</span>} hint="Whale volume ÷ total volume" />
+              <StatTile label="Winnings" value={<span className="tabular">{fmtUSD(stats.whaleWinnings)}</span>} hint="Net profit taken home by whales" />
               <StatTile
-                label="Whale share of winnings"
+                label="Share of winnings"
                 value={<span className="tabular">{fmtPct(stats.whaleWinPct)}</span>}
                 hint="Whale winnings ÷ net profit of every winning position"
               />
             </div>
           </section>
-          <section className="tl-group tl-group-crowd" aria-label="Crowd">
-            <h3 className="label tl-group-head">Crowd</h3>
+          <section className="tl-group tl-group-crowd" aria-labelledby="tl-g-crowd">
+            <h3 id="tl-g-crowd" className="tl-group-head">
+              Crowd
+            </h3>
             <div className="stat-strip accent-rule">
-              <StatTile label="Crowd volume" value={<span className="tabular">{fmtUSD(stats.crowdVolume)}</span>} />
-              <StatTile label="Crowd bettors" value={<span className="tabular">{fmtInt(stats.crowdCount)}</span>} />
-              <StatTile label="Crowd avg bet" value={<span className="tabular">{fmtUSD(stats.crowdAvgBet)}</span>} />
+              <StatTile label="Volume" value={<span className="tabular">{fmtUSD(stats.crowdVolume)}</span>} />
+              <StatTile label="Bettors" value={<span className="tabular">{fmtInt(stats.crowdCount)}</span>} />
+              <StatTile label="Avg bet" value={<span className="tabular">{fmtUSD(stats.crowdAvgBet)}</span>} />
             </div>
           </section>
         </div>
@@ -454,7 +462,7 @@ function eventTimes(tl: MarketData["timeline"], shown: boolean): number[] {
   return shown ? tl.events.map((e) => e.t) : [];
 }
 
-/** Copies the page URL — which carries the whole view state — with a check-mark confirmation. */
+/** Copies the page URL, which carries the whole view state, and shows a tick for --ro-duration-confirm. */
 function CopyLink({ beforeCopy }: { beforeCopy: () => void }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef(0);
@@ -477,39 +485,25 @@ function CopyLink({ beforeCopy }: { beforeCopy: () => void }) {
         ta.remove();
       }
       setCopied(true);
+      announce("Link copied");
       window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => setCopied(false), 1800);
+      timer.current = window.setTimeout(() => setCopied(false), duration("--ro-duration-confirm"));
     } catch {
       setCopied(false);
     }
   };
 
   return (
-    <button
-      type="button"
-      className={`icon-btn sm tl-copy${copied ? " on" : ""}`}
+    <IconButton
+      variant="invisible"
+      size="small"
+      className="tl-copy"
+      icon={copied ? CopiedIcon : LinkIcon}
       onClick={copy}
-      aria-label="Copy a link to this view"
-      title="Copy a link to this exact view (range, zoom, pinned wallet, toggles)"
-    >
-      {copied ? (
-        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
-          <path d="M3 7.4l2.6 2.6L11 4.6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      ) : (
-        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
-          <path
-            d="M6 8.2a2.6 2.6 0 0 0 3.7 0l1.9-1.9a2.6 2.6 0 0 0-3.7-3.7l-.9.9M8 5.8a2.6 2.6 0 0 0-3.7 0L2.4 7.7a2.6 2.6 0 0 0 3.7 3.7l.9-.9"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          />
-        </svg>
-      )}
-      <span className="visually-hidden" aria-live="polite">
-        {copied ? "Link copied" : ""}
-      </span>
-    </button>
+      aria-label="Copy link to this view"
+      description="Keeps the range, zoom, pinned wallet and toggles"
+    />
   );
 }
+
+const CopiedIcon = () => <CheckIcon className="tl-copied ro-result" />;

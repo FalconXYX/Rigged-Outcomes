@@ -68,7 +68,7 @@ try {
 
   await page.goto(`${stack.urls.site}#/watchlist?day=${pick.day}`);
   const card = page.locator("article.cl-card").filter({ has: page.locator("h3.cl-card-title", { hasText: pick.question }) });
-  const add = card.locator("button.wl-act-btn", { hasText: "Add to main page" });
+  const add = card.locator(".wl-act button", { hasText: "Add to main page" });
   await add.waitFor({ timeout: 60_000 });
   const loadedNavigations = navigations;
 
@@ -94,7 +94,7 @@ try {
   const addingAt = Date.now();
   say(`  +${secs(clickAt, addingAt)} s  the card reads "Adding to the main page" (POST /api/request ${posted?.status ?? "?"})`);
 
-  const link = card.locator("a.wl-act-btn", { hasText: "On the main page" });
+  const link = card.locator(".wl-act a", { hasText: "On the main page" });
   const got = await showsUnless(link, timeoutMs, addGoesWrong(stack, card, clickAt, pick.condition_id));
   if (!got.shown) {
     const req = await fetch(`${stack.urls.api}/api/request?cid=${pick.condition_id}`).then((r) => r.json(), () => ({}));

@@ -1,22 +1,21 @@
-/* ── Pipeline panel (hero, right column) ───────────────────────────── */
+/* ── How it works (hero, right column) ──────────────────────────────── */
 
-/* One hairline card: a label head, then four steps in a hairline grid
-   (rows from 900px, 2×2 below). The active step: ink text + a 2px accent
-   rule. Only its visual plays; the others hold the frame at --t0. */
-.pipe {
-  --loop: 3.6s;
-  --t0: -1.8s; /* mid-loop: every visual fully built */
+/* One card: the heading, then four steps on hairlines (2×2 under 768 px, rows from 768). The active step is
+   shaded with a 2 px accent rule. Its visual plays once and holds; the others show the same built frame. */
+.card.pipe {
+  /* Inactive visuals start this far past their end, so they open on the built frame with nothing running. */
+  --t0: calc(-2 * var(--ro-duration-pipeline));
   display: flex;
   flex-direction: column;
   min-width: 0;
+  padding: 0;
 }
 
 .pipe-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
+  margin: 0;
+  padding: var(--base-size-12) var(--base-size-16);
+  font: var(--text-title-shorthand-small);
+  color: var(--fgColor-default);
 }
 
 .pipe-steps {
@@ -25,10 +24,11 @@
   padding: 0;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1px;
-  background: var(--border);
-  border-top: 1px solid var(--border);
-  border-radius: 0 0 3px 3px; /* inside the card's 4px corner */
+  gap: var(--borderWidth-thin);
+  background: var(--borderColor-muted);
+  border-top: var(--borderWidth-thin) solid var(--borderColor-muted);
+  border-radius: 0 0 calc(var(--borderRadius-medium) - var(--borderWidth-thin))
+    calc(var(--borderRadius-medium) - var(--borderWidth-thin));
   overflow: hidden;
 }
 
@@ -36,22 +36,25 @@
   position: relative;
   min-width: 0;
   display: flex;
-  background: var(--surface);
+  background: var(--bgColor-default);
+  transition: background-color var(--ro-duration-hover) var(--motion-easing-hover);
 }
 
-/* The active rule: transform only, so it never relayouts the row. */
+.pipe-step[data-active] {
+  background: var(--bgColor-muted);
+}
+
+/* The active rule grows from the top; transform only, so the row never relayouts. */
 .pipe-step::before {
   content: "";
   position: absolute;
   z-index: 1;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 2px;
-  background: var(--accent);
+  inset: 0 auto 0 0;
+  width: var(--borderWidth-thick);
+  background: var(--borderColor-accent-emphasis);
   transform: scaleY(0);
   transform-origin: 50% 0;
-  transition: transform 240ms var(--ease);
+  transition: transform var(--ro-duration-expand) var(--motion-easing-move);
   pointer-events: none;
 }
 
@@ -59,16 +62,17 @@
   transform: none;
 }
 
+/* The row follows the pointer, so its hover is the active shade above. */
 .pipe-btn {
   flex: 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 1fr auto;
-  gap: 10px;
+  gap: var(--base-size-12);
   width: 100%;
   min-width: 0;
   margin: 0;
-  padding: 12px 12px 12px 14px;
+  padding: var(--base-size-12) var(--base-size-16);
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -76,78 +80,77 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--dur) var(--ease);
-}
-
-.pipe-btn:hover {
-  background: var(--surface-2);
 }
 
 .pipe-btn:focus-visible {
-  outline-offset: -2px;
+  outline-offset: calc(-1 * var(--borderWidth-thick));
   border-radius: 0;
 }
 
-/* Label, text, figure. The text row takes any slack, so in the 2×2 the
-   figure sits just above the visual and lines up across a row no matter
-   how many lines the text beside it runs to. */
+/* Label, text, figure. The text row takes any slack, so in the 2×2 the figures of a row line up above the
+   visuals however many lines the text runs to. */
 .pipe-copy {
   display: grid;
   grid-template-rows: auto 1fr auto;
-  gap: 4px;
+  gap: var(--base-size-4);
   min-width: 0;
 }
 
 .pipe-label {
   display: flex;
   align-items: baseline;
-  gap: 8px;
-  transition: color var(--dur) var(--ease);
+  gap: var(--base-size-8);
 }
 
 .pipe-text {
-  font-size: var(--fs-sm);
+  font-size: var(--text-body-size-small);
   font-weight: 500;
   line-height: 1.45;
-  color: var(--text-2);
+  color: var(--fgColor-muted);
   text-wrap: pretty;
-  transition: color var(--dur) var(--ease);
 }
 
-/* Value over unit in the 2×2 (a 178px cell cannot hold "263 flagged
-   accounts" on one line, and one wrapping cell would break the row);
-   value and unit on one baseline from 900px. */
+/* Value over unit in the 2×2 (a 178 px cell can't hold "263 flagged accounts" on one line); one baseline
+   from 768 px. */
 .pipe-stat {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
-  margin-top: 4px;
+  gap: var(--base-size-4);
+  margin-top: var(--base-size-4);
   min-width: 0;
 }
 
-.pipe-stat b {
-  font-size: var(--fs-stat);
+/* min-height holds the line while the skeleton stands in for the value. */
+.pipe-fig {
+  display: flex;
+  align-items: center;
+  min-height: 1lh;
+  font-size: var(--text-title-size-medium);
   font-weight: 600;
   line-height: 1.1;
-  letter-spacing: -0.02em;
-  color: var(--text-2);
+  color: var(--fgColor-muted);
   white-space: nowrap;
-  transition: color var(--dur) var(--ease);
 }
 
-.pipe-step[data-active] :is(.pipe-label, .pipe-text, .pipe-stat b) {
-  color: var(--text);
+.pipe-label,
+.pipe-text,
+.pipe-fig {
+  transition: color var(--ro-duration-hover) var(--motion-easing-hover);
 }
 
-/* The visual: an inset like the card previews (surface-2 inside one hairline). */
+.pipe-step[data-active] :is(.pipe-label, .pipe-text, .pipe-fig) {
+  color: var(--fgColor-default);
+}
+
+/* The visual: an inset like the card previews. */
 .pipe-vis {
   display: block;
   width: 100%;
   aspect-ratio: 3 / 1;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xs);
-  background: var(--surface-2);
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-small);
+  background: var(--bgColor-muted);
   overflow: hidden;
 }
 
@@ -157,8 +160,7 @@
   height: 100%;
 }
 
-/* Rows from 900px: copy on the left, the visual fixed on the right. */
-@media (min-width: 900px) {
+@media (min-width: 768px) {
   .pipe-steps {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -166,62 +168,63 @@
     grid-template-columns: minmax(0, 1fr) 168px;
     grid-template-rows: auto;
     align-items: center;
-    gap: 10px 20px;
-    padding: 12px 14px 12px 16px;
+    gap: var(--base-size-12) var(--base-size-24);
   }
   .pipe-text {
-    font-size: var(--fs-ui);
+    font-size: var(--text-body-size-medium);
   }
   .pipe-stat {
     flex-direction: row;
     align-items: baseline;
     flex-wrap: wrap;
-    gap: 2px 6px;
+    gap: var(--base-size-4) var(--base-size-8);
   }
   .pipe-vis {
     width: 168px;
   }
 }
 
-/* Wide screens: the visuals earn more room. */
-@media (min-width: 1200px) {
-  .pipe-head {
-    padding: 12px 16px;
-  }
+@media (min-width: 1280px) {
   .pipe-btn {
     grid-template-columns: minmax(0, 1fr) 228px;
-    gap: 10px 24px;
-    padding: 14px 16px 14px 18px;
+    padding: var(--base-size-16);
   }
   .pipe-vis {
     width: 228px;
   }
 }
 
-/* ── Visuals: every mark is a token; motion is transform/opacity (plus the
-   odds line's dash draw). Inactive steps pause at --t0; active ones restart
-   from 0 (the panel remounts the svg on each toggle). ──────────────────── */
+/* ── Visuals ───────────────────────────────────────────────────────────
+   Every mark is a token; motion is transform and opacity (plus the odds line's dash draw). Each animation runs
+   half a loop and holds there, the built frame (pv-flow runs to its own phase, so the stream holds spread out).
+   The panel remounts a visual whenever its step turns on or off: on, it plays from 0; off, it starts past its
+   end. Under reduced motion every duration and delay is 0, so each visual opens on its built frame. */
 
 .pipe-step[data-active] .pipe-vis {
   --t0: 0s;
 }
 
-.pipe-step:not([data-active]) .pipe-vis * {
-  animation-play-state: paused;
+.pipe-vis * {
+  animation-duration: var(--ro-duration-pipeline);
+  animation-iteration-count: 0.5;
+  animation-fill-mode: both;
 }
 
 .pv-base {
-  stroke: var(--axis);
+  stroke: var(--borderColor-default);
   stroke-width: 1;
   shape-rendering: crispEdges;
 }
 
 /* 01 Fetch */
-.pv-flow {
+.pipe-vis .pv-flow {
   fill: var(--c-crowd);
   fill-opacity: 0.85;
-  animation: pv-flow 3.2s linear infinite both;
-  animation-delay: calc(var(--p) * -3.2s);
+  animation-name: pv-flow;
+  animation-duration: var(--ro-duration-pipeline-flow);
+  animation-timing-function: var(--motion-easing-linear);
+  animation-iteration-count: calc(1 + var(--p));
+  animation-delay: calc(var(--t0) - var(--p) * var(--ro-duration-pipeline-flow));
 }
 
 /* 02 Clean */
@@ -230,17 +233,19 @@
   fill-opacity: 0.75;
   transform-box: fill-box;
   transform-origin: 50% 100%;
-  animation: pv-grow var(--loop) var(--ease) infinite both;
-  animation-delay: calc(var(--t0) + var(--i) * 55ms);
+  animation-name: pv-grow;
+  animation-timing-function: var(--motion-easing-enter);
+  animation-delay: calc(var(--t0) + var(--i) * var(--ro-stagger));
 }
 
 .pv-drop {
   fill: var(--c-crowd);
-  animation: pv-drop var(--loop) var(--ease) infinite both;
-  animation-delay: calc(var(--t0) + var(--i) * 55ms);
+  animation-name: pv-drop;
+  animation-timing-function: var(--motion-easing-enter);
+  animation-delay: calc(var(--t0) + var(--i) * var(--ro-stagger));
 }
 
-/* 03 Identify */
+/* 03 Identify: --a is the share of the loop at which the scan reaches the whale. */
 .pv-whale {
   fill: var(--c-whale);
   fill-opacity: 0.7;
@@ -249,8 +254,9 @@
 .pv-flag {
   fill: var(--c-critical);
   opacity: 0;
-  animation: pv-flag var(--loop) linear infinite both;
-  animation-delay: calc(var(--t0) + var(--a));
+  animation-name: pv-flag;
+  animation-timing-function: var(--motion-easing-linear);
+  animation-delay: calc(var(--t0) + var(--a) * var(--ro-duration-pipeline));
 }
 
 .pv-pulse {
@@ -260,25 +266,28 @@
   opacity: 0;
   transform-box: fill-box;
   transform-origin: center;
-  animation: pv-pulse var(--loop) var(--ease) infinite both;
-  animation-delay: calc(var(--t0) + var(--a));
+  animation-name: pv-pulse;
+  animation-timing-function: var(--motion-easing-enter);
+  animation-delay: calc(var(--t0) + var(--a) * var(--ro-duration-pipeline));
 }
 
 .pv-scan {
-  stroke: var(--crosshair);
+  stroke: var(--fgColor-muted);
   stroke-width: 1;
   stroke-dasharray: 2 3;
-  animation: pv-scan var(--loop) linear infinite both;
+  animation-name: pv-scan;
+  animation-timing-function: var(--motion-easing-linear);
   animation-delay: var(--t0);
 }
 
-/* 04 Visualize */
+/* 04 Visualize: --d is the dot's position across the plot, 0 to 1. */
 .pv-crowd {
   fill: var(--c-crowd);
   fill-opacity: 0.22;
   transform-box: fill-box;
   transform-origin: 50% 100%;
-  animation: pv-rise var(--loop) var(--ease) infinite both;
+  animation-name: pv-rise;
+  animation-timing-function: var(--motion-easing-enter);
   animation-delay: var(--t0);
 }
 
@@ -296,19 +305,21 @@
   stroke-linejoin: round;
   stroke-linecap: round;
   stroke-dasharray: 1 1;
-  animation: pv-draw var(--loop) cubic-bezier(0.35, 0.15, 0.3, 1) infinite both;
+  animation-name: pv-draw;
+  animation-timing-function: var(--motion-easing-move);
   animation-delay: var(--t0);
 }
 
 .pv-dot {
   fill: var(--c-whale);
   fill-opacity: 0.88;
-  stroke: var(--surface-2);
+  stroke: var(--bgColor-muted);
   stroke-width: 0.6;
   transform-box: fill-box;
   transform-origin: center;
-  animation: pv-pop var(--loop) var(--ease) infinite both;
-  animation-delay: calc(var(--t0) + 0.2s + var(--d) * 1.1s);
+  animation-name: pv-pop;
+  animation-timing-function: var(--motion-easing-enter);
+  animation-delay: calc(var(--t0) + var(--ro-duration-pipeline) * (0.05 + var(--d) * 0.3));
 }
 
 .pv-dot.is-hi {
@@ -374,11 +385,11 @@
     transform: translateX(0);
     opacity: 1;
   }
-  70% {
-    transform: translateX(168px);
+  46% {
     opacity: 1;
   }
-  72% {
+  50% {
+    transform: translateX(168px);
     opacity: 0;
   }
   100% {
@@ -469,23 +480,5 @@
   100% {
     transform: scale(1);
     opacity: 0;
-  }
-}
-
-/* Reduced motion: no loops at all (the panel also stops auto-advancing);
-   every visual holds its built frame, and the rule just moves. */
-@media (prefers-reduced-motion: reduce) {
-  .pipe-step[data-active] .pipe-vis {
-    --t0: -1.8s;
-  }
-  .pipe-vis * {
-    animation-play-state: paused !important;
-  }
-  .pipe-step::before,
-  .pipe-btn,
-  .pipe-label,
-  .pipe-text,
-  .pipe-stat b {
-    transition: none;
   }
 }

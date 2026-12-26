@@ -14,7 +14,7 @@
 //                        on the page left open; open.read waits outside Vercel (gate:open.read busy, 503 with
 //                        Retry-After 30, its next check 600 s on, a `waiting` later, the model lane not paused, no
 //                        step prompt while busy); "+ Add to main page" during the wait lands within 5 min and
-//                        wallets.score runs in the background; "Watch this market" clicked in a second browser
+//                        wallets.score runs in the background; "Watch" clicked in a second browser
 //                        within a second of that add lands too; Vercel refusing the next 3 wake-ups does not lose
 //                        the next check (within 15 min of its time); the page left open shows yesterday's list with
 //                        no hedging words; Gemma free again: the next check (about 10 min on) reads, step prompts
@@ -230,7 +230,7 @@ function hedging(text) {
 }
 /** An Open now card by its question. */
 const openCard = (page, card) => page.locator("article.op-card").filter({ has: page.locator("h3.cl-card-title", { hasText: card.question.slice(0, 80) }) }).first();
-/** What an Open now card's action reads ("Watch this market", "Watching Stop watching"). */
+/** What an Open now card's action reads ("Watch", "Watching Stop watching"). */
 const openFace = (card) =>
   card
     .locator(".cl-card-foot .wl-act, .wl-act")
@@ -434,7 +434,7 @@ await group("later", 0, { scores: "answer" }, async (g) => {
   const card = cards[0];
   const C = await openPage(browser, stack);
   g.pages.push(C);
-  const watchBtn = openCard(C, card).getByRole("button", { name: "Watch this market" });
+  const watchBtn = openCard(C, card).getByRole("button", { name: /^Watch\b/ });
   await watchBtn.waitFor({ timeout: 30_000 });
   const addAt = Date.now();
   const w = watch(addAt, { card: () => faceOf(B.page, pick) }, "add", say);
@@ -460,7 +460,7 @@ await group("later", 0, { scores: "answer" }, async (g) => {
   if (!landedAt) await report.shot(B.page, "later-add");
   report.row(
     "two actions close together",
-    '"Watch this market" clicked on a seeded Open now card in a second browser within 1 s of the add\'s click: both land (the watch is listed, the add is done)',
+    '"Watch" clicked on a seeded Open now card in a second browser within 1 s of the add\'s click: both land (the watch is listed, the add is done)',
     `the watch clicked ${watchClicked - addClicked} ms after the add's click; its card "${await openFace(openCard(C, card))}"${watching === null ? " (never \"Watching\")" : ` (Watching after ${(watching / 1000).toFixed(1)} s)`}; API watching=${apiWatch?.watching}, on the job's watchlist: ${listed}; the add ${req.request?.status ?? "none"}`,
     watchClicked - addClicked <= 1000 && watching !== null && apiWatch?.watching === true && listed && req.request?.status === "added",
   );

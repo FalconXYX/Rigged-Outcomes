@@ -27,6 +27,9 @@ function trim(v: number) {
 /** 1,284 */
 export const fmtInt = (v: number | null | undefined) => (v == null || !isFinite(v) ? "—" : num0(v));
 
+/** "1 whale", "1,284 whales": a count with its noun. */
+export const plural = (n: number, one: string, many = `${one}s`): string => `${fmtInt(n)} ${n === 1 ? one : many}`;
+
 /** 30.9% (one decimal, like the Dash app) */
 export const fmtPct = (v: number | null | undefined, digits = 1) =>
   v == null || !isFinite(v) ? "—" : `${v.toFixed(digits)}%`;

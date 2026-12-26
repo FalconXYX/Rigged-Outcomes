@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { Button, Link, SkeletonBox } from "@primer/react";
+import { ArrowDownIcon, ArrowRightIcon } from "@primer/octicons-react";
 import type { MarketIndex, MarketIndexEntry } from "../types";
 import type { Async } from "../lib/data";
-import { fmtDate, fmtDay, fmtDayYY, fmtInt, fmtPct, fmtT, fmtUSDCompact, smartQuotes, toDate } from "../lib/format";
+import { fmtDate, fmtDay, fmtDayYY, fmtInt, fmtPct, fmtT, fmtUSDCompact, plural, smartQuotes, toDate } from "../lib/format";
 import { href, setQuery, useQuery } from "../lib/router";
 import { announce } from "../lib/announce";
 import { prefersReducedMotion } from "../lib/useSize";
-import { Button, ErrorNote, Legend, Segmented, Switch, Toolbar, ToolbarGroup, type LegendItem } from "../components/ui";
+import { ErrorNote, Legend, Segmented, Switch, Toolbar, ToolbarGroup, type LegendItem } from "../components/ui";
 import { MiniTimeline } from "./home/MiniTimeline";
 import { FlagMix } from "./home/FlagMix";
 import { Pipeline } from "./home/Pipeline";
@@ -83,7 +85,7 @@ export function ResolvedChip({ outcome }: { outcome: string | null }) {
 
 /* ── Hero: copy on the left, the pipeline panel on the right ───────────── */
 
-/** Smooth-scrolls to the Markets section and parks focus on its title. */
+/** Scrolls to the Markets section and parks focus on its title. */
 function exploreMarkets() {
   const section = document.getElementById("markets");
   if (!section) return;
@@ -92,24 +94,23 @@ function exploreMarkets() {
 }
 
 /** The dataset figures live in the pipeline panel beside the copy, not here too. */
-function Hero({ markets }: { markets?: MarketIndexEntry[] }) {
+function Hero({ markets, loading }: { markets?: MarketIndexEntry[]; loading?: boolean }) {
   return (
     <section className="hero" aria-labelledby="hero-title">
       <div className="container hero-grid">
         <div className="hero-copy">
-          <p className="eyebrow">Insider-trading signals · Polymarket</p>
+          <p className="hero-kicker">Insider trading and whale winnings</p>
           <h1 id="hero-title" className="hero-title">
-            <span className="gradient-text">Rigged Outcomes</span>
+            Rigged Outcomes
           </h1>
           <p className="hero-lede lede">
-            Detects potential insider trading on Polymarket prediction markets by analyzing who traded profitably before
-            major outcomes occurred.
+            Who really wins on prediction markets: the few who knew first, and the few who bet big.
           </p>
-          <Button variant="solid" className="hero-cta" onClick={exploreMarkets}>
-            Explore markets ↓
+          <Button variant="primary" size="large" className="hero-cta" trailingVisual={ArrowDownIcon} onClick={exploreMarkets}>
+            Explore markets
           </Button>
         </div>
-        <Pipeline markets={markets} />
+        <Pipeline markets={markets} loading={loading} />
       </div>
     </section>
   );
@@ -129,27 +130,33 @@ function Figure({ label, value, keyColor }: { label: string; value: ReactNode; k
   );
 }
 
+/** A plain left click names the title for the view transition, so it glides into the market page's h1. */
+function glideTitle(e: MouseEvent<HTMLAnchorElement>) {
+  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.currentTarget.style.viewTransitionName = "ro-title";
+}
+
 /**
- * The whole card links to the timeline through the title link's stretched
- * ::after; the Flagged-traders action sits above that overlay as its own link
- * (never an <a> inside an <a>). "Timeline →" is the same destination as the
- * title, so it is a visual affordance only.
+ * The whole card links to the timeline through the title link's stretched ::after; the Flagged-traders link sits
+ * above that overlay as its own link (never an <a> inside an <a>). "Timeline" is the title's destination, so it is
+ * a visual affordance only.
  */
 function MarketCard({
   m,
   i,
-  animate,
+  intro,
   itemRef,
 }: {
   m: MarketIndexEntry;
   i: number;
-  animate: boolean;
+  intro: boolean;
   itemRef: (el: HTMLLIElement | null) => void;
 }) {
-  const [ref, phase] = useReveal<HTMLElement>(animate);
+  const [ref, phase] = useReveal<HTMLElement>(intro);
+  const title = smartQuotes(m.title);
   return (
-    <li ref={itemRef} className="mc-item" style={{ "--i": i } as CSSProperties}>
-      <article ref={ref} className="card market-card" data-phase={phase} aria-labelledby={`mc-${m.name}-title`}>
+    <li ref={itemRef} className="mc-item">
+      <article ref={ref} className={intro ? "card market-card ro-enter" : "card market-card"} style={{ "--ro-i": i } as CSSProperties} data-phase={phase} aria-labelledby={`mc-${m.name}-title`}>
         <div className="mc-top label">
           <ResolvedChip outcome={m.correctOutcome} />
           <span className="mc-dates tabular" title={spanTitle(m.start, m.end)}>
@@ -157,8 +164,8 @@ function MarketCard({
           </span>
         </div>
         <h3 className="mc-title" id={`mc-${m.name}-title`}>
-          <a className="mc-link" href={href.market(m.name)}>
-            {smartQuotes(m.title)}
+          <a className="mc-link" href={href.market(m.name)} title={title} onClick={glideTitle}>
+            {title}
           </a>
         </h3>
         <MiniTimeline m={m} />
@@ -173,11 +180,13 @@ function MarketCard({
         </dl>
         <div className="mc-foot">
           <span className="mc-act" aria-hidden>
-            Timeline →
+            Timeline
+            <ArrowRightIcon size={16} />
           </span>
-          <a className="mc-act mc-act-alt" href={href.market(m.name, "traders")}>
-            Flagged traders<span className="visually-hidden">: {shortTitle(m)}</span> <span aria-hidden>→</span>
-          </a>
+          <Link className="mc-act mc-act-alt" href={href.market(m.name, "traders")}>
+            Flagged traders<span className="visually-hidden">: {shortTitle(m)}</span>
+            <ArrowRightIcon size={16} />
+          </Link>
         </div>
       </article>
     </li>
@@ -193,16 +202,39 @@ const PREVIEW_KEY: LegendItem[] = [
   { key: "event", label: "Event", color: "var(--c-event)", shape: "dash" },
 ];
 
-function SkeletonCard({ i }: { i: number }) {
+/** A skeleton bar in a box that already holds the line's final height, so nothing shifts when the bar shows. */
+function Bone({ line, width = "100%", height = "100%" }: { line: string; width?: string; height?: string }) {
   return (
-    <li className="mc-item" style={{ "--i": i } as CSSProperties} aria-hidden>
+    <div className={`mc-bone mc-bone-${line}`}>
+      <SkeletonBox delay="short" width={width} height={height} />
+    </div>
+  );
+}
+
+/** The card's anatomy at the card's heights. */
+function SkeletonCard() {
+  return (
+    <li className="mc-item" aria-hidden>
       <div className="card market-card is-skeleton">
-        <span className="sk sk-top" />
-        <span className="sk sk-line" />
-        <span className="sk sk-preview" />
-        <span className="sk sk-bar" />
-        <span className="sk sk-figs" />
-        <span className="sk sk-foot" />
+        <Bone line="label" width="160px" height="12px" />
+        <Bone line="title" width="80%" height="16px" />
+        <Bone line="preview" />
+        <div className="fm">
+          <Bone line="label" width="136px" height="12px" />
+          <Bone line="bar" />
+          <Bone line="legend" width="60%" height="12px" />
+        </div>
+        <div className="mc-figs">
+          {Array.from({ length: 4 }, (_, i) => (
+            <div key={i} className="mc-fig">
+              <Bone line="label" width="64px" height="12px" />
+              <Bone line="value" width="56px" height="20px" />
+            </div>
+          ))}
+        </div>
+        <div className="mc-foot">
+          <Bone line="act" width="200px" height="14px" />
+        </div>
       </div>
     </li>
   );
@@ -213,7 +245,7 @@ let introPlayed = false;
 
 export function Home({ index }: { index: Async<MarketIndex> }) {
   const markets = index.data?.markets;
-  const [intro] = useState(() => !introPlayed);
+  const [intro, setIntro] = useState(() => !introPlayed);
   useEffect(() => {
     if (markets) introPlayed = true;
   }, [markets]);
@@ -238,12 +270,14 @@ export function Home({ index }: { index: Async<MarketIndex> }) {
   const show = useCallback(
     (next: HomeView) => {
       snapshot();
+      // A moved card would replay its entrance, and a card filtered back in arrives through useFlip's fade instead.
+      setIntro(false);
       setSaved(saveView(next));
       setQuery(viewQuery(next));
       if (!markets) return;
       const n = filterMarkets(markets, next).length;
       const by = SORT_OPTIONS.find((o) => o.value === next.sort)?.label ?? "";
-      announce(`${fmtInt(n)} ${n === 1 ? "market" : "markets"} shown, sorted by ${by}`);
+      announce(`${plural(n, "market")} shown, sorted by ${by}`);
     },
     [snapshot, markets],
   );
@@ -257,9 +291,16 @@ export function Home({ index }: { index: Async<MarketIndex> }) {
   const changeFlagged = useCallback((v: boolean) => show({ sort, ...filters, flagged: v }), [sort, filters, show]);
   const clearTools = useCallback(() => show(DEFAULT_VIEW), [show]);
 
+  const count =
+    markets && ordered
+      ? ordered.length === markets.length
+        ? plural(markets.length, "market")
+        : `${fmtInt(ordered.length)} of ${plural(markets.length, "market")}`
+      : null;
+
   return (
-    <div className={`home${intro ? "" : " no-intro"}`}>
-      <Hero markets={markets} />
+    <div className="home">
+      <Hero markets={markets} loading={index.status === "loading"} />
       <section
         id="markets"
         className="container markets"
@@ -267,45 +308,59 @@ export function Home({ index }: { index: Async<MarketIndex> }) {
         aria-busy={index.status === "loading"}
       >
         <div className="section-head markets-head">
-          <h2 id="markets-title" className="section-title" tabIndex={-1}>
-            Markets
-          </h2>
-          <p className="section-sub">Pick a market to see when the big winning bets landed and which accounts were flagged.</p>
-          <div className="preview-key" role="group" aria-label="How to read a preview">
-            <Legend items={PREVIEW_KEY} />
+          <div className="markets-title-row">
+            <h2 id="markets-title" className="section-title" tabIndex={-1}>
+              Markets
+            </h2>
+            {count && <p className="markets-count tabular">{count}</p>}
           </div>
+          <p className="markets-sub">Pick a market to see when the big winning bets landed and which accounts were flagged.</p>
+          <Toolbar
+            label="Sort & filter"
+            active={active}
+            defaultOpen={linked}
+            onClear={clearTools}
+            aria-label="Sort and filter markets"
+          >
+            <ToolbarGroup label="Sort">
+              <Segmented value={sort} options={SORT_OPTIONS} onChange={changeSort} label="Sort markets by" narrow="dropdown" />
+            </ToolbarGroup>
+            <ToolbarGroup label="Resolved">
+              <Segmented value={filters.resolved} options={RESOLVED_OPTIONS} onChange={changeResolved} label="Resolved outcome" />
+            </ToolbarGroup>
+            <ToolbarGroup>
+              <Switch checked={filters.flagged} onChange={changeFlagged} label="Flagged only" />
+            </ToolbarGroup>
+          </Toolbar>
         </div>
-        {/* A view from the saved choice alone starts closed; its dot still shows. */}
-        <Toolbar
-          label="Sort & filter"
-          active={active}
-          defaultOpen={active && linked}
-          onClear={clearTools}
-          aria-label="Sort and filter markets"
-        >
-          <ToolbarGroup label="Sort">
-            <Segmented value={sort} options={SORT_OPTIONS} onChange={changeSort} label="Sort markets by" />
-          </ToolbarGroup>
-          <ToolbarGroup label="Resolved">
-            <Segmented value={filters.resolved} options={RESOLVED_OPTIONS} onChange={changeResolved} label="Resolved outcome" />
-          </ToolbarGroup>
-          <ToolbarGroup>
-            <Switch checked={filters.flagged} onChange={changeFlagged} label="Only markets with flagged wallets" />
-          </ToolbarGroup>
-        </Toolbar>
         {index.status === "error" ? (
-          <ErrorNote error={index.error} />
+          <ErrorNote error={index.error}>
+            <Button
+              onClick={() => {
+                // Retry unmounts this button; park focus on the section title so it isn't lost.
+                document.getElementById("markets-title")?.focus();
+                index.retry();
+              }}
+            >
+              Retry
+            </Button>
+          </ErrorNote>
         ) : (
-          <ul className="market-grid">
+          <>
+            <div className="preview-key" role="group" aria-label="How to read a preview">
+              <Legend items={PREVIEW_KEY} />
+            </div>
+            <ul className="market-grid">
             {!ordered && (
               <li className="visually-hidden" role="status">
                 Loading markets…
               </li>
             )}
             {ordered
-              ? ordered.map((m, i) => <MarketCard key={m.name} m={m} i={i} animate={intro} itemRef={register(m.name)} />)
-              : Array.from({ length: 7 }, (_, i) => <SkeletonCard key={i} i={i} />)}
-          </ul>
+              ? ordered.map((m, i) => <MarketCard key={m.name} m={m} i={i} intro={intro} itemRef={register(m.name)} />)
+              : Array.from({ length: 6 }, (_, i) => <SkeletonCard key={i} />)}
+            </ul>
+          </>
         )}
       </section>
     </div>

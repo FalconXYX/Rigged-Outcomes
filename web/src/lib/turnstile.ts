@@ -117,7 +117,7 @@ export async function botToken(sitekey: string, action: BotAction, slot?: HTMLEl
   let temp: HTMLElement | null = null;
   if (!host || !host.isConnected) {
     temp = document.createElement("div");
-    temp.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:60";
+    temp.className = "ts-corner";
     document.body.appendChild(temp);
     host = temp;
   }

@@ -12,7 +12,7 @@ import "./open-now.css";
 // "Open now": markets still open where a few people will know the answer
 // before the public, and this week's news shows them moving toward it
 // (watchlist/opennow.py writes open.json, served by the API). The latest list's
-// cards (at most 3), in the closed cards' grid, each under an indigo rule:
+// cards (at most 3), in the closed cards' grid, each under an blue rule:
 // Polymarket's question, the headline that put it on the list as a quote (a
 // dated card with no headline shows its date there instead: when the answer
 // comes out and why it is already decided), who knows first, and at the foot
@@ -79,7 +79,7 @@ const DATED: Record<string, [lead: string, why: string]> = {
 
 /**
  * A dated card with no headline, in the quote's place and at its height: a
- * calendar tile under the indigo rule (the month, with the year when it is
+ * calendar tile under the blue rule (the month, with the year when it is
  * not the list's, over the day) and beside it when the answer comes out (at
  * the event the data names, else on the day: "Result announced Nov 14") and
  * why it is already decided. The tile repeats the line's date, so a screen
@@ -117,7 +117,7 @@ function DateBlock({ c, day }: { c: OpenCard; day: string }) {
 
 /**
  * The headline that put the market on the list, as a quote: the headline in
- * ink after the section's indigo rule, "Reuters · Nov 12" under it, the whole
+ * ink after the section's blue rule, "Reuters · Nov 12" under it, the whole
  * of it a link to the article (plain text when its address isn't https:
  * httpsOnly). With no headline, a dated card shows its date block; an any-day
  * card (not expected) says until when.

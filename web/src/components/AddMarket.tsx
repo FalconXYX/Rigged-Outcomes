@@ -84,6 +84,7 @@ export function AddMarket() {
           aria-label="Add a market"
           size="small"
           leadingVisual={PlusIcon}
+          className="ro-btn-key"
           onPointerEnter={preload}
           onFocus={preload}
         >

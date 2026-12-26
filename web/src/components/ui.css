@@ -121,6 +121,34 @@
   min-width: 0;
 }
 
+/* ── Key button ────────────────────────────────────────────────────── */
+
+/* A default Primer button in its card's key (--key-ink, --key-fill; the accent when unset): outlined on the
+   page at rest, filled on hover, press and while open. Disabled keeps Primer's grey (its own tokens). */
+.ro-btn-key {
+  --button-default-fgColor-rest: var(--key-ink, var(--fgColor-accent));
+  --button-default-bgColor-rest: var(--bgColor-default);
+  --button-default-borderColor-rest: var(--key-ink, var(--fgColor-accent));
+  --button-default-bgColor-hover: var(--key-fill, var(--bgColor-accent-emphasis));
+  --button-default-borderColor-hover: var(--key-fill, var(--bgColor-accent-emphasis));
+  --button-default-bgColor-active: var(--key-fill, var(--bgColor-accent-emphasis));
+  --button-default-borderColor-active: var(--key-fill, var(--bgColor-accent-emphasis));
+}
+
+.ro-btn-key:is(:hover, :active, [aria-expanded="true"]) {
+  --button-default-fgColor-rest: var(--fgColor-onEmphasis);
+}
+
+.ro-btn-key :is([data-component="leadingVisual"], [data-component="trailingVisual"]) {
+  color: inherit;
+}
+
+/* Primer's ring sits on the border, the same hue as a keyed one: this one sits outside it. (0,2,1) beats
+   Primer's (0,2,0) in any load order. */
+:is(button, a).ro-btn-key:focus-visible {
+  outline-offset: 2px;
+}
+
 /* ── Toolbar (sort / filter behind one button) ─────────────────────── */
 
 /* The bar collapses as one box (.ro-expand); its padding and rule sit on the inner box so it closes to zero. */
@@ -289,6 +317,46 @@ button.legend-item.keyed.off {
 
 .tip-nokey {
   width: 16px;
+}
+
+/* ── The three icons (who.tsx) ───────────────────────────────────── */
+
+.who {
+  flex: none;
+  vertical-align: -3px;
+}
+
+.who.is-whale {
+  fill: var(--look-on-yellow);
+}
+
+.who.is-whale circle {
+  fill: var(--look-2);
+}
+
+.who-sea {
+  fill: none;
+  stroke: var(--look-on-yellow);
+  stroke-width: 1.9;
+  stroke-linecap: round;
+}
+
+.who.is-spy {
+  fill: var(--look-on-red);
+}
+
+.who.is-spy circle {
+  fill: var(--look-5);
+}
+
+.who.is-person {
+  fill: var(--look-person);
+}
+
+.who.is-person circle {
+  fill: var(--look-person-disc);
+  stroke: var(--look-person-edge);
+  stroke-width: 1.2;
 }
 
 /* ── Errors ──────────────────────────────────────────────────────── */

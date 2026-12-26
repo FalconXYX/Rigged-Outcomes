@@ -103,6 +103,7 @@ function ViewTabs({
         href={href.market(name, "traders")}
         aria-current={current("traders")}
         counter={flagged != null ? fmtInt(flagged) : undefined}
+        className={flagged ? "market-tab-flagged" : undefined}
       >
         Flagged traders
       </UnderlineNav.Item>

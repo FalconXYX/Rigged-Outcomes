@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { Button, Link, SkeletonBox } from "@primer/react";
-import { ArrowDownIcon, ArrowRightIcon } from "@primer/octicons-react";
+import { ArrowRightIcon } from "@primer/octicons-react";
 import type { MarketIndex, MarketIndexEntry } from "../types";
 import type { Async } from "../lib/data";
 import { fmtDate, fmtDay, fmtDayYY, fmtInt, fmtPct, fmtT, fmtUSDCompact, plural, smartQuotes, toDate } from "../lib/format";
 import { href, setQuery, useQuery } from "../lib/router";
 import { announce } from "../lib/announce";
-import { prefersReducedMotion } from "../lib/useSize";
 import { ErrorNote, Legend, Segmented, Switch, Toolbar, ToolbarGroup, type LegendItem } from "../components/ui";
+import { Hero } from "./home/Hero";
 import { MiniTimeline } from "./home/MiniTimeline";
 import { FlagMix } from "./home/FlagMix";
-import { Pipeline } from "./home/Pipeline";
 import { useReveal } from "./home/useReveal";
 import { useFlip } from "./home/useFlip";
 import {
@@ -80,39 +79,6 @@ export function ResolvedChip({ outcome }: { outcome: string | null }) {
       <span className="key-dot" aria-hidden />
       Resolved · <b>{outcome}</b>
     </span>
-  );
-}
-
-/* ── Hero: copy on the left, the pipeline panel on the right ───────────── */
-
-/** Scrolls to the Markets section and parks focus on its title. */
-function exploreMarkets() {
-  const section = document.getElementById("markets");
-  if (!section) return;
-  section.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
-  document.getElementById("markets-title")?.focus({ preventScroll: true });
-}
-
-/** The dataset figures live in the pipeline panel beside the copy, not here too. */
-function Hero({ markets, loading }: { markets?: MarketIndexEntry[]; loading?: boolean }) {
-  return (
-    <section className="hero" aria-labelledby="hero-title">
-      <div className="container hero-grid">
-        <div className="hero-copy">
-          <p className="hero-kicker">Insider trading and whale winnings</p>
-          <h1 id="hero-title" className="hero-title">
-            Rigged Outcomes
-          </h1>
-          <p className="hero-lede lede">
-            Who really wins on prediction markets: the few who knew first, and the few who bet big.
-          </p>
-          <Button variant="primary" size="large" className="hero-cta" trailingVisual={ArrowDownIcon} onClick={exploreMarkets}>
-            Explore markets
-          </Button>
-        </div>
-        <Pipeline markets={markets} loading={loading} />
-      </div>
-    </section>
   );
 }
 
@@ -300,7 +266,7 @@ export function Home({ index }: { index: Async<MarketIndex> }) {
 
   return (
     <div className="home">
-      <Hero markets={markets} loading={index.status === "loading"} />
+      <Hero />
       <section
         id="markets"
         className="container markets"

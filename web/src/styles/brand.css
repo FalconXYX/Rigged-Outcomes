@@ -1,5 +1,5 @@
 /*
- * The one theme override: Primer's look in the site's ink and indigo, set in Montserrat. Every colour, font
+ * The one theme override: Primer's look in the site's colours, set in Montserrat. Every colour, font
  * and radius that differs from Primer lives here, and no other file declares a value that differs by theme.
  * :root plus Primer's own attribute pair is (0,3,0), above Primer's (0,2,0) theme blocks in any load order.
  */
@@ -13,36 +13,60 @@
 :root[data-color-mode="light"][data-light-theme="light"] {
   color-scheme: light;
 
-  /* brand palette (contrast on white: indigo 6.15:1; steel carries white tile labels at 4.55:1) */
-  --brand-indigo: #505da0;
-  --brand-indigo-fill: #505da0;
+  /* brand palette (contrast on white: blue 6.88:1; steel carries white tile labels at 4.55:1) */
+  --brand-blue: #255f85;
+  --brand-blue-fill: #255f85;
   --brand-red: #cf203e;
   --brand-teal: #0d9488;
   --brand-orange: #e8730c;
   --brand-violet: #7c5cd6;
   --brand-steel: #68778d;
   --brand-slate: #64748b;
+  --brand-blue-fill-hover: #1a5275;             /* white text 8.37:1 */
+  --brand-blue-fill-active: #124565;            /* white text 10.17:1 */
+  --brand-red-fill: var(--brand-red);           /* white text 5.34:1 */
+  --brand-orange-ink: #ae590a;                  /* 4.96:1 on white, 4.66:1 on #f6f8fa */
+  --brand-orange-fill: var(--brand-orange-ink); /* white text 4.96:1 */
+  --brand-slate-fill: var(--brand-slate);       /* white text 4.76:1 */
   --ro-crowd-stop-top: 0.3;
   --ro-crowd-stop-bottom: 0.06;
 
   /* accent: links, focus, selection, checked controls, current nav and tab */
-  --fgColor-accent: var(--brand-indigo);
-  --bgColor-accent-emphasis: var(--brand-indigo-fill);
-  --bgColor-accent-muted: #eef0fa;
-  --borderColor-accent-emphasis: var(--brand-indigo-fill);
-  --borderColor-accent-muted: #505da066;
-  --focus-outline-color: var(--brand-indigo);
-  --control-checked-bgColor-hover: #46529a;
-  --control-checked-bgColor-active: #3d4888;
-  --selection-bgColor: #505da033;
-  --underlineNav-borderColor-active: var(--brand-indigo);
+  --fgColor-accent: var(--brand-blue);
+  --bgColor-accent-emphasis: var(--brand-blue-fill);
+  --bgColor-accent-muted: #e9f2f9;
+  --borderColor-accent-emphasis: var(--brand-blue-fill);
+  --borderColor-accent-muted: #255f8566;
+  --focus-outline-color: var(--brand-blue);
+  --control-checked-bgColor-hover: var(--brand-blue-fill-hover);
+  --control-checked-bgColor-active: var(--brand-blue-fill-active);
+  --selection-bgColor: #255f8533;
+  --underlineNav-borderColor-active: var(--brand-blue);
 
-  /* primary button in ink (white text 14.6:1) */
-  --button-primary-bgColor-rest: #25292e;
-  --button-primary-bgColor-hover: #32383f;
-  --button-primary-bgColor-active: #1f2328;
-  --button-primary-bgColor-disabled: #818b98;
-  --button-primary-borderColor-disabled: #818b98;
+  /* the look: yellow is a whale, red a suspicious account, wine the odds, blue everyone else */
+  --look-2: #ffc857;
+  --look-5: #c5283d;
+  --look-odds: #481d24;                         /* 14.22:1 on white */
+  --look-on-yellow: #481d24;                    /* 9.24:1 on --look-2 */
+  --look-on-red: #ffffff;                       /* 5.61:1 on --look-5 */
+  --look-person: #205a80;                       /* 6.07:1 on its disc */
+  --look-person-disc: #dbebf5;
+  --look-person-edge: #5a92b5;                  /* 3.38:1 on white */
+  --look-blue-1: #89c6ec;
+  --look-blue-2: #489acb;
+  --look-blue-3: #255f85;
+  --look-blue-4: #114262;
+
+  /* success in the brand teal; the flagged counter's fill */
+  --fgColor-success: #0b7d73;                   /* brand teal at text contrast, 5.01:1 on white */
+  --ro-counter-critical-bgColor: #fbeef0;       /* #cf203e on it 4.73:1 */
+
+  /* primary button in blue */
+  --button-primary-bgColor-rest: var(--brand-blue-fill); /* white text 6.88:1 */
+  --button-primary-bgColor-hover: var(--brand-blue-fill-hover);
+  --button-primary-bgColor-active: var(--brand-blue-fill-active);
+  --button-primary-bgColor-disabled: #96b4ca;
+  --button-primary-borderColor-disabled: #96b4ca;
   --button-primary-fgColor-rest: #ffffff;
   --button-primary-iconColor-rest: #ffffffcc;
   --button-primary-fgColor-disabled: #ffffffcc;
@@ -54,40 +78,64 @@
 :root[data-color-mode="dark"][data-dark-theme="dark"] {
   color-scheme: dark;
 
-  /* brand palette (contrast on #0d1117: indigo 5.68:1; the fill takes white text at 5.35:1) */
-  --brand-indigo: #7b86de;
-  --brand-indigo-fill: #5763bd;
+  /* brand palette (contrast on #0d1117: blue 7.18:1; the fill takes white text at 5.94:1) */
+  --brand-blue: #5ea7d5;
+  --brand-blue-fill: #276994;
   --brand-red: #ec4a64;
   --brand-teal: #1a9e90;
   --brand-orange: #d07f0a;
   --brand-violet: #8a78e6;
   --brand-steel: #94a0b2;
   --brand-slate: #8d9bb0;
+  --brand-blue-fill-hover: #2a6e9a;             /* white text 5.53:1 */
+  --brand-blue-fill-active: #2d729f;            /* white text 5.22:1 */
+  --brand-red-fill: #cf203e;                    /* white text 5.34:1; #ec4a64 takes white at 3.66:1 */
+  --brand-orange-ink: var(--brand-orange);      /* 6.06:1 on #0d1117 */
+  --brand-orange-fill: #ae590a;                 /* white text 4.96:1 */
+  --brand-slate-fill: #64748b;                  /* white text 4.76:1 */
   --ro-crowd-stop-top: 0.42;
   --ro-crowd-stop-bottom: 0.08;
 
   /* accent */
-  --fgColor-accent: var(--brand-indigo);
-  --bgColor-accent-emphasis: var(--brand-indigo-fill);
-  --bgColor-accent-muted: #7b86de1f;
-  --borderColor-accent-emphasis: var(--brand-indigo-fill);
-  --borderColor-accent-muted: #7b86de66;
-  --focus-outline-color: var(--brand-indigo);
-  --control-checked-bgColor-hover: #5a66c2;
-  --control-checked-bgColor-active: #5e6ac8;
-  --selection-bgColor: #5763bdb3;
-  --underlineNav-borderColor-active: var(--brand-indigo);
+  --fgColor-accent: var(--brand-blue);
+  --bgColor-accent-emphasis: var(--brand-blue-fill);
+  --bgColor-accent-muted: #5ea7d51f;
+  --borderColor-accent-emphasis: var(--brand-blue-fill);
+  --borderColor-accent-muted: #5ea7d566;
+  --focus-outline-color: var(--brand-blue);
+  --control-checked-bgColor-hover: var(--brand-blue-fill-hover);
+  --control-checked-bgColor-active: var(--brand-blue-fill-active);
+  --selection-bgColor: #276994b3;
+  --underlineNav-borderColor-active: var(--brand-blue);
 
-  /* primary button in near-white ink (#0d1117 text 17.4:1) */
-  --button-primary-bgColor-rest: #f0f6fc;
-  --button-primary-bgColor-hover: #d1d9e0;
-  --button-primary-bgColor-active: #b7bdc8;
-  --button-primary-bgColor-disabled: #3d444d;
-  --button-primary-borderColor-disabled: #3d444d;
-  --button-primary-fgColor-rest: #0d1117;
-  --button-primary-iconColor-rest: #0d1117cc;
-  --button-primary-fgColor-disabled: #f0f6fc66;
+  /* the look */
+  --look-2: #ffce6f;
+  --look-5: #dc3d50;                            /* 4.35:1 on #0d1117 */
+  --look-odds: #f7e7e2;                         /* 15.76:1 on #0d1117 */
+  --look-on-yellow: #481d24;                    /* 9.69:1 on --look-2 */
+  --look-on-red: #0d1117;                       /* 4.35:1 on --look-5 */
+  --look-person: #a7d9f6;                       /* 7.93:1 on its disc */
+  --look-person-disc: #22394a;
+  --look-person-edge: #5a92b5;                  /* 5.6:1 on #0d1117 */
+  --look-blue-1: #a7d9f6;
+  --look-blue-2: #77bce6;
+  --look-blue-3: #4d9bcb;
+  --look-blue-4: #3179a6;
+
+  /* success in the brand teal; the flagged counter's fill */
+  --fgColor-success: var(--brand-teal);         /* 5.71:1 on #0d1117 */
+  --ro-counter-critical-bgColor: #1e151d;       /* #ec4a64 on it 4.86:1 */
+
+  /* primary button in blue */
+  --button-primary-bgColor-rest: var(--brand-blue-fill); /* white text 5.94:1 */
+  --button-primary-bgColor-hover: var(--brand-blue-fill-hover);
+  --button-primary-bgColor-active: var(--brand-blue-fill-active);
+  --button-primary-bgColor-disabled: #213e52;
+  --button-primary-borderColor-disabled: #213e52;
+  --button-primary-fgColor-rest: #ffffff;
+  --button-primary-iconColor-rest: #ffffff;
+  --button-primary-fgColor-disabled: #ffffff66;
   --button-primary-shadow-selected: 0 0 0 0 #00000000;
-  --buttonCounter-primary-bgColor-rest: #0d111733;
+  --buttonCounter-primary-bgColor-rest: #ffffff33;
   --button-default-borderColor-hover: #656c76;
 }

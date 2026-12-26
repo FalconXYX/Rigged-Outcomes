@@ -18,7 +18,7 @@ export function BrandMark({ size = 24 }: { size?: number }) {
       <defs>
         <linearGradient id={id} x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
           <stop offset="0" style={{ stopColor: "var(--brand-red)" }} />
-          <stop offset="1" style={{ stopColor: "var(--brand-indigo)" }} />
+          <stop offset="1" style={{ stopColor: "var(--brand-blue)" }} />
         </linearGradient>
       </defs>
       <rect width="32" height="32" rx="4" style={{ fill: `url(#${id})` }} />

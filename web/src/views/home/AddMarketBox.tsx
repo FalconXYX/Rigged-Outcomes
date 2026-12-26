@@ -162,7 +162,7 @@ export default function AddMarketBox({ onClose, field }: { onClose: () => void; 
               void look(pasted);
             }}
           />
-          <Button type="submit" loading={useDelayed(busy)}>
+          <Button type="submit" variant="primary" loading={useDelayed(busy)}>
             Look up
           </Button>
         </div>

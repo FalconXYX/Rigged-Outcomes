@@ -19,7 +19,7 @@
 
 .wl-sec-icon {
   flex: none;
-  color: var(--fgColor-muted);
+  color: var(--fgColor-accent);
 }
 
 /* "Recently closed" is the archive: a size down, in the muted ink */
@@ -101,21 +101,27 @@
 }
 
 /* A closed card's colour: its verdict's. --vc is the rule and the marks,
-   --vc-ink the same hue as text (the amber mixed toward the ink, so its label
-   reads). An open card has none and takes the accent. */
+   --vc-ink the same hue as text, --key-ink and --key-fill its buttons
+   (.ro-btn-key). An open card has none and takes the accent. */
 [data-verdict="potential case"] {
   --vc: var(--c-critical);
   --vc-ink: var(--c-critical);
+  --key-ink: var(--c-critical);
+  --key-fill: var(--brand-red-fill);
 }
 
 [data-verdict="weak"] {
   --vc: var(--c-highlight);
-  --vc-ink: color-mix(in oklab, var(--c-highlight) 76%, var(--fgColor-default));
+  --vc-ink: var(--brand-orange-ink);
+  --key-ink: var(--brand-orange-ink);
+  --key-fill: var(--brand-orange-fill);
 }
 
 [data-verdict="not a case"] {
   --vc: var(--brand-slate);
   --vc-ink: var(--brand-slate);
+  --key-ink: var(--brand-slate);
+  --key-fill: var(--brand-slate-fill);
 }
 
 /* one 2px rule on top in the card's colour; the border darkens under the

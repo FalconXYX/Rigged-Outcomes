@@ -354,7 +354,7 @@ function AddControl({ p, onMain, by, name }: { p: Pick<ClosedPick, "condition_id
 
   if (onMain)
     return wrap(
-      <LinkButton size="small" href={href.market(onMain)} trailingVisual={ArrowRightIcon} className={wasAdding.current ? "ro-flash" : undefined}>
+      <LinkButton size="small" href={href.market(onMain)} trailingVisual={ArrowRightIcon} className={wasAdding.current ? "ro-btn-key ro-flash" : "ro-btn-key"}>
         On the main page
         {name && named(name)}
       </LinkButton>,
@@ -377,6 +377,7 @@ function AddControl({ p, onMain, by, name }: { p: Pick<ClosedPick, "condition_id
           <Button
             size="small"
             leadingVisual={PlusIcon}
+            className="ro-btn-key"
             loading={pending}
             aria-describedby={failed ? id : undefined}
             onClick={() => {
@@ -532,7 +533,7 @@ function WatchButtons({ card, by, name, onResolved }: { card: Pick<OpenCard, "id
             size="small"
             leadingVisual={EyeIcon}
             loading={pending}
-            className={fresh ? "ro-result" : undefined}
+            className={fresh ? "ro-btn-key ro-result" : "ro-btn-key"}
             aria-describedby={described}
             onClick={() => save(true)}
           >

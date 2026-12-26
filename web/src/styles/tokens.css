@@ -7,7 +7,7 @@
 :root {
   /* series */
   --c-whale: var(--brand-teal);
-  --c-crowd: var(--brand-indigo);
+  --c-crowd: var(--brand-blue);
   --c-odds: var(--brand-red);
   --c-highlight: var(--brand-orange);
   --c-new: var(--brand-violet);

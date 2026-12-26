@@ -49,6 +49,12 @@ a.market-pm {
   margin-top: var(--base-size-8);
 }
 
+/* Flagged traders counts flagged accounts: red while above 0, on an opaque fill so a hovered tab keeps 4.5:1. */
+.market-tab-flagged [data-component="CounterLabel"] {
+  color: var(--c-critical);
+  background-color: var(--ro-counter-critical-bgColor);
+}
+
 /* ── Skeletons: same boxes, same heights as what lands ─────────────── */
 
 .market-head-sk {

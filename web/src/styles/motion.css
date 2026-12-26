@@ -21,8 +21,6 @@
   --ro-duration-chart-zoom: var(--motion-duration-long);
   --ro-duration-reveal: var(--motion-duration-long);
   --ro-duration-progress: 8s;
-  --ro-duration-pipeline: 3.6s;
-  --ro-duration-pipeline-flow: 3.2s;
   --ro-duration-confirm: 1800ms;
   --ro-delay-pending: var(--base-duration-300);
   --ro-delay-progress: var(--base-duration-200);
@@ -45,8 +43,6 @@
     --ro-duration-chart: 0ms;
     --ro-duration-chart-zoom: 0ms;
     --ro-duration-reveal: 0ms;
-    --ro-duration-pipeline: 0ms;
-    --ro-duration-pipeline-flow: 0ms;
     --ro-stagger: 0ms;
     --ro-press-scale: 1;
     --ro-rise: 0px;

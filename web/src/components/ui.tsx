@@ -159,8 +159,8 @@ export function Select<T extends string>({
 /**
  * One "Sort & filter" button and, while open, the bar of controls under it. The two render as siblings with no
  * wrapper, so a page can put the button in its heading row and the bar on the next row (the bar spans a grid's
- * columns). `active` is true only when the visitor has changed something: a dot on the button and a Clear in
- * the bar say so. Starts open only when `active` on mount (a shared link that already carries a sort or filter),
+ * columns). `active` is true only when the visitor has changed something: the button in the accent with a dot,
+ * and a Clear in the bar, say so. Starts open only when `active` on mount (a shared link that already carries a sort or filter),
  * or `defaultOpen`. Escape from the button or the bar closes it and puts focus back on the button.
  *
  *   <Toolbar label="Sort & filter" active={active} onClear={clear} aria-label="Sort and filter markets">
@@ -204,6 +204,7 @@ export function Toolbar({
         variant="default"
         size="small"
         leadingVisual={FilterIcon}
+        className={active ? "ro-btn-key" : undefined}
         notificationIndicator={active ? "leadingVisual" : undefined}
         aria-expanded={open}
         aria-controls={open ? id : undefined}

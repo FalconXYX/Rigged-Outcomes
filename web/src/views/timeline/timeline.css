@@ -835,7 +835,7 @@ a.tl-pin-link {
   font-variant-numeric: tabular-nums;
 }
 
-/* Overall (ink rule) · Whales (teal) · Crowd (indigo). Stacked on phones;
+/* Overall (ink rule) · Whales (teal) · Crowd (blue). Stacked on phones;
    Overall beside Crowd over Whales from 768px. */
 .tl-stat-groups {
   display: grid;

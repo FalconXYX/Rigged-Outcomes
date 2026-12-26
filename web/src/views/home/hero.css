@@ -1,0 +1,360 @@
+/* ── Hero: the text, a picture of how the site works (heroScene.ts) and its four steps ── */
+
+.hero {
+  padding-block: var(--base-size-32) var(--base-size-8);
+}
+
+.hero-kicker {
+  font-size: var(--text-body-size-medium);
+  font-weight: var(--base-text-weight-semibold);
+  line-height: var(--text-body-lineHeight-medium);
+  color: var(--fgColor-accent);
+}
+
+.hero-title {
+  margin-top: var(--base-size-8);
+  font-size: var(--text-title-size-large);
+  font-weight: var(--base-text-weight-semibold);
+  line-height: var(--base-text-lineHeight-tight);
+  color: var(--fgColor-default);
+}
+
+@media (min-width: 768px) and (min-height: 500px), (min-width: 1012px) {
+  .hero-title {
+    font-size: var(--text-display-size);
+  }
+}
+
+.hero-lede {
+  margin-top: var(--base-size-12);
+  max-width: 52ch;
+  text-wrap: pretty;
+}
+
+.hero .hero-cta {
+  margin-top: var(--base-size-24);
+}
+
+.hero-canvas {
+  display: block;
+  width: 100%;
+}
+
+.hero .hero-pause {
+  display: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* a finger leaves no hover behind */
+@media (hover: none) {
+  .hero-pause {
+    --button-invisible-bgColor-hover: transparent;
+  }
+}
+
+.hero-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.hero-steps button {
+  display: block;
+  border: 0;
+  border-radius: var(--borderRadius-medium);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.hero-steps b {
+  display: block;
+  font-size: var(--text-body-size-large);
+  font-weight: var(--base-text-weight-semibold);
+  line-height: var(--text-body-lineHeight-large);
+  transition: color var(--ro-duration-hover) var(--motion-easing-hover);
+}
+
+/* the step on show, and under a mouse the one it points at */
+.hero-steps > [data-on] b {
+  color: var(--fgColor-accent);
+}
+
+@media (hover: hover) {
+  .hero-steps button:hover b {
+    color: var(--fgColor-accent);
+  }
+}
+
+.hero-step-text {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--base-size-12);
+  font-size: var(--text-body-size-small);
+  line-height: var(--base-size-20);
+  color: var(--fgColor-muted);
+}
+
+.hero-step-text > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--base-size-6);
+}
+
+/* ── Under 1012 px: one under the other, all on one phone screen. The picture is a window on a wider scene, as wide as
+   the page, and stands on the lines of its four steps ── */
+
+@media (max-width: 1011.98px) {
+  .hero {
+    --hero-edge: var(--base-size-16); /* = .container */
+  }
+
+  .hero-canvas {
+    height: clamp(280px, 100svh - 361px, 340px); /* 361: everything else on that screen */
+    margin-top: var(--base-size-8);
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .hero .hero-foot {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding-inline: 0;
+  }
+
+  /* equal columns, on two rows once a visitor's bigger text no longer fits */
+  .hero-steps {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--base-size-2);
+  }
+
+  .hero-steps > li {
+    flex: 1 1 0;
+    min-width: min-content;
+  }
+
+  .hero-steps button {
+    position: relative;
+    width: 100%;
+    min-height: var(--control-minTarget-coarse);
+    padding: var(--base-size-16) var(--base-size-4) 0 var(--hero-edge);
+    border-radius: 0;
+    touch-action: manipulation;
+  }
+
+  .hero-steps button:focus-visible {
+    outline-offset: -2px;
+  }
+
+  /* fills as the story passes the step */
+  .hero[data-live] .hero-steps button::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: var(--base-size-2);
+    background: linear-gradient(var(--fgColor-accent) 0 0) no-repeat 0 / calc(var(--done, 0) * 100%) 100% var(--borderColor-default);
+  }
+
+  .hero-steps b {
+    font-size: var(--text-body-size-medium);
+  }
+
+  /* the steps' texts are for screen readers here; the line under them shows one at a time */
+  .hero[data-live] .hero-steps .hero-step-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .hero-said {
+    display: grid;
+    align-items: center;
+    min-height: var(--control-minTarget-coarse);
+    padding-left: var(--hero-edge);
+  }
+
+  .hero-said > span {
+    grid-area: 1 / 1;
+    font-size: var(--text-body-size-medium);
+    opacity: 0;
+    transition: opacity var(--ro-duration-hover) var(--motion-easing-exit);
+  }
+
+  /* comes in once the one before it is gone */
+  .hero-said > [data-on] {
+    opacity: 1;
+    transition: opacity var(--ro-duration-enter) var(--motion-easing-enter) var(--ro-duration-hover);
+  }
+
+  .hero .hero-pause {
+    width: var(--control-minTarget-coarse);
+    height: var(--control-minTarget-coarse);
+    margin-right: calc(var(--hero-edge) - 14px); /* its icon ends where the page's content does */
+  }
+
+  /* where the canvas can't draw, the steps stand alone with their own texts */
+  .hero:not([data-live]) :is(.hero-canvas, .hero-said) {
+    display: none;
+  }
+}
+
+/* the text takes a third line here */
+@media (max-width: 389.98px) {
+  .hero-lede {
+    text-wrap: balance;
+  }
+
+  .hero-canvas {
+    height: clamp(240px, 100svh - 385px, 340px);
+  }
+
+  /* so that the last name ends at the page's margin */
+  .hero-steps > li + li button {
+    padding-left: var(--base-size-8);
+  }
+}
+
+@media (max-width: 359.98px) {
+  /* on one line down to 320 px */
+  .hero-title {
+    font-size: calc(var(--text-title-size-large) * 0.92);
+  }
+
+  .hero-canvas {
+    min-height: 263px; /* eight big dots still fit at 320 px */
+  }
+
+  .hero-steps b,
+  .hero-said > span {
+    font-size: var(--text-body-size-small);
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1011.98px) {
+  .hero {
+    --hero-edge: var(--base-size-24);
+  }
+
+  .hero-canvas {
+    height: clamp(320px, 100svh - 407px, 440px);
+    margin-top: var(--base-size-24);
+  }
+
+  .hero-steps b {
+    font-size: var(--text-body-size-large);
+  }
+}
+
+/* a phone on its side: the text stands beside the picture, so that one screen still holds both */
+@media (min-width: 640px) and (max-width: 1011.98px) and (max-height: 499.98px) {
+  .hero {
+    display: grid;
+    grid-template: 1fr auto / minmax(0, 9fr) minmax(0, 13fr);
+    min-height: calc(100svh - var(--ro-header-h));
+    padding: 0;
+  }
+
+  .hero > .container:first-child {
+    grid-row: 1 / 3;
+    align-self: center;
+    padding-block: var(--base-size-16);
+    padding-right: var(--base-size-16);
+  }
+
+  .hero-steps > li + li button {
+    padding-left: var(--base-size-8);
+  }
+
+  .hero-canvas {
+    align-self: end;
+    height: max(200px, 100svh - 144px);
+    margin-top: var(--base-size-8);
+    mask-image: linear-gradient(90deg, transparent, #000 56px);
+  }
+}
+
+/* ── From 1012 px: the picture fills the first screen behind the text, with the steps along its bottom ── */
+
+@media (min-width: 1012px) {
+  .hero {
+    /* the first screen, and never taller than wide: a portrait window would stretch the chart into spikes */
+    --hero-h: max(640px, min(100svh - var(--ro-header-h), 100vw));
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    flex-direction: column;
+    min-height: var(--hero-h);
+    padding-block: clamp(var(--base-size-48), calc(var(--hero-h) * 0.11), 120px) 0;
+  }
+
+  .hero-copy {
+    width: min(560px, 42vw);
+    margin-bottom: 272px; /* the least the picture needs, so bigger text makes the hero taller */
+  }
+
+  .hero-canvas {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    height: 100%;
+  }
+
+  /* 92 px tall while each step's text fits on one line; the picture stands on it */
+  .hero-foot {
+    display: flex;
+    align-items: center;
+    margin-top: auto;
+    padding-block: var(--base-size-16) var(--base-size-32);
+  }
+
+  .hero-said {
+    display: none;
+  }
+
+  /* each step starts under its part of the picture */
+  .hero-steps {
+    flex: 1;
+    display: grid;
+    grid-template-columns: var(--hero-columns, repeat(4, minmax(0, 1fr)));
+  }
+
+  .hero-steps > li {
+    padding-right: var(--base-size-16);
+  }
+
+  .hero-steps button {
+    margin: calc(-1 * var(--base-size-6)) calc(-1 * var(--base-size-8));
+    padding: var(--base-size-6) var(--base-size-8);
+  }
+
+  /* the others' names step back from the step pointed at, still at text contrast */
+  .hero-steps:has(> [data-on]) > :not([data-on]) b {
+    color: var(--fgColor-muted);
+  }
+
+  /* a step fades in as the story reaches it, or is there at once for the keyboard */
+  .hero[data-live] .hero-steps > li:not([data-in], :focus-within) {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .hero-steps > li[data-in] {
+    transition: opacity var(--ro-duration-enter) var(--motion-easing-enter);
+  }
+
+  .hero .hero-pause {
+    margin-right: var(--base-size-2); /* centred under the header's last icon */
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hero[data-live] .hero-pause {
+    display: inline-grid;
+  }
+}

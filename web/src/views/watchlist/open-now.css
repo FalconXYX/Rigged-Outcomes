@@ -20,13 +20,13 @@
 
 /* ── the cards: title, quote, who knows first, foot ────────────────── */
 
-/* an open card's 4 rows of the shared subgrid, under the indigo rule (--vc is the frame's rule colour) */
+/* an open card's 4 rows of the shared subgrid, under the blue rule (--vc is the frame's rule colour) */
 .cl-card.op-card {
   --vc: var(--fgColor-accent);
   grid-row: span 4;
 }
 
-/* the headline that put it on the list: ink after a 2px indigo rule, source and date muted under it */
+/* the headline that put it on the list: ink after a 2px blue rule, source and date muted under it */
 .op-quote {
   display: grid;
   align-content: start;

@@ -1,24 +1,28 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-color-mode="light" data-light-theme="light" data-dark-theme="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Rigged Outcomes · Polymarket insider-trading signals</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
+    <title>Rigged Outcomes · Insider trading and whale winnings</title>
     <meta
       name="description"
-      content="Detects potential insider trading on Polymarket prediction markets by analyzing who traded profitably before major outcomes occurred."
+      content="Who really wins on prediction markets: the few who knew first, and the few who bet big."
     />
     <meta name="author" content="Parth Jain" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f4f4f7" />
+    <meta name="theme-color" content="#ffffff" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- in before the first paint, so that no line of text wraps anew -->
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource-variable/montserrat/files/montserrat-latin-wght-normal.woff2" />
+    <!-- the data server, connected to while the code loads -->
+    <link rel="preconnect" crossorigin href="%VITE_API_URL%" />
 
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Rigged Outcomes" />
-    <meta property="og:title" content="Rigged Outcomes · Polymarket insider-trading signals" />
+    <meta property="og:title" content="Rigged Outcomes · Insider trading and whale winnings" />
     <meta
       property="og:description"
-      content="Who traded profitably before the news? Interactive timelines of whale bets and flagged accounts across resolved Polymarket markets."
+      content="Who really wins on prediction markets: the few who knew first, and the few who bet big. Interactive timelines of whale bets and flagged accounts across resolved Polymarket markets."
     />
     <meta property="og:url" content="https://parthjain.ca/Rigged-Outcomes/" />
     <!-- web/public/og-image.png: the usiran timeline, 1200 × 630 (an absolute address: link previews need one) -->
@@ -30,10 +34,10 @@
       content="Timeline of the Polymarket market “US strikes Iran by February 28, 2026?”: whale bets plotted by time and size against the market’s odds."
     />
     <meta name="twitter:card" content="summary" />
-    <meta name="twitter:title" content="Rigged Outcomes · Polymarket insider-trading signals" />
+    <meta name="twitter:title" content="Rigged Outcomes · Insider trading and whale winnings" />
     <meta
       name="twitter:description"
-      content="Who traded profitably before the news? Interactive timelines of whale bets and flagged accounts across resolved Polymarket markets."
+      content="Who really wins on prediction markets: the few who knew first, and the few who bet big. Interactive timelines of whale bets and flagged accounts across resolved Polymarket markets."
     />
     <meta name="twitter:image" content="https://parthjain.ca/Rigged-Outcomes/og-image.png" />
     <meta
@@ -41,31 +45,18 @@
       content="Timeline of the Polymarket market “US strikes Iran by February 28, 2026?”: whale bets plotted by time and size against the market’s odds."
     />
 
-    <!-- Apply the saved theme before first paint (mirrors src/lib/theme.ts). -->
+    <!-- The theme before first paint, resolved as src/lib/theme.ts does; the colours equal --bgColor-default. -->
     <script>
       (function () {
-        var root = document.documentElement;
         var t = null;
-        try {
-          t = window.localStorage.getItem("ro-theme");
-        } catch (e) {}
-        if (t === "light" || t === "dark") root.setAttribute("data-theme", t);
-        var dark = t === "dark";
-        try {
-          if (t !== "light" && t !== "dark") dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-        } catch (e) {}
-        var meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute("content", dark ? "#0e0f13" : "#f4f4f7");
+        try { t = localStorage.getItem("ro-theme"); } catch (e) {}
+        var dark = t === "dark" || (t !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.setAttribute("data-color-mode", dark ? "dark" : "light");
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.setAttribute("content", dark ? "#0d1117" : "#ffffff");
       })();
     </script>
-    <style>
-      /* Page color before the stylesheet arrives (values mirror --page in tokens.css). */
-      html { background: #f4f4f7; }
-      html[data-theme="dark"] { background: #0e0f13; }
-      @media (prefers-color-scheme: dark) {
-        html:not([data-theme="light"]) { background: #0e0f13; }
-      }
-    </style>
+    <style>html{background:#ffffff}html[data-color-mode="dark"]{background:#0d1117}</style>
   </head>
   <body>
     <noscript>

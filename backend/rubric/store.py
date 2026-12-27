@@ -9,8 +9,8 @@ The rubric's results in the site's database (watchlist.blobs), next to each mark
 
   publish_page(c, name, part)    the market's page and index entry built again from its record (add_market.build,
                                  with the page part), saved with backend.site.put_market: page, record, index
-  page_part(c, name)             the saved page part, or None (backend.site passes it whenever it rebuilds a page,
-                                 so a rebuild keeps the scores)
+  page_part(c, name)             the saved page part in the rubric's words of today, or None (backend.site passes it
+                                 whenever it rebuilds a page, so a rebuild keeps the scores)
   merge_page(page, result, rubric)  a page from the API with a scored result attached, each row the score of its
                                  own position (the local `pages` command; the backend rebuilds from the record
                                  instead)
@@ -50,9 +50,28 @@ def write(c, name, doc, expect=None):
     return blobs.put_json(c, blob_name(name), doc, meta, expect=ANY if expect is None else expect)
 
 
+def _in_todays_words(part):
+    """A saved page part with what its questions and their levels are called now (matched by question id) and today's
+    [about]. Everything else stays as scored: the scores, weights, bands and version, and the words of a question that
+    has another number of levels since, which its answers would not fit."""
+    from backend.rubric import spec
+    today = spec.display(spec.load_rubric())
+    now = {q["id"]: q for q in today["questions"]}
+
+    def named(q):
+        new = now.get(q["id"]) or {}
+        same = len(new.get("levels") or []) == len(q.get("levels") or [])
+        return dict(q, **{k: new[k] for k in ("label", "levels") if same and k in new})
+    rubric = {k: v for k, v in part["rubric"].items() if k != "about"}
+    rubric["questions"] = [named(q) for q in rubric["questions"]]
+    if "about" in today:
+        rubric["about"] = today["about"]
+    return dict(part, rubric=rubric)
+
+
 def page_part(c, name):
-    """The page part saved for a market, or None (also from a Worker older than the rubric:* blobs, which
-    refuses the name: 400)."""
+    """The page part saved for a market, in today's words (_in_todays_words), or None (also from a Worker older than
+    the rubric:* blobs, which refuses the name: 400)."""
     from watchlist import sync
     try:
         _, doc = read(c, name)
@@ -61,7 +80,7 @@ def page_part(c, name):
             return None
         raise
     part = (doc or {}).get("page")
-    return part if isinstance(part, dict) and part.get("whales") else None
+    return _in_todays_words(part) if isinstance(part, dict) and part.get("whales") else None
 
 
 def record_of(c, name):

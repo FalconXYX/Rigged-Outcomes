@@ -48,7 +48,7 @@ A job goes `queued` → `leased` → `done`, `failed` or `cancelled`. Each step 
 | `partial` | Out of time, or a background job giving way; sends a cursor | Queues it again to go on from the cursor |
 | `later` | Must wait (model busy, quota used, news limited, budget) | Queues it for later, maybe pausing its lane |
 | `error` | Something broke | Retries with growing back-off, then `failed` |
-| Lease expired | The call died | Counts it as an `error` |
+| Lease expired | The call died | Counts it as an `error`, and the job fails at its third attempt instead of its sixth |
 
 | Lane | Carries | Why it is separate |
 |---|---|---|
@@ -89,7 +89,7 @@ One Cron Trigger runs every minute. Each tick works out Toronto time and does wh
 |---|---|---|
 | `ok` | — | Everything runs |
 | `tight` | 50% | Fewer adds and Open now readings a day; no catch-up |
-| `low` | 65% | Adds wait (never lost); no new step readings; current cards still checked |
+| `low` | 65% | New adds are turned away and queued ones wait up to 36 hours; no new step readings; current cards still checked |
 | `stop` | 80%, or a heavy day | Nothing is claimed or woken; due runs are `skipped` |
 
 ## Where data lives (D1)
@@ -126,14 +126,14 @@ One Cron Trigger runs every minute. Each tick works out Toronto time and does wh
 - **Worker:** `npm --prefix worker run dev` serves the API at http://127.0.0.1:8788 on a local database (first-time setup: the README's [Quick Start](../README.md#quick-start)).
 - **Step function:** `python3 -m backend.dev_server` serves `api/step.py` locally the way Vercel does; point `STEP_URL` in `worker/.dev.vars` at it.
 - **Quick tests:** `python3 tests/test_<name>.py` for the Python side (seconds) and `npm --prefix worker test` for the Worker (about 15 s).
-- **End to end:** each scenario below starts its own copy of the stack (the Worker with its own D1 and cron, the step function, the built site, real Polymarket markets) and clicks through it in a browser. Run `node tests/end-to-end/scenarios/<file>`, side by side, one process per `--only` group; each stops after `E2E_CAP_MIN` minutes (default 60). They need playwright-core with Chromium.
+- **End to end:** each scenario below starts its own copy of the stack (the Worker with its own D1 and cron, the step function, the built site, real Polymarket markets) and clicks through it in a browser. Run `node tests/end-to-end/scenarios/<file>`, side by side, one process per `--only` group; each stops after `E2E_CAP_MIN` minutes (default 60). `npm install` in `web/` brings playwright-core; `npx playwright-core install chromium` there adds the browser.
 - No test calls Gemini, deploys, reads `.env`, or uses ports 8788 or 5173.
 
 | Scenario | Covers | Time |
 |---|---|---|
 | `smoke.mjs` | One add, until the page reads "On the main page →" | 1 min |
 | `add.mjs` | Adds: main, botfail, faults, daily | 1–10 min a group |
-| `watch.mjs` | "Watch this market" and the daily run adding it | 20 min |
+| `watch.mjs` | "Watch" and the daily run adding it | 20 min |
 | `markers.mjs` | Timeline markers (again with `--bot-fail --port-base 9660`) | 2 min |
 | `lists.mjs` | Recently closed, in Toronto time | 10 min |
 | `schedule.mjs` | 04:00 Toronto, daylight saving, the catch-up, the budget | 4 min |

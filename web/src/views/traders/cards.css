@@ -1,0 +1,274 @@
+/* ── Pinned card ───────────────────────────────────────────────────── */
+
+/* A floating .ro-pop (look in base.css, motion in motion.css) over the chart, like the pinned whale card. */
+.tr-pin {
+  --tr-pin-bg: var(--overlay-bgColor);
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 30;
+  scroll-margin-bottom: var(--base-size-16); /* brought into view, it keeps clear of the window's edge */
+  width: 22rem; /* the full address fits one mono line */
+  max-width: calc(100% - var(--base-size-16));
+  padding: var(--base-size-12) var(--base-size-16) var(--base-size-16);
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-muted);
+}
+
+.tr-pin:focus {
+  outline: none;
+}
+
+/* Narrow charts: in flow under the chart, a bordered box instead of a shadowed float. */
+.tr-pin.docked {
+  --tr-pin-bg: var(--bgColor-default);
+  position: relative;
+  width: auto;
+  max-width: none;
+  margin-top: var(--base-size-12);
+  background: var(--tr-pin-bg);
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+  box-shadow: none;
+}
+
+/* Category key and name, then the close button. */
+.tr-pin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--base-size-8);
+}
+
+.tr-pin-cat {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--base-size-4);
+  min-width: 0;
+  font-size: var(--text-body-size-medium);
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-default);
+}
+
+.tr-pin-close {
+  flex: none;
+  margin-right: var(--base-size-negative-8);
+}
+
+/* The full address in a muted well; one click selects all of it. */
+.tr-pin-addr {
+  display: block;
+  margin-top: var(--base-size-8);
+  padding: var(--base-size-4) var(--base-size-8);
+  background: var(--bgColor-muted);
+  border-radius: var(--borderRadius-small);
+  font-size: var(--text-body-size-small);
+  color: var(--fgColor-default);
+  overflow-wrap: anywhere;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+/* Figures: ruled rows, label left, tabular value right. */
+.tr-figs {
+  display: grid;
+  margin-top: var(--base-size-12);
+  border-top: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.tr-fig {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--base-size-12);
+  padding: var(--base-size-4) 0;
+  border-bottom: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.tr-fig-label {
+  min-width: 0;
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tr-fig-value {
+  flex: none;
+  font-size: var(--text-body-size-medium);
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-default);
+  font-variant-numeric: tabular-nums;
+}
+
+.tr-fig-unit {
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-muted);
+}
+
+a.tr-pin-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--base-size-4);
+  margin-top: var(--base-size-12);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+/* ── Score card ────────────────────────────────────────────────────── */
+
+/* Wider than the Flagged traders card. */
+.tr-pin.wide:not(.docked) {
+  width: 360px;
+}
+
+.tr-score {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--base-size-12);
+  margin: var(--base-size-12) 0 var(--base-size-4);
+}
+
+.tr-score-side {
+  text-align: right;
+}
+
+.tr-score-value {
+  font-size: var(--text-title-size-medium);
+  font-weight: var(--base-text-weight-semibold);
+  line-height: 1.2;
+  color: var(--fgColor-default);
+}
+
+.tr-score-pos {
+  font-size: var(--text-body-size-medium);
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-default);
+}
+
+/* The bands as one 4px rail, an ink tick at the wallet's score. */
+.tr-rail {
+  position: relative;
+  height: 12px;
+  margin-bottom: var(--base-size-8);
+}
+
+.tr-rail-bands {
+  position: absolute;
+  inset: var(--base-size-4) 0;
+  display: flex;
+  gap: var(--borderWidth-thick);
+}
+
+.tr-rail-bands span {
+  flex: 1 1 0px;
+  min-width: 2px;
+}
+
+.tr-rail-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--borderWidth-thick);
+  margin-left: calc(-1 * var(--borderWidth-thin));
+  background: var(--fgColor-default);
+  box-shadow: 0 0 0 var(--borderWidth-thick) var(--tr-pin-bg);
+}
+
+/* A question and its likeliest answer on one line; under a scored one, how likely each answer is as one stacked bar. */
+.tr-qs {
+  border-top: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.tr-q {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px var(--base-size-12);
+  padding: var(--base-size-4) 0;
+}
+
+/* Yes/no and choice answers, ruled: they count for nothing in the score. */
+.tr-q-line {
+  align-items: baseline;
+  border-bottom: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.tr-q:not(.tr-q-line) + .tr-q-line {
+  margin-top: var(--base-size-8);
+  border-top: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.tr-q-label {
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-muted);
+  white-space: nowrap;
+}
+
+.tr-q-value {
+  min-width: 0;
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-default);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tr-q-value b {
+  margin-left: var(--base-size-4);
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.tr-q-bar {
+  display: flex;
+  flex: 0 0 100%;
+  gap: var(--borderWidth-thin);
+  height: 6px;
+  background: var(--bgColor-neutral-muted);
+}
+
+.tr-q-bar span {
+  flex: 0 1 0px;
+  min-width: 1px;
+}
+
+/* The rubric's card factors: two columns of label and value rows. */
+.tr-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--base-size-4) var(--base-size-16);
+  margin: var(--base-size-8) 0 0;
+}
+
+.tr-fact {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--base-size-8);
+  min-width: 0;
+}
+
+.tr-fact dt {
+  min-width: 0;
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-muted);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.tr-fact dd {
+  flex: none;
+  margin: 0;
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-default);
+}

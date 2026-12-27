@@ -1,0 +1,106 @@
+/* Spectrum strip: a beeswarm over the band rail, the band names under it. */
+.tr-spectrum .tr-chart {
+  max-width: 100%;
+}
+
+.tr-sp {
+  touch-action: pan-y pinch-zoom;
+}
+
+.tr-sp text {
+  font-size: var(--ro-chart-text);
+}
+
+.tr-sp .sp-cuts line {
+  stroke: var(--borderColor-muted);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.sp-dots,
+.sp-dots > g,
+.sp-rail rect,
+.tr-bands li {
+  transition: opacity var(--ro-duration-hover) var(--motion-easing-hover);
+}
+
+.sp-dots.dim,
+.sp-dots > g.dim,
+.sp-rail rect.dim,
+.tr-bands li.dim {
+  opacity: var(--ro-dim-series);
+}
+
+.sp-dots > g.off {
+  opacity: 0;
+}
+
+.sp-rail rect.off {
+  opacity: 0.2;
+}
+
+.tr-sp .sp-ticks text {
+  font-weight: var(--base-text-weight-medium);
+  fill: var(--fgColor-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sp-overlay,
+.sp-ticks {
+  pointer-events: none;
+}
+
+/* The strip's key: over the row of the scale's numbers, each band's name between its two. */
+.tr-bands {
+  position: relative;
+  display: grid;
+  margin: -28px 0 0; /* px like the drawing's row, whatever the text size */
+  padding: 0;
+  list-style: none;
+  pointer-events: none;
+}
+
+.tr-bands li {
+  display: flex;
+  justify-content: center;
+}
+
+.tr-bands .ro-key-btn {
+  height: 28px;
+  border-radius: var(--borderRadius-medium);
+  pointer-events: auto;
+}
+
+.tr-bands .ro-key-btn,
+.tr-band-empty {
+  gap: var(--base-size-4);
+}
+
+.tr-band-empty {
+  display: inline-flex;
+  align-items: center;
+  font: var(--text-body-shorthand-small);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-muted);
+}
+
+.tr-bands .ro-key-name {
+  font-weight: var(--base-text-weight-semibold);
+}
+
+.tr-bands .ro-key-count {
+  margin-left: var(--base-size-4);
+}
+
+@media (max-width: 1365.98px) {
+  .tr-bands .ro-key-count {
+    margin-left: 0;
+  }
+}
+
+/* a band's dollars, where they fit between two numbers of the scale */
+@media (max-width: 79.99em) {
+  .tr-stake {
+    display: none;
+  }
+}

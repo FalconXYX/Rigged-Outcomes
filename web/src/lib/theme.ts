@@ -1,9 +1,10 @@
 import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
-import { prefersReducedMotion } from "./useSize";
+import { cssVar, viewTransition } from "./motion";
 
 // Theme preference: "system" follows prefers-color-scheme; "light"/"dark" pin
-// it by setting <html data-theme>, which tokens.css keys off. The same logic
+// it. <html data-color-mode> always holds the resolved theme, "light" or
+// "dark", which Primer's theme files and brand.css key off. The same logic
 // runs inline in index.html before first paint so there is no flash; keep the
 // storage key and attribute in sync with that script.
 
@@ -44,18 +45,16 @@ export function resolveTheme(p: ThemePref = pref): ResolvedTheme {
   return darkQuery().matches ? "dark" : "light";
 }
 
-/** Point <meta name="theme-color"> at the live --page token. */
+/** Point <meta name="theme-color"> at the live page colour. */
 function syncThemeColor() {
   const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (!meta) return;
-  const page = getComputedStyle(document.documentElement).getPropertyValue("--page").trim();
+  const page = cssVar("--bgColor-default");
   if (page) meta.content = page;
 }
 
 function apply(p: ThemePref) {
-  const root = document.documentElement;
-  if (p === "system") delete root.dataset.theme;
-  else root.dataset.theme = p;
+  document.documentElement.setAttribute("data-color-mode", resolveTheme(p));
   syncThemeColor();
 }
 
@@ -73,9 +72,7 @@ export function setTheme(next: ThemePref) {
     // Re-render subscribers synchronously so a view transition captures the new icon too.
     flushSync(notify);
   };
-  const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
-  if (doc.startViewTransition && !prefersReducedMotion()) doc.startViewTransition(commit);
-  else commit();
+  viewTransition(commit);
 }
 
 /**
@@ -98,7 +95,7 @@ export function initTheme() {
   apply(pref);
   darkQuery().addEventListener("change", () => {
     if (pref !== "system") return;
-    syncThemeColor();
+    apply(pref);
     notify();
   });
   // Another tab changed the preference.

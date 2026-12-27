@@ -3,7 +3,7 @@
 # bands or which factors are used. Check it with:  python3 -m backend.rubric check
 # Guide: docs/WALLET_RUBRIC.md
 
-version = "2026-11-20.6"           # bump on every change; it is shown with each score
+version = "2026-12-26.1"           # bump on every change; it is shown with each score
 name = "Insider score"             # the spectrum's name on the site
 scale = [0, 100]
 
@@ -159,63 +159,63 @@ card = true
 [[questions]]
 id = "timing"
 type = "score"
-label = "Timing"
+label = "When they bet"
 uses = ["hours_before_reveal", "hours_to_big_move", "entry_price"]
 instructions = "Judge how shortly before the outcome became public (or before the big price move toward it) this wallet first bought, and how unlikely the outcome looked at the price it paid. Lead time comes first; long odds make a short lead time more telling."
 levels = [
-  { label = "After the news",  criterion = "Bought after the outcome was public or after the big move (negative lead time), or at odds above 85%: no foreknowledge was needed." },
-  { label = "Ordinary",        criterion = "Bought more than a month before the reveal, or at odds from 50% to 85%, in step with the rest of the market." },
-  { label = "Weeks before",    criterion = "Bought one to four weeks before the reveal, at odds under 50%." },
-  { label = "Days before",     criterion = "Bought two to seven days before the reveal or the big move, at odds under 50%." },
-  { label = "Hours before",    criterion = "Bought within about 48 hours before the reveal or the big move, at odds under 50%." },
+  { label = "After the news",        criterion = "Bought after the outcome was public or after the big move (negative lead time), or at odds above 85%: no foreknowledge was needed." },
+  { label = "With everyone else",    criterion = "Bought more than a month before the reveal, or at odds from 50% to 85%, in step with the rest of the market." },
+  { label = "Weeks before the news", criterion = "Bought one to four weeks before the reveal, at odds under 50%." },
+  { label = "Days before the news",  criterion = "Bought two to seven days before the reveal or the big move, at odds under 50%." },
+  { label = "Hours before the news", criterion = "Bought within about 48 hours before the reveal or the big move, at odds under 50%." },
 ]
 
 [[questions]]
 id = "conviction"
 type = "score"
-label = "Conviction"
+label = "How much of their money"
 uses = ["position_usd", "share_of_volume_pct", "concentration_pct", "sold_before_reveal_pct"]
 instructions = "Judge how much of itself the wallet staked on this one outcome, and whether it kept the position until the outcome was public. Selling after the outcome was public is cashing in a win, not doubt."
 levels = [
-  { label = "Side bet",   criterion = "Under a tenth of the wallet's money, or most of the position sold before the outcome was public." },
-  { label = "Measured",   criterion = "A tenth to a third of the wallet's money, one bet among many." },
-  { label = "Committed",  criterion = "A third or more of the wallet's money, or a top stake in this market, kept until the outcome was public." },
-  { label = "All in",     criterion = "Half or more of the wallet's money on this one outcome, kept until the outcome was public." },
-  { label = "All in, outsized", criterion = "Nearly all of the wallet's money and one of the biggest stakes in the market, kept until the outcome was public." },
+  { label = "A small part", criterion = "Under a tenth of the wallet's money, or most of the position sold before the outcome was public." },
+  { label = "Some of it",   criterion = "A tenth to a third of the wallet's money, one bet among many." },
+  { label = "A big part",   criterion = "A third or more of the wallet's money, or a top stake in this market, kept until the outcome was public." },
+  { label = "Most of it",   criterion = "Half or more of the wallet's money on this one outcome, kept until the outcome was public." },
+  { label = "All of it",    criterion = "Nearly all of the wallet's money and one of the biggest stakes in the market, kept until the outcome was public." },
 ]
 
 [[questions]]
 id = "account"
 type = "score"
-label = "Account"
+label = "How new the account is"
 uses = ["prior_trades", "wallet_age_days", "prior_markets"]
 instructions = "Judge how established the wallet was before its first trade in this market. The count of prior trades matters more than the wallet's age."
 levels = [
-  { label = "Seasoned",    criterion = "Hundreds or thousands of prior trades across many markets." },
-  { label = "Established", criterion = "About 50 to a few hundred prior trades in several markets." },
-  { label = "Light",       criterion = "About 11 to 50 prior trades, in a handful of markets." },
-  { label = "Fresh",       criterion = "10 or fewer prior trades, whatever the wallet's age." },
-  { label = "Brand new",   criterion = "No prior trades, or a wallet first used within a few days of this bet." },
+  { label = "Years of history", criterion = "Hundreds or thousands of prior trades across many markets." },
+  { label = "Some history",     criterion = "About 50 to a few hundred prior trades in several markets." },
+  { label = "Little history",   criterion = "About 11 to 50 prior trades, in a handful of markets." },
+  { label = "Nearly new",       criterion = "10 or fewer prior trades, whatever the wallet's age." },
+  { label = "Brand new",        criterion = "No prior trades, or a wallet first used within a few days of this bet." },
 ]
 
 [[questions]]
 id = "pattern"
 type = "score"
-label = "Pattern"
+label = "Who else bet"
 uses = ["buy_fills", "build_span_hours", "sold_before_reveal_pct", "fresh_whales_same_window"]
 instructions = "Judge how the position was built and whether other fresh wallets moved the same way at the same time."
 levels = [
-  { label = "Routine",     criterion = "Traded in and out, sold most of the position before the outcome was public, or bought along with the crowd." },
-  { label = "Steady",      criterion = "Built over a long period in several small buys, with no burst." },
-  { label = "Focused",     criterion = "Built in one short burst of a few buys, then kept until the outcome was public." },
-  { label = "Paired",      criterion = "One quick build, with one or two other fresh wallets buying the same outcome within 6 hours." },
-  { label = "Clustered",   criterion = "One of three or more fresh wallets that bought the same outcome within the same 6 hours." },
+  { label = "Nobody unusual",               criterion = "Traded in and out, sold most of the position before the outcome was public, or bought along with the crowd." },
+  { label = "Alone, bit by bit",            criterion = "Built over a long period in several small buys, with no burst." },
+  { label = "Alone, in one go",             criterion = "Built in one short burst of a few buys, then kept until the outcome was public." },
+  { label = "One or two new accounts",      criterion = "One quick build, with one or two other fresh wallets buying the same outcome within 6 hours." },
+  { label = "Several new accounts at once", criterion = "One of three or more fresh wallets that bought the same outcome within the same 6 hours." },
 ]
 
 [[questions]]
 id = "overall"
 type = "score"
-label = "Overall"
+label = "How it looks overall"
 uses = ["hours_before_reveal", "hours_to_big_move", "entry_price", "concentration_pct", "prior_trades", "wallet_age_days", "sold_before_reveal_pct", "fresh_whales_same_window"]
 instructions = "Considering everything above, how likely is it that this wallet traded on non-public information about the outcome? Match the wallet to the description that fits it best."
 levels = [
@@ -348,8 +348,11 @@ min = 80
 color = "--c-critical"
 flagged = true
 
-# ── About: the paragraph at the foot of the Insider score tab ───────────────
-# One paragraph (line breaks are joined). heading and text may cite, filled in
+# ── About: the closed row at the foot of the Insider score tab ──────────────
+# heading is the row's title. It opens into the questions and bands above and
+# where an account starts: the two bands named in text's sentence with
+# "cut-off", for one flag and for both (none named: that column goes). text is
+# one paragraph (line breaks are joined). heading and text may cite, filled in
 # from this file: {name} {scale_min} {scale_max}; {questions} (the weighted
 # ones, heaviest first); per band {band_<id>} (its label) {band_<id>_min}
 # {band_<id>_max}; {flagged} (the flagged bands) and {flagged_min} (when they
@@ -357,7 +360,7 @@ flagged = true
 # {tier_<id>_band} (the band its floor is in) {tier_<id>_lead} (its heaviest
 # question) and its facts' bounds, e.g. {tier_new_account_prior_trades_max};
 # and the fact definitions named under Factors. check names any other (the
-# page then leaves the paragraph out; scoring is not affected). The text cites
+# page then leaves the row out; scoring is not affected). The text cites
 # one tier for what the three share (bands, lead, bounds); the tests fail if
 # the tiers stop sharing them.
 [about]
@@ -371,6 +374,6 @@ meeting one cut-off on the Flagged traders tab starts at
 {tier_new_account_band}, one meeting both at {tier_both_old_markers_band}, if
 its full history confirms each ({tier_new_account_prior_trades_max} or fewer
 earlier trades; {tier_concentration_concentration_pct_min}% or more of its
-money here); the answers, led by {tier_both_old_markers_lead}, decide how far
+money here); the answers, led by "{tier_both_old_markers_lead}", decide how far
 it rises. Wallets scoring {flagged_min} and up ({flagged}) are flagged here.
 """

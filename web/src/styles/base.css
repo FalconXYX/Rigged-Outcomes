@@ -1,25 +1,17 @@
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
+/* Primer's BaseStyles does the reset (box-sizing, body margin, link colour); this file holds the type defaults
+   and the shared classes every view uses. */
 
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
-  /* a control scrolled into view by Tab stops below the sticky header, never under it */
-  scroll-padding-top: calc(var(--header-h) + 8px);
+  /* a control scrolled into view (Tab, or a field above the on-screen keyboard) stops below the sticky header */
+  scroll-padding-top: calc(var(--ro-header-h) + var(--base-size-8));
 }
 
-/* Montserrat: 400 for prose only; UI text is 500+ (set per component). */
 body {
-  margin: 0;
-  background: var(--page);
-  color: var(--text);
-  font-family: var(--font-sans);
-  font-size: var(--fs-body);
-  font-weight: 400;
-  line-height: 1.55;
+  background: var(--bgColor-default);
+  color: var(--fgColor-default);
+  font: var(--text-body-shorthand-medium);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -32,44 +24,34 @@ p {
   margin: 0;
 }
 
-/* Heading defaults (DESIGN.md §2); views set only what differs. */
 h1 {
-  font-size: var(--fs-h1);
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  line-height: 1.15;
+  font: var(--text-title-shorthand-large);
   text-wrap: balance;
 }
 
 h2 {
-  font-size: var(--fs-h2);
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.2;
+  font: var(--text-title-shorthand-medium);
 }
 
 h3 {
-  font-size: var(--fs-h3);
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  line-height: 1.3;
+  font: var(--text-title-shorthand-small);
 }
 
-a {
-  color: inherit;
+h4 {
+  font: var(--text-body-shorthand-medium);
+  font-weight: var(--base-text-weight-semibold);
 }
 
-button,
-input,
-select {
+/* Native controls in in-house widgets take the page's type; zero specificity, so Primer's own rules win. */
+:where(button, input, select, textarea) {
   font: inherit;
   color: inherit;
 }
 
-:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-  border-radius: var(--radius-xs);
+/* In-house elements; Primer components draw their own rings. */
+:where(:focus-visible) {
+  outline: 2px solid var(--focus-outline-color);
+  outline-offset: 2px;
 }
 
 /* Page headings receive focus on navigation (App.tsx) but aren't controls. */
@@ -78,17 +60,37 @@ h1[tabindex="-1"]:focus {
 }
 
 ::selection {
-  background: color-mix(in oklab, var(--accent) 28%, transparent);
+  background: var(--selection-bgColor);
 }
 
-/* Tabular figures wherever digits align (columns, stat values, ticks, counts). */
+/* Overlays sit above the page's own layers and the sticky header. */
+#__primerPortalRoot__ {
+  z-index: var(--zIndex-dropdown);
+}
+
+/* A button that can show a spinner stays inline. */
+[data-loading-wrapper] {
+  display: contents;
+}
+
+/* Phones: 16 px fields, so focusing one never zooms the page. */
+@media (pointer: coarse) {
+  .app .ro-field,
+  .app .ro-field :is(input, select) {
+    font-size: var(--text-body-size-large);
+  }
+}
+
+/* ── Utilities ─────────────────────────────────────────────────────── */
+
 .tabular {
   font-variant-numeric: tabular-nums;
 }
 
+/* Wallet addresses: Montserrat draws "0x" as "0×". */
 .mono {
-  font-family: var(--font-mono);
-  font-size: 0.92em;
+  font-family: var(--fontStack-monospace);
+  font-size: var(--text-body-size-small);
 }
 
 .visually-hidden {
@@ -96,280 +98,156 @@ h1[tabindex="-1"]:focus {
   width: 1px;
   height: 1px;
   padding: 0;
-  margin: -1px;
+  margin: calc(-1 * var(--borderWidth-thin));
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
 }
 
-/* ── Layout primitives ─────────────────────────────────────────────── */
+/* ── Layout ────────────────────────────────────────────────────────── */
 
 .container {
   width: 100%;
-  max-width: 1440px;
-  margin: 0 auto;
-  padding: 0 16px;
+  max-width: var(--ro-page-max);
+  margin-inline: auto;
+  padding-inline: var(--base-size-16);
 }
 
-@media (min-width: 720px) {
+@media (min-width: 768px) {
   .container {
-    padding: 0 28px;
+    padding-inline: var(--base-size-24);
   }
 }
 
-/* Card: surface, one hairline, 4px corners, no shadow. Never a tint, a
-   gradient bar or a colored border; an interactive card darkens its hairline. */
+/* No shadow, no tint; an interactive card darkens its border. The padding has zero specificity, so a view's own
+   card padding always wins. */
 .card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  background: var(--bgColor-default);
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
 }
 
+:where(.card),
 .card-pad {
-  padding: 14px;
+  padding: var(--base-size-16);
 }
 
-@media (min-width: 720px) {
+@media (max-width: 543.98px) {
+  :where(.card),
   .card-pad {
-    padding: 16px;
+    padding: var(--base-size-12);
   }
 }
 
-/* Keyed strip or card: a 2px top rule in --key (inline style). The only way a
-   container carries a series hue. */
-.accent-rule,
-.card.keyed {
-  border-top: 2px solid var(--key, var(--accent));
-}
-
-/* Sections are separated by a hairline, not by air. */
 .section-head {
-  margin-top: var(--sp-6);
-  padding-top: var(--sp-4);
-  border-top: 1px solid var(--border);
+  margin-top: var(--base-size-32);
+  padding-top: var(--base-size-16);
+  border-top: var(--borderWidth-thin) solid var(--borderColor-muted);
 }
 
-/* ── Type utilities ────────────────────────────────────────────────── */
+/* ── Type ──────────────────────────────────────────────────────────── */
 
-/* The label style: eyebrows, stat labels, table headers, tag text. */
-.eyebrow,
+.section-title {
+  font: var(--text-title-shorthand-medium);
+}
+
+.lede {
+  font-size: var(--text-body-size-large);
+  line-height: var(--text-body-lineHeight-large);
+  color: var(--fgColor-muted);
+}
+
+/* Stat labels, kickers, table heads: sentence case, never tracked. */
 .label {
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  line-height: 1.3;
-  color: var(--text-3);
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-medium);
+  line-height: var(--text-body-lineHeight-small);
+  color: var(--fgColor-muted);
 }
 
-/* One line of facts separated by " · " — card tops, page meta, hero facts.
-   Layout only: add `.label` for the small-caps style. A <b> is ink. */
+/* One line of facts separated by " · ". Each fact brings its own dot, and the first one on every line is clipped, so
+   a wrapped line neither opens nor ends with one. A <b> is ink. */
 .meta-line {
   list-style: none;
-  margin: 0;
+  margin: 0 0 0 calc(-1 * var(--base-size-20));
+  clip-path: inset(0 0 0 var(--base-size-20));
   padding: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 0;
+  gap: var(--base-size-4) 0;
   min-width: 0;
 }
 
 .meta-line > * {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--base-size-4);
   min-width: 0;
   white-space: nowrap;
 }
 
-/* The separator belongs to the item BEFORE it (an ::after inside its nowrap
-   box), so a wrapped line never opens with "·". The item's 5px gap plus 3px
-   puts the dot 8px from both neighbours. */
-.meta-line > *:not(:last-child)::after {
+.meta-line > *::before {
   content: "·";
-  margin: 0 8px 0 3px;
-  color: var(--text-3);
+  flex: none;
+  width: var(--base-size-20);
+  margin-right: calc(-1 * var(--base-size-4)); /* takes back the fact's own gap */
+  text-align: center;
+  color: var(--fgColor-muted);
 }
 
 .meta-line b {
-  font-weight: 600;
-  color: var(--text);
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-default);
 }
 
-.meta-line a {
-  color: var(--text-2);
-  text-decoration: none;
-  transition: color var(--dur) var(--ease);
-}
+/* ── Keyed marks ───────────────────────────────────────────────────── */
 
-.meta-line a:hover {
-  color: var(--text);
-  text-decoration: underline;
-  text-decoration-color: var(--text-3);
-  text-underline-offset: 3px;
-}
-
-.section-title {
-  font-size: var(--fs-h2);
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.2;
-}
-
-.lede {
-  font-size: var(--fs-lede);
-  font-weight: 400;
-  line-height: 1.5;
-  color: var(--text-2);
-}
-
-/* Brand gradient on text: the home hero title and the 404 numeral only. */
-.gradient-text {
-  background: var(--brand-gradient);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-/* ── Tag (replaces every chip / pill) ──────────────────────────────── */
-
-/* Rectangular, one hairline, no fill. Default = label style (uppercase);
-   .sentence = 12px sentence case for data ("Jan 19 – Feb 28, 2026").
-   Identity is a .key-dot inside; a <b> is ink. */
-.tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 6px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xs);
-  background: transparent;
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  line-height: 1.4;
-  color: var(--text-2);
-  white-space: nowrap;
-  text-decoration: none;
-  transition: border-color var(--dur) var(--ease), color var(--dur) var(--ease);
-}
-
-.tag.sentence {
-  padding: 2px 7px;
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-.tag b {
-  font-weight: 600;
-  color: var(--text);
-}
-
-.tag svg {
-  flex: none;
-  color: var(--text-3);
-}
-
-/* only when the tag itself sits on --surface-2 */
-.tag.filled {
-  background: var(--surface-2);
-}
-
-a.tag:hover,
-button.tag:hover,
-.tag.link:hover {
-  border-color: var(--text-3);
-  color: var(--text);
-}
-
-/* ── Keyed marks (the only places a hue appears in chrome) ─────────── */
-
-/* 6px identity dot: style={{ "--key": "var(--c-whale)" }} */
+/* 8px identity dot: style={{ "--key": "var(--c-whale)" }} */
 .key-dot {
   display: inline-block;
   flex: none;
-  width: 6px;
-  height: 6px;
+  width: var(--base-size-8);
+  height: var(--base-size-8);
   border-radius: 50%;
   background: var(--key, currentColor);
-  vertical-align: 0.1em;
 }
 
-/* 2px keyed rule on a block of text (pull quotes, notes). */
-.rule-key {
-  border-left: 2px solid var(--key, var(--text-2));
-  padding-left: 12px;
+/* ── Shared looks (their motion is in motion.css) ──────────────────── */
+
+/* Pinned whale, trader and score cards. */
+.ro-pop {
+  background: var(--overlay-bgColor);
+  box-shadow: var(--shadow-floating-small);
+  border-radius: var(--borderRadius-medium);
 }
 
-/* ── Table ─────────────────────────────────────────────────────────── */
-
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--fs-ui);
-  font-weight: 500;
-  color: var(--text-2);
+/* <Details className="ro-details">: the summary row. */
+.ro-details > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--base-size-4);
+  border-radius: var(--borderRadius-small);
+  cursor: pointer;
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-muted);
 }
 
-.table th {
-  padding: 6px 10px;
-  text-align: left;
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--text-3);
-  border-bottom: 1px solid var(--border-strong);
-  white-space: nowrap;
+.ro-details > summary:hover {
+  color: var(--fgColor-default);
 }
 
-.table td {
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
-  vertical-align: middle;
-}
+/* ── Chart chrome (every D3 chart) ─────────────────────────────────── */
 
-.table .num {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.table .ink {
-  color: var(--text);
-  font-weight: 600;
-}
-
-.table tbody tr:hover {
-  background: var(--surface-2);
-}
-
-/* ── Popover ───────────────────────────────────────────────────────── */
-
-/* The one floating chrome besides tooltips: hairline + faint shadow, 3px. */
-.popover {
-  position: absolute;
-  z-index: 40;
-  min-width: 220px;
-  padding: 10px 12px;
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-pop);
-}
-
-/* ── Chart chrome (shared by every D3 chart) ───────────────────────── */
-
+/* pinch-zoom: a pinch that starts on a chart still zooms the page. */
 .chart {
   position: relative;
   width: 100%;
   user-select: none;
   -webkit-user-select: none;
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
 }
 
 .chart svg {
@@ -378,7 +256,7 @@ button.tag:hover,
 }
 
 .chart .grid line {
-  stroke: var(--grid);
+  stroke: var(--borderColor-muted);
   stroke-width: 1;
   shape-rendering: crispEdges;
 }
@@ -388,29 +266,29 @@ button.tag:hover,
 }
 
 .chart .axis text {
-  fill: var(--text-3);
-  font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 500;
+  fill: var(--fgColor-muted);
+  font-family: var(--fontStack-sansSerif);
+  font-size: var(--ro-chart-text);
+  font-weight: var(--base-text-weight-medium);
   font-variant-numeric: tabular-nums;
 }
 
 .chart .axis .domain,
 .chart .axis line {
-  stroke: var(--axis);
+  stroke: var(--borderColor-default);
   shape-rendering: crispEdges;
 }
 
 .chart .axis-title {
-  fill: var(--text-2);
-  font-size: var(--fs-xs);
-  font-weight: 600;
+  fill: var(--fgColor-muted);
+  font-size: var(--ro-chart-text);
+  font-weight: var(--base-text-weight-semibold);
 }
 
+/* solid: a dashed line is an event */
 .chart .crosshair {
-  stroke: var(--crosshair);
+  stroke: var(--fgColor-muted);
   stroke-width: 1;
-  stroke-dasharray: 2 3;
   pointer-events: none;
   shape-rendering: crispEdges;
 }

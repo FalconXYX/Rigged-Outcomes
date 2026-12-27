@@ -1,12 +1,13 @@
-// Pure math for the Insider score tab: the rubric's bands as chart groups,
-// the band-grouped treemap tree, the constellation's ring guide and the
-// linked-view state of the tab's three charts. The Flagged traders tab keeps
-// its own (model.ts); this file only borrows model.ts's category-free helpers.
+// Pure math for both trader tabs: chart groups (risk categories or the
+// rubric's bands), the grouped treemap tree, the constellation's ring guide,
+// the chart cards and the linked-view state of the charts.
 //
 // No enums, namespaces or parameter properties, so it runs under Node's type stripping.
 
-import type { TradersData } from "../../types";
-import { TOP_N, formatUSD, topByPosition, type TraderSummary } from "./model";
+import type { ComponentType, ReactNode } from "react";
+import type { Trader, TraderCategory, TradersData } from "../../types";
+import { CATEGORY_ORDER, TOP_N, formatUSD, topByPosition, type CategoryName, type TraderSummary } from "./model";
+import { CAT_COLOR } from "./paint";
 
 /* ── Groups: what the charts colour, toggle and pool by ─────────────── */
 
@@ -18,9 +19,7 @@ export interface Group {
   short: string;
   /** CSS colour of the group's marks. */
   color: string;
-  /** The top tier: its marks carry a surface-coloured core (a second channel beside colour). */
-  core: boolean;
-  /** Counted in the "flagged" totals. */
+  /** Counted in the "flagged" totals; its key is the hat and glasses, the others' a whale. */
   flagged: boolean;
 }
 
@@ -48,9 +47,35 @@ export function countByGroup(g: Grouping): Map<string, number> {
 }
 
 /** A group's colour (any CSS colour) mixed into the surface (`mix` 0–1), as the browser paints it. */
-export const tint = (color: string, mix: number) => `color-mix(in oklab, ${color} ${Math.round(mix * 100)}%, var(--surface))`;
+export const tint = (color: string, mix: number) => `color-mix(in oklab, ${color} ${Math.round(mix * 100)}%, var(--bgColor-default))`;
 
-/* ── Summary (the five stat tiles) ──────────────────────────────────── */
+/** The Flagged traders tab's groups: the four risk categories, critical on top. */
+export function categoryGrouping(names: Record<TraderCategory, CategoryName>, traders: readonly Trader[]): Grouping {
+  const groups: Group[] = CATEGORY_ORDER.map((c) => ({
+    id: c,
+    label: names[c].label,
+    short: names[c].short,
+    color: CAT_COLOR[c],
+    flagged: c !== "normal",
+  }));
+  return { noun: "category", groups, byId: new Map(groups.map((g) => [g.id, g])), rowGroup: traders.map((tr) => tr.category) };
+}
+
+/** What the charts show for one wallet: the hover tooltip's body and the pinned card. */
+export interface ChartCard {
+  TipBody: ComponentType<{ trader: Trader; group: Group; footer?: ReactNode; extra?: ReactNode; siblings?: number }>;
+  PinCard: ComponentType<{
+    trader: Trader;
+    group: Group;
+    totalVolume: number;
+    anchor?: { x: number; y: number };
+    container?: { width: number; height: number };
+    docked?: boolean;
+    onClose: () => void;
+  }>;
+}
+
+/* ── Summary (the finding) ──────────────────────────────────────────── */
 
 const roundTo = (x: number, nd: number) => Math.round(x * 10 ** nd) / 10 ** nd;
 
@@ -111,7 +136,7 @@ export interface TreemapRest {
   rows: number[];
   pctOfTotal: number;
   pctOfCategory: number;
-  /** "N more wallets · $X" */
+  /** "N more accounts · $X" */
   label: string;
   hidden: boolean;
 }
@@ -125,8 +150,6 @@ export interface TreemapCategory {
   /** Group name without the share, e.g. "Suspicious". */
   name: string;
   short: string;
-  /** "<Group> (x.x%)" of the total. */
-  label: string;
   value: number;
   count: number;
   pctOfTotal: number;
@@ -210,7 +233,7 @@ export function buildGroupTreemap(t: TradersData, g: Grouping, hidden?: Readonly
           rows: rest,
           pctOfTotal: share(restVol),
           pctOfCategory: catShare(restVol),
-          label: `${rest.length} more wallet${rest.length === 1 ? "" : "s"} · ${formatUSD(restVol)}`,
+          label: `${rest.length} more account${rest.length === 1 ? "" : "s"} · ${formatUSD(restVol)}`,
           hidden: isHidden,
         });
       }
@@ -222,7 +245,6 @@ export function buildGroupTreemap(t: TradersData, g: Grouping, hidden?: Readonly
       category: cat,
       name: group.label,
       short: group.short,
-      label: `${group.label} (${pct1(share(catVol))})`,
       value: catVol,
       count: members.length,
       pctOfTotal: share(catVol),
@@ -245,27 +267,24 @@ export function restRowsByGroup(tree: TreemapRoot): Map<string, Set<number>> {
 
 /* ── Constellation guide ───────────────────────────────────────────── */
 
-/** A constellation callout: arrow head in data units, a title and a sub-line, the arrow's colour. */
-export interface RingCallout {
-  /** Where the arrow points when no `group` is given (or the view does not resolve groups). */
-  head: [number, number];
-  /** Aim at this group's largest visible wallet instead; the callout hides when the group shows none. */
-  group?: string;
-  title: string;
-  sub: string;
-  color: string;
-}
-
-/** What the constellation's rings and callouts say (spectrumGuide in spectrum.ts). */
+/** The constellation's rings and what they say (the Insider score tab's: spectrumGuide in spectrum.ts). */
 export interface RingGuide {
   /** Ring scores (radius 110 − score); the lowest score is the outer, dashed ring. */
   rings: number[];
-  /** Labels on one shared bearing, each at its score's radius, outermost (lowest score) first. */
+  /** Labels near one shared bearing, each at its score's radius, outermost (lowest score) first. */
   labels: { score: number; text: string }[];
-  /** Callout at the core (the top tier) and on the outer orbit (the lowest tier). */
-  core: RingCallout;
-  orbit: RingCallout;
 }
+
+/** The Flagged traders tab's guide: risk rings every 25. */
+export const categoryGuide: RingGuide = {
+  rings: [0, 25, 50, 75, 100],
+  labels: [
+    { score: 0, text: "Risk 0" },
+    { score: 25, text: "25" },
+    { score: 50, text: "50" },
+    { score: 75, text: "75" },
+  ],
+};
 
 /* ── Linked-view state (shared by the tab's three charts) ──────────── */
 

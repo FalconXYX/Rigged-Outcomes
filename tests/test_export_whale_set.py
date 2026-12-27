@@ -19,8 +19,8 @@ Covers:
     builds them: every number the card shows is the one the page computes.
 
 The page's numbers are computed here the way the site computes them: the Timeline tab's stats as
-web/src/views/timeline/stats.ts (Filter stats off, the default), the Flagged traders tab's as
-web/src/views/traders/model.ts, the card's figures as web/src/views/Home.tsx.
+web/src/views/timeline/stats.ts (the whole market), the Flagged traders tab's as
+web/src/views/traders/model.ts, the card's figures as web/src/views/home/MarketCard.tsx.
 """
 import json
 import math
@@ -48,7 +48,7 @@ TITLE = "Will the fixture happen?"
 # ── what the site shows ──────────────────────────────────────────────────────
 
 def card(entry):
-    """The market card on the main page (web/src/views/Home.tsx MarketCard), from the index entry."""
+    """The market card on the main page (web/src/views/home/MarketCard.tsx), from the index entry."""
     whales = entry["traderWhales"] if entry["traderWhales"] is not None else entry["whaleCount"]
     return {"volume": entry["totalVolume"], "whales": whales, "flagged": entry["flaggedAccounts"],
             "flagged_capital": entry["pctSuspicious"], "positions": entry["positions"], "start": entry["start"],
@@ -138,7 +138,8 @@ def fixture_clean():
     return A.frame(pd.DataFrame(rows).to_csv(index=False))
 
 
-ENTRY = {"name": "fixture", "slug": "will-the-fixture-happen", "output": "Fixture", "correct_outcome": "Yes"}
+ENTRY = {"name": "fixture", "slug": "will-the-fixture-happen", "output": "Fixture", "correct_outcome": "Yes",
+         "topic": "world"}
 
 
 def totals_for(wallet_, cutoff):

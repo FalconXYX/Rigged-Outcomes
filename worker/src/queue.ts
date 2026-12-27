@@ -12,6 +12,9 @@ import { BACKGROUND, BLOCKED_NOW, foregroundReady, wakeReady } from "./wake";
 const C = CONTRACT;
 const L = C.limits;
 const MAX_LATER_S = 2 * 86_400;
+/** The later reasons of an outage, whose waits grow with each one, up to OUTAGE_WAIT_MAX_S. */
+const OUTAGES: readonly string[] = ["polymarket_down", "news_limited", "model_busy"];
+const OUTAGE_WAIT_MAX_S = 3600;
 const JOB_ID = /^[\w:.|-]{1,400}$/;
 const TOKEN = /^[0-9a-f]{32}$/;
 const PART = /^[\w.:-]{1,64}$/;
@@ -192,7 +195,7 @@ interface Claimed {
 }
 
 /**
- * POST /api/job/claim {lane, left_s, call, spent}: the next job of the lane under a lease of left_s + slack
+ * POST /api/job/claim {lane, left_s, token, spent}: the next job of the lane under a lease of left_s + slack
  * seconds, or 204 (always for left_s 0, a call's last report of its own time). Either way the lane's unanswered goes to 0 and `spent` (the call's own time) goes to the
  * ledger as '_overhead'. Nothing is handed out at budget level stop, while the lane is paused, or of a kind the
  * level blocks. The run turns running on its first claim. A 204 to a call that had too little time left for a job
@@ -204,7 +207,8 @@ export async function claim(ctx: Ctx): Promise<Response> {
   const lane = oneOf(body.lane, "lane", C.lanes) as Lane;
   const left = int(body.left_s, "left_s");
   if (left < 0 || left > C.step.function_max_s) fail(400, "bad_request", `left_s must be from 0 to ${C.step.function_max_s}.`);
-  if (body.call !== undefined) text(body.call, "call", 64);
+  // the step function's own code for this ask, the lease token of the job it gets
+  const token = body.token === undefined ? randomHex(16) : leaseToken(body.token);
   const spent = body.spent === undefined || body.spent === null ? {} : obj(body.spent, "spent");
   const cpu = whole(spent.cpu_ms, "spent.cpu_ms");
   const wall = whole(spent.wall_ms, "spent.wall_ms");
@@ -224,8 +228,10 @@ export async function claim(ctx: Ctx): Promise<Response> {
   // left_s 0 is a call's last report: its own time goes to the ledger, and nothing is handed out
   if (left === 0 || blocked === null || paused) return noContent();
 
-  const token = randomHex(16);
-  const job = await env.DB.prepare(CLAIM).bind(token, at, left, C.step.lease_slack_s, lane, blocked).first<Claimed>();
+  // the same ask sent again (its answer was lost) gets the job it already holds
+  const job =
+    (await env.DB.prepare("SELECT * FROM jobs WHERE state = 'leased' AND lease_token = ?1 AND lane = ?2").bind(token, lane).first<Claimed>()) ??
+    (await env.DB.prepare(CLAIM).bind(token, at, left, C.step.lease_slack_s, lane, blocked).first<Claimed>());
   if (!job) {
     if (await env.DB.prepare(TOO_LONG).bind(lane, at, left, WAKE_NEED_S).first()) ctx.waitUntil(wakeReady(env, at, { only: [lane] }));
     return noContent();
@@ -382,7 +388,7 @@ function childRows(v: unknown, runKind: RunKind, at: number) {
  * POST /api/job/complete: the end of a step. done (with its results, spawned children, run_meta, or stop_run);
  * partial (queued again at once with its cursor; past partials_max: failed; a background job's partial sent with
  * gave_way while a foreground job is ready is not counted: it stopped for that job, not for want of time); later
- * (queued at run_after, at most two days on, the lane paused when asked; past laters_max: failed; a `waiting` later
+ * (queued at run_after, at most two days on and for an outage no sooner than its growing wait, the lane paused when asked; past laters_max: failed; a `waiting` later
  * has its own cap (waiting_max), comes back no sooner than waiting_min_s and never pauses its lane); error (retried
  * with back-off; at max_attempts: failed). One D1 batch: the job's update guarded by its lease token, then
  * everything else guarded by the nonce that update wrote (so two copies of one complete count once), the ledger,
@@ -400,7 +406,6 @@ export async function complete(ctx: Ctx): Promise<Response> {
   const cpu = whole(usage.cpu_ms, "usage.cpu_ms");
   const wall = whole(usage.wall_ms, "usage.wall_ms");
   const units = whole(usage.units, "usage.units");
-  whole(usage.mem_mb, "usage.mem_mb");
   const runMeta = body.run_meta === undefined || body.run_meta === null ? null : jsonText(obj(body.run_meta, "run_meta"), "run_meta", L.run_meta_bytes);
   const stopRun = body.stop_run === true;
   const continuing = body.continuing === true;
@@ -439,7 +444,10 @@ export async function complete(ctx: Ctx): Promise<Response> {
     // a step waiting for its model to be free (watchlist/steps.py Gate): its own cap, never sooner than waiting_min_s,
     // and never pausing the lane (the closed list shares it)
     const waiting = reason === "waiting";
-    runAfter = Math.min(Math.max(int(body.run_after, "run_after"), at + (waiting ? C.retry.waiting_min_s : 0)), at + MAX_LATER_S);
+    // an outage: each wait at least doubles (2, 4, 8 ... 60 minutes), so laters_max of them outlast one of hours
+    const outage = OUTAGES.includes(reason);
+    const floor = waiting ? C.retry.waiting_min_s : outage ? Math.min(C.retry.polymarket_down_s * 2 ** laters, OUTAGE_WAIT_MAX_S) : 0;
+    runAfter = Math.min(Math.max(int(body.run_after, "run_after"), at + floor), at + MAX_LATER_S);
     if (!waiting && body.pause_lane_until !== undefined && body.pause_lane_until !== null) {
       pause = Math.min(Math.max(int(body.pause_lane_until, "pause_lane_until"), at), at + MAX_LATER_S);
     }

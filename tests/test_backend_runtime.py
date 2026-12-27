@@ -5,7 +5,7 @@ stand-in handlers. No network, a few seconds.
 
     python3 tests/test_backend_runtime.py
 
-Covers: a call claiming and completing jobs until its lane is empty, `spent` and usage going to the ledger, the
+Covers: a call claiming and completing jobs until its lane is empty, a claim whose answer is lost, `spent` and usage going to the ledger, the
 deadline (no claim under min_claim_left_s, left_s on the claim, a kind whose need_s does not fit never claimed),
 partial from a returned cursor and from OutOfTime at the last checkpoint, later (a handler's, a step waiting for
 its model with no pause asked, Polymarket not answering), error text with every secret cut out, a lost lease (no complete), the job's own /tmp folder removed
@@ -63,11 +63,33 @@ def test_a_call_runs_its_lane_dry():
     assert seen[-1][1:] == (["whale:0", "whale:1"], [])
     assert w.runs[rid]["state"] == "done" and w.runs[rid]["meta"] == {"name": "n"}
     first = w.completes[0]
-    assert first["usage"]["units"] == 3 and first["usage"]["wall_ms"] >= 0 and first["usage"]["mem_mb"] > 0
+    assert first["usage"]["units"] == 3 and first["usage"]["wall_ms"] >= 0
     assert first["continuing"] is True and len(first["children"]) == 2
-    assert len(w.claims) == 5 and all(c["call"] == w.claims[0]["call"] for c in w.claims)   # the last one: 204
+    assert len(w.claims) == 5 and len({c["token"] for c in w.claims}) == 5             # the last one: 204
     assert all(set(c["spent"]) == {"cpu_ms", "wall_ms"} for c in w.claims)
     assert not os.path.exists(os.path.join(F.SCRATCH, "ro")) or not os.listdir(os.path.join(F.SCRATCH, "ro"))
+
+
+def test_a_claim_whose_answer_is_lost_still_gets_its_job():
+    w, _ = fresh()
+    session, send, lost = F.FakeSession(w), F.FakeSession(w).request, []
+
+    def request(method, url, **kw):
+        got = send(method, url, **kw)
+        if url.endswith("/claim") and not lost:
+            lost.append(got.json()["job"]["id"])
+            raise runtime.requests.ConnectionError("the answer was lost")
+        return got
+
+    session.request = request
+    ran = []
+    F._own_handlers({"add.fetch": lambda ctx: ran.append(ctx.job["id"]), "add.export": lambda ctx: None})
+    try:
+        got = runtime.serve("add", time.monotonic(), environ=F.ENV, session=session,
+                            tmp_root=os.path.join(F.SCRATCH, "ro"), log=lambda m: None)
+    finally:
+        F._drop_handlers()
+    assert ran == lost and got["jobs"] == 2, (ran, lost, got)
 
 
 def test_the_deadline_decides_what_is_claimed():

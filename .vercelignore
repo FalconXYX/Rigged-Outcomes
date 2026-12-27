@@ -1,11 +1,13 @@
 # What `vercel deploy` leaves out of the step function's upload: the local data/ (the watchlist's store), the
-# site, the Worker, the tests, the docs and anything secret. The function needs only api/, backend/, watchlist/,
-# pipeline/, markets.json and requirements.txt.
+# site, the Worker, the tests, the docs, local reports and anything secret. The function needs only api/, backend/,
+# watchlist/, pipeline/, rubric/, markets.json and requirements.txt.
 data/
 web/
 worker/
 tests/
 docs/
+reports/
+brag-output*/
 .github/
 .ruff_cache/
 .pytest_cache/

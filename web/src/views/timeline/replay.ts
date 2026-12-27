@@ -37,6 +37,8 @@ export class ReplayEngine {
   checkpoint: number | null = null;
   /** Bumped on every discrete change; React components subscribe to it. */
   version = 0;
+  /** How long the opening draw takes, ms, while it runs. */
+  private drawMs = 0;
 
   private raf = 0;
   private last = 0;
@@ -60,6 +62,11 @@ export class ReplayEngine {
     return this.t < this.d[1] - EPS;
   }
 
+  /** The chart draws itself for the first time (`draw`): a replay without its controls. */
+  get drawing(): boolean {
+    return this.drawMs > 0;
+  }
+
   /** 0 at the domain start, 1 at its end. */
   get progress(): number {
     const span = this.d[1] - this.d[0];
@@ -73,6 +80,10 @@ export class ReplayEngine {
     if (d[0] === this.d[0] && d[1] === this.d[1]) return;
     const wasActive = this.active;
     this.d = d;
+    if (this.drawing) {
+      this.reset(); // nothing stays half drawn
+      return;
+    }
     if (!wasActive) {
       this.t = d[1];
       this.emitFrame();
@@ -139,9 +150,16 @@ export class ReplayEngine {
     this.seek(this.t + dir * span * (big ? 0.1 : 0.01));
   }
 
+  /** The opening draw: once across the domain in `ms`, without a rest at the events. */
+  draw(ms: number) {
+    this.drawMs = ms;
+    this.play();
+  }
+
   /** Leave the replay: everything visible again. */
   reset() {
     this.playing = false;
+    this.drawMs = 0;
     this.checkpoint = null;
     cancelAnimationFrame(this.raf);
     this.raf = 0;
@@ -214,10 +232,10 @@ export class ReplayEngine {
     const dt = this.last ? Math.min(now - this.last, 100) / 1000 : 0;
     this.last = now;
     const [d0, d1] = this.d;
-    const rate = ((d1 - d0) / BASE_SECONDS) * Number(this.speed);
-    const next = this.t + dt * rate;
+    const seconds = this.drawing ? this.drawMs / 1000 : BASE_SECONDS / Number(this.speed);
+    const next = this.t + (dt * (d1 - d0)) / seconds;
     // Events are checkpoints: the playhead stops on one for a moment.
-    for (const e of this.evs) {
+    for (const e of this.drawing ? [] : this.evs) {
       if (e > this.t && e <= next && e >= d0 && e < d1) {
         this.t = e;
         this.checkpoint = e;
@@ -228,12 +246,7 @@ export class ReplayEngine {
       }
     }
     if (next >= d1 - EPS) {
-      this.t = d1;
-      this.playing = false;
-      cancelAnimationFrame(this.raf);
-      this.raf = 0;
-      this.emitFrame();
-      this.emitState();
+      this.reset();
       return;
     }
     this.t = next;

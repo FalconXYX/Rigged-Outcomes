@@ -1,10 +1,16 @@
 import { Component, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ErrorInfo, type ReactNode } from "react";
+import { BaseStyles, Button, LinkButton, SkeletonBox } from "@primer/react";
+import { ThemeProvider } from "@primer/react/next";
 import { href, redirectOldPaths, useRoute } from "./lib/router";
+import { useTheme } from "./lib/theme";
 import { useIndex } from "./lib/data";
 import { ANNOUNCER_ID } from "./lib/announce";
 import { SiteHeader } from "./components/SiteHeader";
 import { SiteFooter } from "./components/SiteFooter";
-import { ErrorNote, Loading } from "./components/ui";
+import { ErrorNote } from "./components/ui";
+import { TopProgress } from "./components/TopProgress";
+import { useDelayed } from "./lib/motion";
+import { trackLoad, useLoading } from "./lib/progress";
 import { Home } from "./views/Home";
 import { NotFound } from "./views/NotFound";
 
@@ -18,7 +24,8 @@ const SITE = "Rigged Outcomes";
 // first time a route renders, even with its chunk in cache. `routeChunk`
 // renders the component directly once its module has resolved and only
 // suspends on a genuinely cold load; the choice is fixed per mount so a page
-// never remounts (and loses its state) while in use.
+// never remounts (and loses its state) while in use. Only that cold load,
+// which a render is waiting on, shows the top bar; the idle preload doesn't.
 function routeChunk<P extends object>(load: () => Promise<ComponentType<P>>) {
   let ready: ComponentType<P> | null = null;
   let promise: Promise<ComponentType<P>> | null = null;
@@ -30,7 +37,7 @@ function routeChunk<P extends object>(load: () => Promise<ComponentType<P>>) {
         throw e;
       },
     ));
-  const Lazy = lazy(() => preload().then((c) => ({ default: c }))) as unknown as ComponentType<P>;
+  const Lazy = lazy(() => trackLoad(preload()).then((c) => ({ default: c }))) as unknown as ComponentType<P>;
   const Route = (props: P) => {
     const [C] = useState(() => ready ?? Lazy);
     return <C {...props} />;
@@ -63,7 +70,10 @@ function preloadRoutes() {
  * ViewBoundary's error note instead of looping.
  */
 function reloadOnStaleChunk() {
+  const again = () => window.location.reload();
   const onError = (e: Event) => {
+    // offline, a reload would lose the page: it waits for the connection (Vite never asks twice for a stylesheet that failed)
+    if (!navigator.onLine) return window.addEventListener("online", again, { once: true });
     const key = "ro-chunk-reload";
     try {
       if (sessionStorage.getItem(key) === window.location.href) return;
@@ -104,16 +114,49 @@ class ViewBoundary extends Component<{ resetKey: string; children: ReactNode }, 
     return (
       <div className="container">
         <ErrorNote error={this.state.error} title="This view hit an error.">
-          <a className="btn btn-solid" href={href.home()}>
+          <LinkButton variant="primary" href={href.home()}>
             All markets
-          </a>
-          <button type="button" className="btn btn-ghost" onClick={() => window.location.reload()}>
-            Reload
-          </button>
+          </LinkButton>
+          <Button onClick={() => window.location.reload()}>Reload</Button>
         </ErrorNote>
       </div>
     );
   }
+}
+
+/** Shown while a route's code loads, once the wait outlasts --ro-delay-pending. */
+function PageSkeleton() {
+  const show = useDelayed(true);
+  if (!show) return null;
+  return (
+    <div className="container ro-page-skeleton" aria-hidden="true">
+      <SkeletonBox height="2rem" width="min(36rem, 80%)" />
+      <SkeletonBox height="0.75rem" width="min(20rem, 50%)" />
+      <SkeletonBox className="ro-page-skeleton-body" height="20rem" />
+    </div>
+  );
+}
+
+/** <main>, busy while a tracked load runs. Its own component, so the bar's changes don't re-render the page. */
+function Main({ children }: { children: ReactNode }) {
+  const loading = useLoading();
+  return (
+    <main id="main" className="site-main" tabIndex={-1} aria-busy={loading || undefined}>
+      {children}
+    </main>
+  );
+}
+
+const VIEW_NAME = { traders: "Flagged traders", score: "Insider score" } as const;
+
+/** Primer's theme context (lib/theme.ts styles the page through <html>). Its own component, so a theme change re-renders it and not the page. */
+function Theme({ children }: { children: ReactNode }) {
+  const { pref } = useTheme();
+  return (
+    <ThemeProvider colorMode={pref === "system" ? "auto" : pref} dayScheme="light" nightScheme="dark" contextOnly>
+      {children}
+    </ThemeProvider>
+  );
 }
 
 export default function App() {
@@ -124,19 +167,20 @@ export default function App() {
 
   const page = route.page;
   const name = route.page === "market" ? route.name : null;
+  const view = route.page === "market" ? route.view : null;
   const marketTitle = name ? index.data?.markets.find((m) => m.name === name)?.title : undefined;
 
   useEffect(() => {
-    if (page === "home") document.title = `${SITE} · Polymarket insider-trading signals`;
+    if (page === "home") document.title = `${SITE} · Insider trading and whale winnings`;
     else if (page === "market")
       document.title = marketTitle
-        ? `${marketTitle} · ${SITE}`
+        ? [marketTitle, view && view !== "timeline" ? VIEW_NAME[view] : null, SITE].filter(Boolean).join(" · ")
         : index.status === "ready"
           ? `Market not found · ${SITE}`
           : SITE;
     else if (page === "watchlist") document.title = `Watchlist · ${SITE}`;
     else document.title = `Page not found · ${SITE}`;
-  }, [page, marketTitle, index.status]);
+  }, [page, view, marketTitle, index.status]);
 
   useEffect(preloadRoutes, []);
   useEffect(() => {
@@ -147,7 +191,7 @@ export default function App() {
   useEffect(reloadOnStaleChunk, []);
 
   // Scroll to top when the page or market changes (not when switching views
-  // within a market); coming back home restores where the visitor left off.
+  // within a market); coming back home or to the Watchlist restores where the visitor left off.
   const scrollKey =
     route.page === "market"
       ? `m/${route.name}`
@@ -155,35 +199,63 @@ export default function App() {
         ? `404${route.path}`
         : route.page;
   const routeKey = route.page === "market" ? `${scrollKey}/${route.view}` : scrollKey;
-  const prevKey = useRef(scrollKey);
-  const homeY = useRef(0);
+  const prev = useRef({ scroll: scrollKey, route: routeKey });
+  /** How far down the Watchlist and each of home's topics were left, and the topic home showed last. */
+  const left = useRef({ y: new Map<string, number>(), topic: "" });
+  const topic = route.page === "home" ? (route.query.topic ?? "") : null;
+  const list = topic === null ? (route.page === "watchlist" ? "watchlist" : null) : `home/${topic}`;
 
   useEffect(() => {
-    if (page !== "home") return;
+    if (list === null) return;
+    if (topic !== null) left.current.topic = topic;
     const onScroll = () => {
-      homeY.current = window.scrollY;
+      left.current.y.set(list, window.scrollY);
     };
+    onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
-  }, [page]);
+  }, [list, topic]);
 
   useLayoutEffect(() => {
-    if (prevKey.current === scrollKey) return;
-    prevKey.current = scrollKey;
-    window.scrollTo({ top: scrollKey === "home" ? homeY.current : 0, behavior: "instant" });
+    const from = prev.current;
+    if (from.route === routeKey) return;
+    prev.current = { scroll: scrollKey, route: routeKey };
+    const active = document.activeElement;
+    const kept = active && active !== document.body && active.isConnected;
+
+    if (from.scroll === scrollKey) {
+      // Only the market's view changed: Back or Forward unmounted what had focus, so land on the current tab.
+      if (!kept)
+        document.querySelector<HTMLElement>('nav[aria-label="Market views"] li:not([aria-hidden="true"]) > [aria-current="page"], nav[aria-label="Market views"] [data-component="overflow-menu-button"][data-current="true"]')?.focus({ preventScroll: true });
+      return;
+    }
+
+    const { y, topic: lastTopic } = left.current;
+    // "All markets" out of a topic: that list's depth means nothing in All, which opens at its tabs.
+    const atTabs = topic === "" && lastTopic !== "" && (y.get(`home/${lastTopic}`) ?? 0) > 0;
+    if (atTabs) document.getElementById("markets")?.scrollIntoView({ block: "start", behavior: "instant" });
+    else window.scrollTo({ top: (list && y.get(list)) || 0, behavior: "instant" });
     // The link that was activated (a card, "All markets") is gone, so focus
     // fell to <body>. Move it to the new page's heading so keyboard and
     // screen-reader users land on, and hear, the new page. A control that stays
-    // mounted keeps its focus.
-    const active = document.activeElement;
-    if (active && active !== document.body && active.isConnected) return;
+    // mounted keeps its focus, except the header's links, which stay mounted
+    // while the page under them changes.
+    if (kept && !active.closest(".site-header")) return;
+    // Back home from a market: the card the visitor left from, where the restored scroll shows it.
+    if (scrollKey === "home" && !atTabs && from.scroll.startsWith("m/")) {
+      const card = document.querySelector<HTMLElement>(`#mc-${CSS.escape(from.scroll.slice(2))}-title a`);
+      if (card) {
+        card.focus({ preventScroll: true });
+        return;
+      }
+    }
     const main = document.getElementById("main");
     if (!main) return;
     const focusOn = (target: HTMLElement) => {
       if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
       target.focus({ preventScroll: true });
     };
-    const h1 = main.querySelector<HTMLElement>("h1");
+    const h1 = main.querySelector<HTMLElement>(atTabs ? "#markets-title" : "h1");
     if (h1) {
       focusOn(h1);
       return;
@@ -201,7 +273,7 @@ export default function App() {
     });
     mo.observe(main, { childList: true, subtree: true });
     return () => mo.disconnect();
-  }, [scrollKey]);
+  }, [routeKey, scrollKey]);
 
   const focusMain = () => {
     const main = document.getElementById("main");
@@ -210,21 +282,16 @@ export default function App() {
   };
 
   return (
-    <>
-      <button type="button" className="skip-link" onClick={focusMain}>
-        Skip to content
-      </button>
-      <SiteHeader />
-      <main id="main" className="site-main" tabIndex={-1}>
-        <div key={page} className="page-enter">
+    <Theme>
+      <BaseStyles className="app">
+        <button type="button" className="skip-link" onClick={focusMain}>
+          Skip to content
+        </button>
+        <SiteHeader />
+        <TopProgress />
+        <Main>
           <ViewBoundary resetKey={routeKey}>
-            <Suspense
-              fallback={
-                <div className="container">
-                  <Loading />
-                </div>
-              }
-            >
+            <Suspense fallback={<PageSkeleton />}>
               {route.page === "home" ? (
                 <Home index={index} />
               ) : route.page === "market" ? (
@@ -236,11 +303,11 @@ export default function App() {
               )}
             </Suspense>
           </ViewBoundary>
-        </div>
-      </main>
-      <SiteFooter />
-      {/* What `announce` speaks through: filled and emptied outside React. */}
-      <div id={ANNOUNCER_ID} className="visually-hidden" role="status" aria-live="polite" />
-    </>
+        </Main>
+        <SiteFooter />
+        {/* What `announce` speaks through: filled and emptied outside React. */}
+        <div id={ANNOUNCER_ID} className="visually-hidden" role="status" aria-live="polite" />
+      </BaseStyles>
+    </Theme>
   );
 }

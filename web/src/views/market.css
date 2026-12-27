@@ -1,230 +1,299 @@
-/* ── Market page title block ───────────────────────────────────────── */
+/* ── Page top: one 28 px line, the title, the tabs ─────────────────── */
 
-/* title → one meta line → toolbar on one hairline. */
 .market-head {
-  position: relative;
-  padding-top: 16px;
+  padding-top: var(--base-size-16);
 }
 
-@media (min-width: 720px) {
+@media (min-width: 768px) {
   .market-head {
-    padding-top: 20px;
+    padding-top: var(--base-size-24);
   }
 }
 
-/* "← All markets": the way back to the list, small caps above the title. */
-.market-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  /* a 24px-tall target, the text where it was */
-  padding-block: 5px;
-  margin-block: -5px 3px;
-  text-decoration: none;
-  transition: color var(--dur) var(--ease);
-}
-
-.market-back:hover {
-  color: var(--text);
-}
-
-.market-title {
-  max-width: 40ch;
-  overflow-wrap: anywhere;
-}
-
-/* "● Resolved · Yes · Jan 19 – Feb 28, 2026 ET · 34,924 positions · Polymarket ↗" */
-.market-meta {
-  margin-top: 8px;
-}
-
-/* Title skeleton (deep link before the index arrives) */
-.market-head-sk {
-  display: grid;
-  gap: 10px;
-  margin-top: 2px;
-}
-
-.msk {
-  display: block;
-  border-radius: var(--radius-xs);
-  background: var(--surface-3);
-}
-
-.msk-title {
-  height: 28px;
-  width: min(560px, 85%);
-}
-
-.msk-meta {
-  height: 14px;
-  width: min(380px, 60%);
-}
-
-/* ── Toolbar: view tabs ────────────────────────────────────────────── */
-
-.market-toolbar {
-  position: relative;
-  margin-top: 12px;
+/* the way back and the facts, then the two links at its right end */
+.market-facts,
+.market-links {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 8px 16px;
-  border-bottom: 1px solid var(--border);
+  align-items: center;
+  gap: var(--base-size-16);
 }
 
-/* Page-level tabs: text, and a 2px accent underline that slides between
-   them along the toolbar rule. No track, no fill, no icons. */
-.view-tabs {
-  position: relative;
-  display: inline-flex;
-  gap: 0;
-  max-width: 100%;
-  margin-bottom: -1px;
+.market-facts {
+  height: var(--control-small-size);
+  font: var(--text-body-shorthand-small);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-muted);
+  white-space: nowrap;
 }
 
-.view-tab {
+.market-links {
+  margin-left: auto;
+}
+
+.market-facts > a,
+.market-links > * {
   position: relative;
-  z-index: 1;
+}
+
+.market-facts a {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 6px 10px 9px;
-  font-size: var(--fs-ui);
-  font-weight: 500;
-  line-height: 1.3;
-  color: var(--text-2);
-  text-decoration: none;
-  white-space: nowrap;
-  transition: color var(--dur) var(--ease);
+  gap: var(--base-size-4);
+  min-height: var(--base-size-24);
 }
 
-.view-tab:first-child {
-  padding-left: 0;
+/* on a phone the links are icons: 16 or 28 px to the eye, 44 to the finger */
+@media (max-width: 767.98px) {
+  .market-facts {
+    flex-wrap: wrap; /* a visitor's own larger text or spacing */
+    gap: var(--base-size-12);
+    height: auto;
+    min-height: var(--control-small-size);
+  }
+
+  .market-facts > a::after,
+  .market-links > *::after {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--base-size-8));
+  }
+
+  .market-facts > a::after,
+  .market-links > a::after {
+    inset: calc((16px - var(--control-minTarget-coarse)) / 2);
+  }
 }
 
-.view-tab:hover,
-.view-tab[aria-selected="true"] {
-  color: var(--text);
+@media (max-width: 359.98px) {
+  .market-facts,
+  .market-links {
+    gap: var(--base-size-6);
+  }
 }
 
-.view-tab:focus-visible {
-  outline-offset: -2px;
+/* One line where it fits, a balanced wrap elsewhere (base.css), never an ellipsis: the question is the page. */
+.market-title {
+  font: var(--text-title-shorthand-medium);
+  overflow-wrap: anywhere;
+  view-transition-name: ro-title;
 }
 
-/* Before the indicator is measured, the active tab draws its own underline. */
-.view-tabs:not(.measured) .view-tab[aria-selected="true"] {
-  box-shadow: inset 0 -2px 0 0 var(--accent);
+@media (min-width: 768px) {
+  .market-title {
+    font: var(--text-title-shorthand-large);
+  }
 }
 
-.view-tabs-ind {
+.market-tabbar {
+  position: relative;
+  margin-top: var(--base-size-8);
+}
+
+.market-tabs {
+  --underlineNav-borderColor-active: transparent; /* the sliding bar (Underline) draws it */
+}
+
+/* Flagged traders counts flagged accounts: red while above 0, on an opaque fill so a hovered tab keeps 4.5:1. */
+.market-tab-flagged [data-component="CounterLabel"] {
+  color: var(--look-ink-5);
+  background-color: var(--ro-counter-critical-bgColor);
+}
+
+/* ── Changing tab (travel.ts) ──────────────────────────────────────── */
+
+.market-stage {
+  position: relative;
+}
+
+/* a copy of the tab that leaves: it only fades */
+.market-ghost {
   position: absolute;
-  bottom: 0;
-  left: 0;
-  height: 2px;
-  background: var(--accent);
-  transition: transform var(--dur) var(--ease), width var(--dur) var(--ease);
+  inset: 0 0 auto;
   pointer-events: none;
 }
 
-/* Flagged count: a plain tabular number; a red key dot says "critical"
-   when the count is above zero. */
-.tab-count {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  line-height: 1.3;
-  color: var(--text-3);
+.market-ghost,
+.market-ghost * {
+  animation: none !important;
+  transition: none !important;
 }
 
-.view-tab[aria-selected="true"] .tab-count {
-  color: var(--text-2);
+.market-travel {
+  position: absolute;
+  inset: 0 auto auto 0;
+  pointer-events: none;
 }
 
-@media (max-width: 639px) {
-  .market-toolbar {
-    align-items: stretch;
-  }
-  .view-tabs {
-    display: flex;
-  }
-  .view-tab,
-  .view-tab:first-child {
-    flex: 1 1 0;
-    padding: 6px 6px 9px;
+/* the travelling whales stand in for the chart's own until they land */
+.is-landing svg[data-travel] :is([data-w], .look-halo, .look-ring) {
+  visibility: hidden;
+}
+
+/* ── Skeletons: same boxes, same heights as what lands ─────────────── */
+
+/* the h1's own line box and type size, so the block sits where the title will; on a phone most titles take two lines */
+.market-sk-title {
+  height: 2lh;
+  padding-block: calc((1lh - 1em) / 2);
+  font: var(--text-title-shorthand-medium);
+}
+
+@media (min-width: 768px) {
+  .market-sk-title {
+    height: 1lh;
+    font: var(--text-title-shorthand-large);
   }
 }
 
-/* The narrowest screens (320px, or a phone at 200% zoom): a label takes two
-   lines rather than pushing the page sideways. */
-@media (max-width: 359px) {
-  .view-tab,
-  .view-tab:first-child {
-    flex: 1 1 auto;
-    min-width: 0;
-    padding: 6px 4px 9px;
-    white-space: normal;
-    text-align: center;
+.market-sk {
+  display: grid;
+  gap: var(--base-size-16);
+}
+
+.market-sk-bar,
+.market-sk-finding {
+  height: var(--control-small-size);
+}
+
+/* the Timeline: its chart, the row under it, the figures beside or under them */
+.market-sk-timeline {
+  height: clamp(300px, calc(100vh - 328px), 560px);
+}
+
+.market-sk-row {
+  height: var(--control-large-size);
+  margin-top: var(--base-size-8);
+}
+
+.market-sk-figures {
+  display: grid;
+  align-content: start;
+  gap: var(--base-size-16);
+  margin-top: var(--base-size-8);
+}
+
+.market-sk-line {
+  height: var(--base-size-12);
+  margin-bottom: var(--base-size-16);
+}
+
+@media (min-width: 768px) and (max-width: 1279.98px) {
+  .market-sk-figures {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--base-size-24);
+  }
+}
+
+@media (min-width: 1280px) {
+  .market-sk.is-timeline {
+    grid-template-columns: minmax(0, 1fr) 256px;
+    column-gap: var(--base-size-24);
+  }
+
+  .is-timeline > .market-sk-bar {
+    grid-column: 1 / -1;
+  }
+}
+
+/* narrower than a full toolbar, the Timeline's key has a second row */
+@media (min-width: 480px) and (max-width: 899.98px) {
+  .is-timeline > .market-sk-bar {
+    margin-bottom: 44px;
+  }
+
+  .market-sk-timeline {
+    height: clamp(300px, calc(100vh - 372px), 560px);
+  }
+}
+
+/* a phone's: the value straight under the tabs, the chart, the ranges */
+@media (max-width: 479.98px) {
+  .market-sk.is-timeline {
+    gap: var(--base-size-8);
+  }
+
+  .is-timeline > .market-sk-bar {
+    max-width: 14rem;
+    height: var(--base-size-32);
+  }
+
+  .market-sk-timeline {
+    height: 300px;
+  }
+}
+
+/* the trader tabs: the finding, the key where it has its own row, the score's strip, two cards */
+.market-sk-key,
+.market-sk-strip {
+  height: var(--control-small-size);
+}
+
+.market-sk-cards {
+  display: grid;
+  gap: var(--base-size-16);
+}
+
+.market-sk-card {
+  display: grid;
+  gap: var(--base-size-12);
+  padding: var(--base-size-16);
+}
+
+.market-sk-traders {
+  height: clamp(360px, calc(100vh - 354px), 560px);
+}
+
+@media (min-width: 1012px) {
+  .market-sk-key {
+    display: none;
+  }
+
+  .market-sk-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* two thirds of the height to the score's cards, a third to its strip */
+  .market-sk.is-score {
+    --room: clamp(382px, calc(100vh - 370px), 775px);
+  }
+
+  .is-score .market-sk-strip {
+    height: min(215px, var(--room) * 0.32);
+  }
+
+  .is-score .market-sk-traders {
+    height: min(560px, var(--room) * 0.68);
+  }
+}
+
+@media (max-width: 1011.98px) {
+  .market-sk-strip {
+    height: 183px;
+  }
+}
+
+/* the finding takes two lines, the key two rows, and the cards have no frame */
+@media (max-width: 767.98px) {
+  .market-sk-finding {
+    height: var(--base-size-48);
+  }
+
+  .market-sk-key {
+    height: 56px;
+  }
+
+  .market-sk-card {
+    padding: 0;
+    border: 0;
+  }
+
+  .market-sk-traders {
+    height: min(calc(100vw - 32px), 560px);
   }
 }
 
 /* ── Body ──────────────────────────────────────────────────────────── */
 
 .market-body {
-  position: relative;
-  padding-top: 16px;
-}
-
-.market-view {
-  transition: opacity 200ms var(--ease), filter 200ms var(--ease);
-}
-
-.market-view.is-stale {
-  opacity: 0.42;
-  filter: saturate(0.5);
-  pointer-events: none;
-}
-
-/* Floating "loading next market" note; zero-height sticky row so nothing shifts. */
-.stale-note {
-  position: sticky;
-  top: calc(var(--header-h) + 12px);
-  z-index: 30;
-  height: 0;
-  display: flex;
-  justify-content: center;
-  align-items: flex-start;
-  pointer-events: none;
-}
-
-.stale-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  box-shadow: var(--shadow-pop);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  color: var(--text);
-  animation: pill-in 160ms var(--ease) both;
-}
-
-@keyframes pill-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .stale-pill {
-    animation: none;
-  }
+  padding-top: var(--base-size-16);
 }

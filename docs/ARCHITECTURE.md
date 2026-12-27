@@ -53,13 +53,13 @@ flowchart LR
 
 ## Watch
 
-1. "Watch this market" on an Open now card, or Watch on a pasted link with no result yet, sends `POST /api/watch` (token and daily limit). The market goes on the one watchlist for the whole site (`watches`).
-2. In each daily run, `watch.check` looks each watched market up on Polymarket and sends one closed with one winner to `POST /api/job/requests`: the Worker records it `approved`, makes its `add` run and wakes the `add` lane. `daily.end`'s report takes it off the watchlist once Open now no longer lists it.
+1. "Watch" on an Open now card, or on a pasted link with no result yet, sends `POST /api/watch` (token and daily limit). The market goes on the one watchlist for the whole site (`watches`).
+2. In each daily run, `watch.check` looks each watched market up on Polymarket and sends one closed with one winner to `POST /api/job/requests`: the Worker records it `approved`, makes its `add` run and wakes the `add` lane. `daily.end`'s report takes it off the watchlist once it is on the main page or its add has failed for good, and Open now no longer lists it.
 
 ## The Daily Lists
 
 - **04:00 Toronto:** the cron makes the `daily` run of 15 jobs and cancels any older unfinished daily or catch-up run. Its deadline is 23:00; past it no new job starts and the final jobs publish what is there.
-  1. `daily.begin` loads and prunes the state and rebuilds any main-page market whose page is out of date.
+  1. `daily.begin` loads and prunes the state and rebuilds any main-page market whose page is out of date or has no topic yet.
   2. **Recently closed:** `closed.scan` (Gamma) → `closed.label` → `closed.query` → `closed.news` (Google News) → `closed.judge` → `closed.publish` saves `site:closed.json` (`/api/data/closed.json`), up to 3 of yesterday's closed markets.
   3. **Open now:** `open.walk` (Gamma) → `open.name` → `open.news` → `open.read` (step readings) → `open.out` ("already out") → `open.publish` saves `site:open.json` (`/api/data/open.json`), up to 3 open markets ending soonest.
   4. `daily.end` sends the catalog (`PUT /api/job/catalog`: what visitors may add, mark or watch) and the run's report (`POST /api/job/done`).

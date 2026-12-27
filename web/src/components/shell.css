@@ -1,109 +1,69 @@
 /* ── App frame ─────────────────────────────────────────────────────── */
 
-#root {
+/* BaseStyles' root (App.tsx) */
+.app {
   min-height: 100vh;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
 }
 
+/* A full screen even while a route loads, so the footer never shows and then gets pushed off (layout shift). */
 .site-main {
   flex: 1 0 auto;
+  min-height: 100vh;
   outline: none;
-}
-
-/* "backwards" fill: no transform lingers after the entrance, so fixed/sticky children behave. */
-.page-enter {
-  animation: page-in 200ms var(--ease) backwards;
-}
-
-@keyframes page-in {
-  from {
-    opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .page-enter {
-    animation: none;
-  }
-}
-
-/* Theme cross-fade (View Transitions API; skipped under reduced motion in theme.ts) */
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation-duration: 200ms;
-  animation-timing-function: var(--ease);
 }
 
 .skip-link {
   position: fixed;
-  top: 8px;
-  left: 8px;
-  z-index: 100;
-  padding: 6px 10px;
+  top: var(--base-size-8);
+  left: var(--base-size-8);
+  z-index: var(--zIndex-skipLink);
+  padding: var(--base-size-8) var(--base-size-12);
   border: 0;
-  border-radius: var(--radius-xs);
-  background: var(--text);
-  color: var(--text-inverse);
-  font-size: var(--fs-ui);
-  font-weight: 600;
+  border-radius: var(--borderRadius-medium);
+  background: var(--button-primary-bgColor-rest);
+  color: var(--button-primary-fgColor-rest);
+  font: var(--text-body-shorthand-medium);
+  font-weight: var(--base-text-weight-semibold);
   cursor: pointer;
-  transform: translateY(-160%);
-  transition: transform 160ms var(--ease);
 }
 
-.skip-link:focus-visible {
-  transform: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .skip-link {
-    transition: none;
-  }
+.skip-link:not(:focus-visible) {
+  translate: 0 calc(-100% - var(--base-size-16));
 }
 
 /* ── Header ────────────────────────────────────────────────────────── */
 
-/* 52px, translucent, one hairline. The brand mark is the only color besides
-   the accent underline under the current section. */
 .site-header {
   position: sticky;
   top: 0;
-  z-index: 50;
-  background: color-mix(in oklab, var(--page) 88%, transparent);
-  -webkit-backdrop-filter: saturate(1.2) blur(12px);
-  backdrop-filter: saturate(1.2) blur(12px);
-  border-bottom: 1px solid var(--border);
-}
-
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .site-header {
-    background: var(--page);
-  }
+  z-index: var(--zIndex-sticky);
+  height: var(--ro-header-h);
+  background: var(--bgColor-default);
+  border-bottom: var(--borderWidth-thin) solid var(--borderColor-default);
+  view-transition-name: ro-header;
 }
 
 .site-header-inner {
-  height: var(--header-h);
+  height: 100%;
   display: flex;
-  align-items: stretch;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.brand {
-  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
-  text-decoration: none;
-  color: var(--text);
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  gap: var(--base-size-16);
 }
 
-.brand-name {
+a.brand,
+a.brand:hover {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--base-size-8);
+  border-radius: var(--borderRadius-small);
+  color: var(--fgColor-default);
+  font: var(--text-title-shorthand-small);
+  font-weight: var(--base-text-weight-semibold);
+  text-decoration: none;
   white-space: nowrap;
 }
 
@@ -112,179 +72,59 @@
   flex: none;
 }
 
-/* Ink inside the gradient tile: white reads on both brand stops. */
 .brand-mark-ink {
   fill: none;
-  stroke: white;
+  stroke: var(--fgColor-onEmphasis);
   stroke-width: 2.6;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
 .brand-mark-dot {
-  fill: white;
+  fill: var(--fgColor-onEmphasis);
 }
 
-.site-nav {
-  display: flex;
-  align-items: stretch;
-  gap: 0;
-  flex: none;
-}
-
-/* Section links run the header's full height so the current one's 2px
-   underline sits on the header rule. Same weight on and off: no width shift. */
-.nav-link {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  padding: 0 9px;
-  font-size: var(--fs-ui);
-  font-weight: 500;
-  line-height: 1.3;
-  color: var(--text-2);
-  text-decoration: none;
-  white-space: nowrap;
-  transition: color var(--dur) var(--ease);
-}
-
-.nav-link:hover {
-  color: var(--text);
-}
-
-.nav-link:focus-visible {
-  outline-offset: -2px;
-}
-
-.icon-btn {
-  display: inline-grid;
-  place-items: center;
-  align-self: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-2);
-  cursor: pointer;
-  text-decoration: none;
-  transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease);
-}
-
-.icon-btn:hover,
-.icon-btn.on {
-  color: var(--text);
-  background-color: var(--surface-3);
-}
-
-.icon-btn:active {
-  background-color: var(--border);
-}
-
-.icon-btn.sm {
-  width: 28px;
-  height: 28px;
-}
-
-.theme-icon {
-  animation: icon-in 240ms var(--ease) both;
-}
-
-@keyframes icon-in {
-  from {
-    opacity: 0;
-    transform: rotate(-40deg) scale(0.7);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .theme-icon {
-    animation: none;
-  }
-}
-
-/* ── Section nav (Markets / Watchlist) ─────────────────────────────────── */
-
-.site-nav-pages {
-  margin-left: 10px;
-  margin-right: auto;
+/* UnderlineNav is a size container, so it takes the free width itself. It runs the header's full height and
+   overlaps the bottom border by its width, so the current link's underline sits on the header rule. */
+.site-header .site-nav {
+  flex: 1 1 0;
+  align-self: flex-start;
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
+  box-shadow: none;
+  /* Primer's scroll-driven overflow check flashes an empty More here while fonts settle; two links always fit,
+     so More shows only when Primer has actually moved a link into it (data-has-overflow). */
+  animation: none;
 }
 
-.site-nav-pages .nav-link[aria-current="page"] {
-  color: var(--text);
+.site-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--base-size-8);
 }
 
-/* sits directly on the header rule (the nav clips its own overflow) */
-.site-nav-pages .nav-link[aria-current="page"]::after {
-  content: "";
-  position: absolute;
-  left: 9px;
-  right: 9px;
-  bottom: 0;
-  height: 2px;
-  background: var(--accent);
-}
-
-@media (max-width: 400px) {
-  .site-header-inner {
-    gap: 6px;
-  }
-  .brand {
-    gap: 7px;
-  }
-  .icon-btn {
-    width: 30px;
-    height: 30px;
-  }
-}
-
-/* Phones: the mark stands in for the wordmark so the section links fit on one row. */
-@media (max-width: 719px) {
-  .site-nav-pages {
-    margin-left: 2px;
-  }
-
-  .site-nav-pages .nav-link {
-    padding-inline: 7px;
-  }
-
-  .site-nav-pages .nav-link[aria-current="page"]::after {
-    left: 7px;
-    right: 7px;
-  }
-
-  .site-header-inner .brand-name {
+@media (max-width: 767.98px) {
+  .brand-name {
     display: none;
   }
 }
 
-/* Below 380px the GitHub link drops out of the header (the footer keeps one)
-   and the section nav may shrink and scroll instead of pushing the page wider. */
-@media (max-width: 379px) {
+/* The footer keeps a GitHub link. */
+@media (max-width: 543.98px) {
+  .site-header .site-gh {
+    display: none;
+  }
+}
+
+/* Keeps Markets and Watchlist on one row down to 320 px, so UnderlineNav never folds Watchlist into a More menu. */
+@media (max-width: 379.98px) {
   .site-header-inner {
-    gap: 4px;
+    gap: var(--base-size-8);
   }
+}
 
-  .site-nav-pages {
-    flex: 0 1 auto;
-    margin-left: 0;
-  }
-
-  .site-nav-pages .nav-link {
-    padding-inline: 5px;
-    font-size: 12px;
-  }
-
-  .site-nav-pages .nav-link[aria-current="page"]::after {
-    left: 5px;
-    right: 5px;
-  }
-
-  .site-header a.icon-btn {
+@media (max-width: 339.98px) {
+  .site-actions [data-component="text"] {
     display: none;
   }
 }
@@ -292,139 +132,83 @@
 /* ── Footer: one ruled strip ───────────────────────────────────────── */
 
 .site-footer {
-  margin-top: var(--sp-6);
-  border-top: 1px solid var(--border);
-  background: var(--surface);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  color: var(--text-3);
+  margin-top: var(--base-size-32);
+  border-top: var(--borderWidth-thin) solid var(--borderColor-default);
+  color: var(--fgColor-muted);
+  font: var(--text-body-shorthand-small);
 }
 
 .site-footer-inner {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px 24px;
-  padding-top: 14px;
-  padding-bottom: calc(14px + env(safe-area-inset-bottom));
+  gap: var(--base-size-8) var(--base-size-24);
+  padding-top: var(--base-size-16);
+  padding-bottom: calc(var(--base-size-16) + env(safe-area-inset-bottom));
+}
+
+.footer-brand,
+.footer-links,
+.site-footer .footer-gh {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--base-size-8);
 }
 
 .footer-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: var(--text);
+  color: var(--fgColor-default);
+  font-weight: var(--base-text-weight-semibold);
   white-space: nowrap;
-}
-
-.footer-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 16px;
 }
 
 .footer-links {
-  display: inline-flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 6px;
 }
 
-.footer-link {
-  color: var(--text-2);
-  font-weight: 500;
-  text-decoration: underline;
-  text-decoration-color: var(--border-strong);
-  text-underline-offset: 3px;
-  transition: color var(--dur) var(--ease), text-decoration-color var(--dur) var(--ease);
+.site-footer .footer-gh {
+  gap: var(--base-size-4);
 }
 
-.footer-link:hover {
-  color: var(--text);
-  text-decoration-color: var(--text-3);
-}
+/* ── Turnstile's corner box, for a control with no slot of its own: above the on-screen keyboard ── */
 
-.footer-gh {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.footer-sep {
-  color: var(--border-strong);
-}
-
-/* "● Resolved · Yes" (ResolvedChip in Home.tsx): a key dot in Polymarket's
-   Yes/No colors (teal / red) before label text. No box, no fill. */
-.resolved {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-
-/* As a .meta-line item its own 6px gap (not the usual 5) feeds the separator:
-   trim the dot's margin so it still sits 8px from the text. */
-.meta-line > .resolved:not(:last-child)::after {
-  margin-left: 2px;
-}
-
-.resolved b {
-  font-weight: 600;
-  color: var(--text);
-}
-
-.resolved[data-outcome="yes"] {
-  --key: var(--c-whale);
-}
-
-.resolved[data-outcome="no"] {
-  --key: var(--c-odds);
+.ts-corner {
+  position: fixed;
+  right: var(--base-size-16);
+  bottom: calc(var(--base-size-16) + var(--ro-keyboard-inset, 0px));
+  z-index: var(--zIndex-popover);
 }
 
 /* ── Not found ─────────────────────────────────────────────────────── */
 
 .notfound {
-  position: relative;
-  padding-top: clamp(40px, 10vh, 96px);
-  padding-bottom: 32px;
-  max-width: 640px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--base-size-8);
+  padding-top: var(--base-size-48);
+  padding-bottom: var(--base-size-32);
 }
 
 .notfound-code {
-  display: inline-block;
-  font-size: clamp(56px, 10vw, 96px);
-  font-weight: 700;
-  letter-spacing: -0.05em;
+  font-size: var(--text-display-size);
+  font-weight: var(--base-text-weight-semibold);
   line-height: 1;
+  color: var(--fgColor-muted);
 }
 
-.notfound h1 {
-  margin-top: 12px;
-}
-
+/* with the gap, the button sits 16 below the line */
 .notfound p {
-  margin-top: 8px;
-  color: var(--text-2);
-  font-size: var(--fs-body);
+  margin-bottom: var(--base-size-8);
+  color: var(--fgColor-muted);
   overflow-wrap: anywhere;
 }
 
-.notfound .btn {
-  margin-top: 20px;
-}
-
 .notfound code {
-  font-family: var(--font-mono);
-  font-size: 0.9em;
-  padding: 1px 5px;
-  border-radius: var(--radius-xs);
-  background: var(--surface-2);
-  box-shadow: inset 0 0 0 1px var(--border);
-  color: var(--text);
+  padding: 0 var(--base-size-4);
+  border-radius: var(--borderRadius-small);
+  background: var(--bgColor-muted);
+  box-shadow: inset 0 0 0 var(--borderWidth-thin) var(--borderColor-default);
+  color: var(--fgColor-default);
+  font-family: var(--fontStack-monospace);
+  font-size: var(--text-body-size-small);
 }

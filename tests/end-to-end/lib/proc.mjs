@@ -4,9 +4,8 @@
 // API address, a real token) reaches a test process.
 
 import { spawn } from "node:child_process";
-import { createWriteStream, existsSync } from "node:fs";
+import { createWriteStream } from "node:fs";
 import { createConnection } from "node:net";
-import { delimiter, join } from "node:path";
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -66,16 +65,6 @@ export async function until(probe, { ms = 60_000, every = 250, what = "the condi
     if (Date.now() > end) throw new Error(`timed out after ${Math.round(ms / 1000)} s waiting for ${what}`);
     await sleep(every);
   }
-}
-
-/** The first executable named `name` on PATH (skipping `skip`), or null. */
-export function which(name, skip = []) {
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-    if (!dir || skip.includes(dir)) continue;
-    const p = join(dir, name);
-    if (existsSync(p)) return p;
-  }
-  return null;
 }
 
 /**

@@ -1,12 +1,17 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { Button, IconButton, Link } from "@primer/react";
+import { ChevronDownIcon, ChevronUpIcon, LinkExternalIcon, XIcon } from "@primer/octicons-react";
 import { calDate, fmtDayAt, fmtInt, httpsOnly, torontoDay } from "../../lib/format";
 import { openSheet, setQuery } from "../../lib/router";
+import { duration } from "../../lib/motion";
+import { Explainer, useLitCard } from "../../components/ui";
 
-// What the Watchlist page's two sections share: times in words, the icons,
-// the cards' columns, a short row's fill cells, the cards' "Details" button,
-// the details panel that opens under a card's row, and the panel's plain
-// list of headlines (folded when long). Every day and time is read on
-// Toronto's clock (lib/format.ts).
+// What the Watchlist page's two sections share: times in words, the cards'
+// columns and hover, the cards' "Details" button, the details panel that opens
+// under a card's row, the panel's plain list of headlines (folded when long),
+// and "How these were picked".
+// Every day and time is read on Toronto's clock (lib/format.ts).
 
 export const ms = (iso: string) => Date.parse(iso);
 
@@ -22,7 +27,6 @@ export const DAY_MS = 864e5;
 /** Calendar days from Toronto's day at `b` to Toronto's day at `a` (ISO stamps in any offset). */
 export const daysBetween = (a: string, b: string) =>
   Math.round((calDate(torontoDay(a)).getTime() - calDate(torontoDay(b)).getTime()) / DAY_MS);
-export const plural = (n: number, one: string, many = `${one}s`) => `${fmtInt(n)} ${n === 1 ? one : many}`;
 
 /**
  * A report the source dated but did not time: the news pipeline stamps those
@@ -33,43 +37,20 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${fmtInt(n)
 const DATE_ONLY = /(?:T0[78]:00:00(?:\.0+)?(?:Z|\+00:00)|T03:00:00(?:\.0+)?-0[45]:00)$/;
 export const dateOnly = (iso: string) => DATE_ONLY.test(iso);
 
-export const Chevron = ({ up }: { up?: boolean }) => (
-  <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden className="cl-chev" data-up={up || undefined}>
-    <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
-
-export const Cross = () => (
-  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
-    <path d="M3 3l6 6M9 3 3 9" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-  </svg>
-);
-
 /**
  * Columns in a row of cards: 3, a whole list (the grid's in watchlist.css is the same number), and the most
  * either section shows: a longer list (one published before the cap, or an older copy kept in a browser) shows
- * its first 3. A short row keeps its columns, so one card never stretches across the page.
+ * its first 3.
  */
 export const COLS = 3;
 
-/**
- * A short row's empty columns: dashed, the first saying why in words ("Only 2 markets qualify today.").
- * Narrower screens hide them and show the same words under the cards instead (FewNote).
- */
-export function FillCells({ n, why }: { n: number; why: string }) {
-  return (
-    <>
-      {Array.from({ length: Math.max(0, COLS - n) }, (_, i) => (
-        <div key={`fill-${i}`} className="wl-fill" aria-hidden={i > 0 || undefined}>
-          {i === 0 && <p>{why}</p>}
-        </div>
-      ))}
-    </>
-  );
+/** The cards' hover (useLitCard) in a list that also holds the open card's panel: over the panel no card is pointed at. */
+export function useCardHover() {
+  const { list, card } = useLitCard();
+  const onPointerMove = (e: PointerEvent<HTMLElement>) =>
+    (e.target as Element).closest(".wl-panel") ? list.onPointerLeave() : list.onPointerMove(e);
+  return { list: { ...list, onPointerMove }, card };
 }
-
-/** The fill cells' words under a short row, on screens too narrow for its empty columns. */
-export const FewNote = ({ why }: { why: string }) => <p className="wl-few">{why}</p>;
 
 /** The id of a card's details panel, from its `?open=` key. */
 export const panelId = (key: string) => `wl-panel-${key}`;
@@ -83,22 +64,38 @@ export const panelId = (key: string) => `wl-panel-${key}`;
 export function openPanel(key: string) {
   const at = window.history.state?.roSheet;
   const shown = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("open");
-  if (typeof at === "string" && at !== key && shown === at) {
-    window.history.replaceState({ ...window.history.state, roSheet: key }, "");
+  if (shown && shown !== key) {
+    // a card that came open from a link has no step of its own (no `at`), and neither has the next one then
+    if (at) window.history.replaceState({ ...window.history.state, roSheet: key }, "");
     setQuery({ open: key });
   } else openSheet(key);
 }
 
 /**
  * A card's "Details", which reads "Close" while its panel is open. The card's
- * own click opens it too; this is the one a keyboard reaches.
+ * own click opens it too; this is the one a keyboard reaches. `name` (the
+ * card's question) tells a screen reader which market it is.
  */
-export function MoreButton({ id, open, panel, onToggle }: { id: string; open: boolean; panel: string; onToggle: () => void }) {
+export function MoreButton({
+  id,
+  open,
+  panel,
+  onToggle,
+  name,
+}: {
+  id: string;
+  open: boolean;
+  panel: string;
+  onToggle: () => void;
+  name?: string;
+}) {
   return (
-    <button
-      type="button"
+    <Button
       id={id}
+      variant="invisible"
+      size="small"
       className="cl-card-more"
+      trailingVisual={open ? ChevronUpIcon : ChevronDownIcon}
       aria-expanded={open}
       aria-controls={open ? panel : undefined}
       onClick={(e) => {
@@ -106,41 +103,36 @@ export function MoreButton({ id, open, panel, onToggle }: { id: string; open: bo
         onToggle();
       }}
     >
-      {open ? (
-        <>
-          Close <Chevron up />
-        </>
-      ) : (
-        <>
-          Details <Chevron />
-        </>
-      )}
-    </button>
+      {open ? "Close" : "Details"}
+      {name && <span className="visually-hidden">: {name}</span>}
+    </Button>
   );
 }
 
 /**
- * "Polymarket ↗": the market on Polymarket in a new tab, as the market page
- * links it. On a card's face it never opens the card's details; `name` (the
- * card's question) tells a screen reader which market it is. An address
- * that isn't https (httpsOnly) shows "Polymarket" as plain text instead.
+ * "Polymarket" with the external-link icon: the market on Polymarket in a
+ * new tab, as the market page links it. On a card's face it never opens the
+ * card's details; `name` (the card's question) tells a screen reader which
+ * market it is. An address that isn't https (httpsOnly) shows "Polymarket"
+ * as plain text instead.
  */
 export function PolymarketLink({ href, name, className }: { href: string; name?: string; className?: string }) {
   const url = httpsOnly(href);
   if (!url) return <span className={`cl-ext-plain${className ? ` ${className}` : ""}`}>Polymarket</span>;
   return (
-    <a
-      className={`cl-link cl-ext${className ? ` ${className}` : ""}`}
+    <Link
+      className={`cl-ext${className ? ` ${className}` : ""}`}
       href={url}
       target="_blank"
       rel="noopener noreferrer"
       onClick={(e) => e.stopPropagation()}
     >
-      Polymarket <span aria-hidden>↗</span>
+      Polymarket
+      <LinkExternalIcon size={12} />
       <span className="visually-hidden">
         {name ? `: ${name}` : ""} (opens in a new tab)
       </span>
-    </a>
+    </Link>
   );
 }
 
@@ -173,6 +165,16 @@ function scrollFor(panel: HTMLElement, card: Element | null): number {
   return Math.min(Math.max(by, least), toTop);
 }
 
+/** Focus back on the card's Details button, scrolled into view if the closing panel left it off screen. */
+function refocus(returnTo: string) {
+  const btn = document.getElementById(returnTo);
+  if (!btn) return;
+  btn.focus({ preventScroll: true });
+  const r = btn.getBoundingClientRect();
+  const h = document.querySelector(".site-header")?.getBoundingClientRect().bottom ?? 0;
+  if (r.top < h || r.bottom > window.innerHeight) btn.scrollIntoView({ block: "center" });
+}
+
 /**
  * A card's details, in either section: a box of its own in the page, under
  * the row that holds the card (under the card on a phone), a clear gap
@@ -181,10 +183,12 @@ function scrollFor(panel: HTMLElement, card: Element | null): number {
  * the left, the evidence on the right (one column on a phone), the actions
  * under the story.
  *
- * Opening it moves focus to that first line and scrolls the page as little
- * as shows it (scrollFor). ×, Escape, the card's "Close" or the browser's
- * Back closes it (it opens as a history step: openPanel), and focus goes
- * back to the card's button. `?open=` names the one open card, so only one
+ * It expands open (.ro-expand); once it has, the page scrolls as little as
+ * shows it (scrollFor), and focus is on its first line. The close button,
+ * Escape, the card's "Close" or the browser's Back closes it (it opens as a
+ * history step: openPanel), and focus goes back to the card's button. A
+ * parent that keeps it mounted through useExit passes `closing`, and it
+ * collapses before it goes. `?open=` names the one open card, so only one
  * panel is ever open.
  */
 export function Panel({
@@ -196,6 +200,7 @@ export function Panel({
   main,
   side,
   foot,
+  closing = false,
 }: {
   id: string;
   /** the card's question: the panel's first line, and its name for screen readers */
@@ -208,6 +213,8 @@ export function Panel({
   main: ReactNode;
   side: ReactNode;
   foot: ReactNode;
+  /** useExit's `closing`: the panel is on its way out */
+  closing?: boolean;
 }) {
   const ref = useRef<HTMLElement>(null);
   const head = useRef<HTMLHeadingElement>(null);
@@ -215,8 +222,10 @@ export function Panel({
   closeRef.current = onClose;
 
   // Escape closes it wherever focus is (a click on a card's face or on the
-  // panel's text leaves focus on the page); a key something inside already used is left alone
+  // panel's text leaves focus on the page); a key something inside already
+  // used is left alone, and a closing panel takes no second close
   useEffect(() => {
+    if (closing) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       e.preventDefault();
@@ -224,7 +233,18 @@ export function Panel({
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, []);
+  }, [closing]);
+
+  // the closing panel turns inert, which would drop focus to the page: hand it
+  // to the card's button, a frame later so a panel opened in its place takes focus first
+  useEffect(() => {
+    if (!closing) return;
+    const raf = requestAnimationFrame(() => {
+      const at = document.activeElement;
+      if (!at || at === document.body || ref.current?.contains(at)) refocus(returnTo);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [closing, returnTo]);
 
   useEffect(() => {
     const panel = ref.current;
@@ -234,7 +254,11 @@ export function Panel({
       const by = scrollFor(panel, document.getElementById(returnTo)?.closest(".cl-card") ?? null);
       if (by !== 0) window.scrollBy({ top: by, behavior: smooth ? "smooth" : "auto" });
     };
-    bring(!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    // measured once it has expanded to its full height
+    const grown = window.setTimeout(
+      () => bring(!window.matchMedia("(prefers-reduced-motion: reduce)").matches),
+      duration("--ro-duration-expand"),
+    );
     // Opened from a link, the page above it may still be loading (the open
     // list) and push it down: for a moment, while the panel moves, bring it
     // back into view, until the reader scrolls or types
@@ -253,37 +277,46 @@ export function Panel({
     for (const e of READER) window.addEventListener(e, stop, { passive: true, once: true });
     return () => {
       stop();
+      window.clearTimeout(grown);
       window.clearTimeout(timer);
       for (const e of READER) window.removeEventListener(e, stop);
       // once it is gone: focus back to the card's button, unless something
       // else has it (another card's panel, opened in its place)
       requestAnimationFrame(() => {
         const at = document.activeElement;
-        if (at && at !== document.body) return;
-        const btn = document.getElementById(returnTo);
-        if (!btn) return;
-        btn.focus({ preventScroll: true });
-        const r = btn.getBoundingClientRect();
-        const h = document.querySelector(".site-header")?.getBoundingClientRect().bottom ?? 0;
-        if (r.top < h || r.bottom > window.innerHeight) btn.scrollIntoView({ block: "center" });
+        if (!at || at === document.body) refocus(returnTo);
       });
     };
   }, [returnTo]);
 
   return (
-    <section ref={ref} id={id} className="wl-panel" aria-labelledby={`${id}-name`} data-verdict={verdict}>
-      <div className="wl-panel-top">
-        <h3 ref={head} id={`${id}-name`} className="wl-panel-name" tabIndex={-1}>
-          <span className="wl-panel-k">Details</span>
-          <span className="visually-hidden">: </span> <span className="wl-panel-q">{question}</span>
-        </h3>
-        <button type="button" className="wl-panel-x" onClick={() => closeRef.current()} aria-label="Close details" title="Close details">
-          <Cross />
-        </button>
+    <section
+      ref={ref}
+      id={id}
+      className={closing ? "wl-panel ro-expand is-closing" : "wl-panel ro-expand"}
+      aria-labelledby={`${id}-name`}
+      data-verdict={verdict}
+      inert={closing || undefined}
+    >
+      <div className="wl-panel-in">
+        <div className="wl-panel-top">
+          <h3 ref={head} id={`${id}-name`} className="wl-panel-name" tabIndex={-1}>
+            <span className="wl-panel-k">Details</span>
+            <span className="visually-hidden">: </span> <span className="wl-panel-q" title={question}>{question}</span>
+          </h3>
+          <IconButton
+            icon={XIcon}
+            variant="invisible"
+            size="small"
+            className="wl-panel-x"
+            aria-label="Close details"
+            onClick={() => closeRef.current()}
+          />
+        </div>
+        <div className="wl-panel-main">{main}</div>
+        <div className="wl-panel-side">{side}</div>
+        <div className="wl-panel-foot">{foot}</div>
       </div>
-      <div className="wl-panel-main">{main}</div>
-      <div className="wl-panel-side">{side}</div>
-      <div className="wl-panel-foot">{foot}</div>
     </section>
   );
 }
@@ -344,8 +377,9 @@ export function NewsList<T extends Story>({
           return (
             <li key={`${i}-${h.url || h.title}`} data-mark={m || undefined}>
               {url ? (
-                <a href={url} target="_blank" rel="noopener noreferrer">
+                <a className="ro-ink-link" href={url} target="_blank" rel="noopener noreferrer">
                   {h.title}
+                  <span className="visually-hidden"> (opens in a new tab)</span>
                 </a>
               ) : (
                 <span className="wl-news-plain">{h.title}</span>
@@ -368,20 +402,58 @@ export function NewsList<T extends Story>({
         })}
       </ol>
       {fold && (
-        <button
-          type="button"
+        <Button
           ref={toggle}
-          className="cl-link wl-news-all"
+          variant="invisible"
+          size="small"
+          className="wl-news-all"
+          trailingVisual={all ? ChevronUpIcon : ChevronDownIcon}
           aria-expanded={all}
           aria-controls={id}
-          onClick={() => {
+          onClick={(e) => {
             folded.current = all;
-            setAll(!all);
+            const byKey = !all && e.currentTarget.matches(":focus-visible");
+            const first = [...list.keys()].find((i) => !shown.has(i));
+            flushSync(() => setAll(!all));
+            // Tab goes on from the first headline that came, as home's Show all does
+            if (byKey && first !== undefined) document.getElementById(id)?.children[first]?.querySelector("a")?.focus();
           }}
         >
-          {all ? "Show fewer" : `Show all ${fmtInt(list.length)} headlines`} <Chevron up={all} />
-        </button>
+          {all ? "Show fewer" : `Show all ${fmtInt(list.length)} headlines`}
+        </Button>
       )}
     </>
+  );
+}
+
+/** One row of "How these were picked": the figure or words it leads with, then the rest. */
+type Row = [lead: string, rest: string];
+export type Columns = [title: string, ...rows: Row[]][];
+
+/** What neither list takes in. */
+export const LEFT_OUT: Row = [
+  "No",
+  "games, prices, weather, elections, charts and view counts, words someone will say, or releases with a set time",
+];
+
+/** "How these were picked", the last row of a section: closed at first, then short rows in three columns (one on a phone). */
+export function HowPicked({ columns }: { columns: Columns }) {
+  return (
+    <Explainer title="How these were picked" as="h3" className="wl-how">
+      <div className="wl-how-cols">
+        {columns.map(([title, ...rows]) => (
+          <div key={title}>
+            <h4>{title}</h4>
+            <ul>
+              {rows.map(([lead, rest]) => (
+                <li key={lead}>
+                  <b>{lead}</b> {rest}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </Explainer>
   );
 }

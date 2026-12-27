@@ -9,8 +9,9 @@ partial (its cursor), and the job is claimed again.
 
   daily.begin     the state pruned and saved; the run's work and time
                   (result daily:work); then the main page's markets built
-                  again where other code built their page or their card
-                  disagrees with it (backend.site.repair, within REPAIR_S)
+                  again where other code built their page, their card
+                  disagrees with it or they have no topic yet
+                  (backend.site.repair, within REPAIR_S)
   watch.check     each watched card's markets on Polymarket, once a day: one
                   that closed with a result goes to the main page
                   (POST /api/job/requests; the Worker starts its add run)
@@ -102,8 +103,8 @@ GATE_WAIT_MAX_S = {"open.read": 2 * 3600}
 GATE_LABEL = {"open.name": "Open now's names", "open.read": "Open now's step readings",
               "open.out": "Open now's \"already out\" checks"}
 # the most daily.begin spends building the main page's markets again (repair_pages): the lists start at most this
-# much later, and only on a day with pages to build again (a deploy that changed the page code); what is left waits
-# for the next run
+# much later, and only on a day with pages to build again (a deploy that changed the page code, a market with no topic
+# yet); what is left waits for the next run
 REPAIR_S = 150
 
 
@@ -682,10 +683,10 @@ def daily_begin(ctx):
 
 
 def repair_pages(ctx):
-    """The main page's markets built again where other code built their page, or their card disagrees with it
-    (backend.site.repair), for REPAIR_S of the step at most. Each market it could not build again is a line of the
-    run's report; nothing here fails the step, so the lists never wait on it longer. Returns repair's answer (None
-    when it failed)."""
+    """The main page's markets built again where other code built their page, their card disagrees with it or they
+    have no topic yet (backend.site.repair), for REPAIR_S of the step at most. Each market it could not build again is
+    a line of the run's report; nothing here fails the step, so the lists never wait on it longer. Returns repair's
+    answer (None when it failed)."""
     from backend import site
     start = float(ctx.left())
 
@@ -705,6 +706,7 @@ def repair_pages(ctx):
 
 
 def watch_check(ctx):
+    from pipeline import polymarket_api
     work = work_of(ctx)["work"]
     stories = sorted(watched_of(work))
     if not stories:
@@ -712,7 +714,17 @@ def watch_check(ctx):
         return
     st = State(ctx).load()
     on_main = sync.main_page_slugs(added_entries(ctx))
-    _, finished = sync.send_watched(ctx.api, stories, on_main, lambda s: sync.story_markets(st.conn, s))
+
+    def markets_of(story):
+        try:
+            return sync.story_markets(st.conn, story)
+        except (polymarket_api.PolymarketAPIError, OutOfTime) as e:
+            down = isinstance(e, OutOfTime) or problems.classify(e) == problems.OUTSIDE
+            if down and int(job(ctx, "laters", 0)) < 3:
+                raise Later(int(ctx.now()) + C.RETRY["polymarket_down_s"], "polymarket_down") from e
+            raise
+
+    _, finished = sync.send_watched(ctx.api, stories, on_main, markets_of)
     ctx.checkpoint(results=[{"key": "watch:done", "value": {"finished": sorted(set(finished))}}])
 
 
@@ -879,7 +891,7 @@ def closed_news(ctx):
     for i in range(0, len(keys), C.LIMITS["news_get_keys"]):
         stored.update(_news_bodies(ctx.news_get(keys[i:i + C.LIMITS["news_get_keys"]], NEWS_FRESH_S)))
     news.SPACING.set(news.Spacer())
-    out, fails = _Out(ctx), 0
+    out, fails, missed = _Out(ctx), 0, False
     try:
         for m, q, ss in todo:
             raws = []
@@ -902,6 +914,7 @@ def closed_news(ctx):
                         fails = fails + 1 if e.transient else fails
                         if fails >= NEWS_FAILS:
                             raise news_later(ctx)
+                        missed = True
                         break                           # this market waits for the next pass, its searches kept
                     fails = 0
                     out.unit()
@@ -911,6 +924,8 @@ def closed_news(ctx):
             if len(raws) == len(ss):
                 out.send([(f"closed.news:{m['conditionId']}",
                            {"query": q, "headlines": judge.merge_headlines(m, q, raws)})])
+        if missed and int(job(ctx, "laters", 0)) < 3:       # back in two minutes for the ones that failed
+            raise news_later(ctx)
     finally:
         ctx.units(out.units)
 
@@ -970,8 +985,14 @@ def closed_judge(ctx):
             return
         rows = []
         for m, q, h in batch:
-            c = judge.normalise(got.get(judge.short_id(m)) or {})
-            if c is not None:
+            c, cid = judge.normalise(got.get(judge.short_id(m)) or {}), m["conditionId"]
+            if c is None:                                       # left out, or no verdict: a bad answer for this one
+                bad[cid] = bad.get(cid, 0) + 1
+                if bad[cid] > BAD_ANSWER_RETRIES:
+                    refused.add(cid)
+                else:
+                    again = True
+            else:
                 made = judge.tries(store.get_closed_check(st.conn, m["conditionId"], judge.PROMPT_VERSION))
                 c.update(query=q, headlines=h, model=model, tries=made + 1)    # a check made again counts its tries
                 rows.append((f"closed.judge:{m['conditionId']}", c))
@@ -1106,9 +1127,6 @@ class RowNews:
             self.out.unit()
             self.out.send(news=[(key, headlines)])
 
-    def save(self, now=None):
-        pass
-
 
 def _open_state(ctx, prefixes=("open.name:",)):
     st = State(ctx).load()
@@ -1126,6 +1144,8 @@ def open_walk(ctx):
     now = run_now(ctx)
     try:
         events = net.walk_open_events(min_volume=K.MIN_VOLUME)
+        if not events:
+            raise polymarket_api.PolymarketAPIError("the open walk came back empty", status=503)
     except polymarket_api.PolymarketAPIError as e:
         later = polymarket_later(ctx, e)
         if later is None:
@@ -1216,9 +1236,9 @@ def open_news(ctx):
         ctx.units(out.units)
     if r.down == opennow.NEWS_LATE:
         return ctx.partial({"searched": len(r.searched)})
+    if (r.news_down or r.counts["news searches failed"]) and int(job(ctx, "laters", 0)) < 3:
+        raise news_later(ctx)
     if r.news_down:
-        if int(job(ctx, "laters", 0)) < 3:
-            raise news_later(ctx)
         note(ctx, f"{opennow.NEWS_DOWN}: the open list is made from the searches stored")
     log(f"open list: news for {len(r.searched)} stories ({len(searched)} new searches)")
 
@@ -1248,13 +1268,15 @@ def _done_today(ctx, prefix):
     return n
 
 
-def _left_of(r, whats):
+def _left_of(r, whats, before=None):
     """What a step's Run left for the next run, for the day's record (_carry): {"left": {what: [story]}} of whats
     (Run.left), the failed readings, the model down (no new cards today), the step model down (its readings
-    stopped; the list is made without them)."""
+    stopped; the list is made without them), and the useful readings found, with those of the job's earlier claims
+    (before: what they wrote)."""
     return {"left": {w: sorted(r.left.get(w) or ()) for w in whats}, "step_failed": sorted(r.step_failed),
             "step_failed_busy": sorted(r.step_failed_busy), "down": r.down, "down_busy": r.down_busy,
-            "steps_down": r.steps_down, "steps_down_busy": r.steps_down_busy, "found": r.found}
+            "steps_down": r.steps_down, "steps_down_busy": r.steps_down_busy,
+            "found": r.found + int((before or {}).get("found") or 0)}
 
 
 def open_read(ctx):
@@ -1289,7 +1311,7 @@ def open_read(ctx):
     finally:
         ctx.units(out.units)
         if r is not None:
-            out.send([("open.read:left", _left_of(r, READ_LEFT))])
+            out.send([("open.read:left", _left_of(r, READ_LEFT, result(ctx, "open.read:left")))])
     # out of time with first or second readings left (the places' second readings come after the last first one):
     # the job goes on where it stopped, the readings made already stored. A busy model (the probe, a story left
     # busy, or the deadline cutting a claim that stored nothing after busy answers): it waits outside, the readings
@@ -1334,7 +1356,7 @@ def open_out(ctx):
     finally:
         ctx.units(out.units)
         if r is not None:
-            out.send([("open.out:left", _left_of(r, OUT_LEFT))])
+            out.send([("open.out:left", _left_of(r, OUT_LEFT, result(ctx, "open.out:left")))])
     work_left = cut or (bool(r.left.get("already out")) and r.spent())
     if r.wait or r.busy_left or (work_left and out.units == 0 and _busy_seen(r.client)):
         if gate.wait(stored=out.units) == "stop":

@@ -1,22 +1,25 @@
 import * as d3 from "d3";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
-import type { Trader, TraderCategory, TradersData } from "../../types";
-import { Tooltip } from "../../components/ui";
-import { prefersReducedMotion, useSize } from "../../lib/useSize";
-import { CATEGORY_ORDER, markerDiameter, ringRadius, type CategoryName, type Focus, type Pin } from "./model";
-import { CAT_COLOR, font, textWidth, useFontVersion } from "./paint";
-import { PinCard, WalletTipBody } from "./TraderCard";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import type { RubricDisplay, Trader, TradersData } from "../../types";
+import { Button } from "@primer/react";
+import { Tooltip, ZoomHint, useZoomHint } from "../../components/ui";
+import { useSize } from "../../lib/useSize";
+import { cssVar, duration, ease } from "../../lib/motion";
+import { plural } from "../../lib/format";
+import { markerDiameter, ringRadius } from "./model";
+import { groupOf, type ChartCard, type Focus, type Group, type Grouping, type Pin, type RingGuide } from "./groups";
+import { font, textWidth, useFontVersion } from "./paint";
+import "./constellation.css";
 
-/** Data domain on both axes, like the Dash figure's range=[-130, 130]. */
-const MAX_SIDE = 640;
 const HIT = 24;
 const MAX_ZOOM = 8;
-const RINGS = [0, 25, 50, 75, 100];
 
 interface Dot {
   /** Row index into data.traders (the identity — one wallet can have several rows). */
   row: number;
   tr: Trader;
+  /** The row's group (category or band). */
+  g: Group;
   /** Base (unzoomed) screen position. */
   bx: number;
   by: number;
@@ -26,19 +29,27 @@ interface Dot {
 
 interface Props {
   data: TradersData;
-  names: Record<TraderCategory, CategoryName>;
-  hidden: ReadonlySet<TraderCategory>;
+  grouping: Grouping;
+  /** Rings and ring labels for this view. */
+  guide: RingGuide;
+  /** The Insider score tab's rubric; without one the chart shows risk categories. */
+  rubric?: RubricDisplay;
+  /** Tooltip body and pinned card for a wallet. */
+  card: ChartCard;
+  hidden: ReadonlySet<string>;
   focus: Focus;
   onFocus: (f: Focus) => void;
   onLeave: () => void;
   pin: Pin | null;
   onPin: (p: Pin | null) => void;
-  restRows: Map<TraderCategory, Set<number>>;
+  restRows: Map<string, Set<number>>;
   /** Rows per wallet address, for the "other positions" note. */
   walletRows: Map<string, number[]>;
   totalVolume: number;
   /** Tallest the chart may be (px); it stays square up to this. */
-  maxHeight?: number;
+  maxHeight: number;
+  /** Each row's id for the tab change, on the chart the whales travel to (views/travel.ts). */
+  keys?: string[];
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -49,59 +60,10 @@ function hexPath(r: number) {
   return `M${h},${-r / 2}V${r / 2}L0,${r}L${-h},${r / 2}V${-r / 2}L0,${-r}Z`;
 }
 
-interface Annotation {
-  key: string;
-  head: [number, number];
-  /** The category the callout names: it is left out while the chart shows none of its wallets (as in ScoreConstellation). */
-  group: TraderCategory;
-  /**
-   * Tail offsets from the head in screen px (Plotly ax / ay). The first is the
-   * Dash figure's; the others are fallbacks tried when it would cover dots.
-   */
-  offs: [number, number][];
-  title: string;
-  sub: string;
-  color: string;
-  width: number;
-}
-
-const ANNOTATIONS: Annotation[] = [
-  {
-    key: "core",
-    head: [15, 15],
-    group: "critical",
-    offs: [
-      [40, 40],
-      [64, 14],
-      [58, -30],
-      [22, 64],
-      [76, 52],
-    ],
-    title: "Core threat cluster",
-    sub: "High concentration, zero history",
-    color: "var(--c-critical)",
-    width: 2,
-  },
-  {
-    key: "orbit",
-    head: [-80, -80],
-    group: "normal",
-    offs: [
-      [-40, -40],
-      [-60, -10],
-      [-14, -60],
-      [-62, 22],
-      [34, 40],
-    ],
-    title: "Normal orbit",
-    sub: "Established traders",
-    color: "var(--c-normal)",
-    width: 1.5,
-  },
-];
-
-/** Ring-label angles tried (degrees clockwise from 12 o'clock); all four labels share one, like a radial axis. */
-const RING_ANGLES = [0, 15, -15, 30, -30, 45, -45, 60, -60, 75, -75, 90, -90];
+/** Angles tried for the ring labels' shared bearing (degrees clockwise from 12 o'clock): every 5, the nearest to 12 first. */
+const RING_ANGLES = Array.from({ length: 73 }, (_, i) => (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 5);
+/** Degrees one label may then step along its own ring. */
+const RING_STEPS = [0, 2, -2, 4, -4, 6, -6, 8, -8, 10, -10, 13, -13, 16, -16, 20, -20, 25, -25];
 
 interface Box {
   x0: number;
@@ -125,98 +87,12 @@ function dotCover(b: Box, dots: readonly { x: number; y: number; r: number }[]) 
   return s;
 }
 
-/** Does segment p→q cross box b? (Liang–Barsky clip.) */
-function segmentHits(px: number, py: number, qx: number, qy: number, b: Box) {
-  let t0 = 0;
-  let t1 = 1;
-  const dx = qx - px;
-  const dy = qy - py;
-  const edges: [number, number][] = [
-    [-dx, px - b.x0],
-    [dx, b.x1 - px],
-    [-dy, py - b.y0],
-    [dy, b.y1 - py],
-  ];
-  for (const [p, q] of edges) {
-    if (p === 0) {
-      if (q < 0) return false;
-    } else {
-      const r = q / p;
-      if (p < 0) t0 = Math.max(t0, r);
-      else t1 = Math.min(t1, r);
-      if (t0 > t1) return false;
-    }
-  }
-  return true;
-}
-
-/** Annotation box hung off the tail on the side away from the head, clamped inside the chart. */
-function annotBox(hx: number, hy: number, off: [number, number], w: number, h: number, W: number, H: number): Box {
-  const [ox, oy] = off;
-  const tx = hx + ox;
-  const ty = hy + oy;
-  let left: number;
-  let top: number;
-  if (Math.abs(ox) < 0.45 * Math.abs(oy)) {
-    left = tx - w / 2;
-    top = oy >= 0 ? ty - 4 : ty + 4 - h;
-  } else if (Math.abs(oy) < 0.45 * Math.abs(ox)) {
-    left = ox >= 0 ? tx - 6 : tx + 6 - w;
-    top = ty - h / 2;
-  } else {
-    left = ox >= 0 ? tx - 10 : tx + 10 - w;
-    top = oy >= 0 ? ty - 8 : ty + 8 - h;
-  }
-  left = clamp(left, 4, W - w - 4);
-  top = clamp(top, 4, H - h - 4);
-  return { x0: left, y0: top, x1: left + w, y1: top + h };
-}
-
-interface Arrow {
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-  head: string;
-}
-
-/** Arrow from the box edge (toward the head) to the head; null when the box sits on the head. */
-function annotArrow(b: Box, hx: number, hy: number, width: number): Arrow | null {
-  const w = b.x1 - b.x0;
-  const h = b.y1 - b.y0;
-  const bcx = b.x0 + w / 2;
-  const bcy = b.y0 + h / 2;
-  const dx = hx - bcx;
-  const dy = hy - bcy;
-  const s = Math.min(Math.abs(dx) > 1e-6 ? (w / 2 + 3) / Math.abs(dx) : Infinity, Math.abs(dy) > 1e-6 ? (h / 2 + 3) / Math.abs(dy) : Infinity);
-  if (!(s < 1)) return null;
-  const x1 = bcx + dx * s;
-  const y1 = bcy + dy * s;
-  const len = Math.hypot(hx - x1, hy - y1);
-  if (len <= 10) return null;
-  const ux = (hx - x1) / len;
-  const uy = (hy - y1) / len;
-  const al = 4 + width * 2.2;
-  const aw = 2 + width * 1.2;
-  const bx = hx - ux * al;
-  const by = hy - uy * al;
-  return { x1, y1, x2: bx + ux, y2: by + uy, head: `M${hx},${hy}L${bx - uy * aw},${by + ux * aw}L${bx + uy * aw},${by - ux * aw}Z` };
-}
-
-const MARKET_FS = 11.5;
-const RING_FS = 10;
-
-/** Box of the "THE MARKET" label under a hexagon centred at (x, y). */
-const marketBox = (x: number, y: number, hexR: number, labelW: number): Box => ({
-  x0: x - labelW / 2 - 3,
-  y0: y + hexR + 4,
-  x1: x + labelW / 2 + 3,
-  y1: y + hexR + 8 + MARKET_FS,
-});
-
 export function Constellation({
   data,
-  names,
+  grouping,
+  guide,
+  rubric,
+  card,
   hidden,
   focus,
   onFocus,
@@ -226,7 +102,8 @@ export function Constellation({
   restRows,
   walletRows,
   totalVolume,
-  maxHeight = MAX_SIDE,
+  maxHeight,
+  keys,
 }: Props) {
   const [wrapRef, { width: W }] = useSize<HTMLDivElement>();
   const svgRef = useRef<SVGSVGElement>(null);
@@ -237,7 +114,12 @@ export function Constellation({
   const [t, setT] = useState<d3.ZoomTransform>(d3.zoomIdentity);
   const [dragging, setDragging] = useState(false);
   const [svgFocused, setSvgFocused] = useState(false);
+  const [hintShown, hintZoom] = useZoomHint();
   const fontVersion = useFontVersion();
+  /** Chart text size (px), the same token constellation.css paints with. */
+  const fs = useMemo(() => parseFloat(cssVar("--ro-chart-text")) || 12, []);
+  /** The last wallet the tooltip showed: it stays mounted with that text while hidden, so the first step is announced (a11y #28). */
+  const tipShown = useRef<{ row: number; footer: string } | null>(null);
 
   const side = Math.min(W, maxHeight);
   const H = side;
@@ -247,41 +129,52 @@ export function Constellation({
   const cy = H / 2;
   // Dash's 8 + 40·√(pos/max) on a chart of ~580px; smaller charts shrink the 40 (down to 24), larger ones keep it.
   const spread = 40 * clamp(side / 580, 0.6, 1);
-  const hexR = narrow ? 14 : 17.5;
+  const hexR = side < 480 ? 10 : 17.5;
+  // Under 480 px the whole dot shrinks with the chart, the 8 too.
+  const shrink = side < 480 ? side / 580 : 1;
 
   const maxPos = useMemo(() => d3.max(data.traders, (d) => d.position) ?? 1, [data]);
+  /** The outer (dashed) ring: the lowest score the guide draws. */
+  const outer = useMemo(() => ringRadius(Math.min(...guide.rings)), [guide]);
 
   // Pixels per data unit: the largest scale that keeps the risk-0 ring and every
   // dot (centre plus marker radius and stroke) inside the square, so the
   // constellation fills the box instead of a fixed ±130 domain.
   const ppu = useMemo(() => {
     const room = side / 2 - margin;
-    let k = room / ringRadius(0);
+    let k = room / outer;
     for (const tr of data.traders) {
       const dist = Math.hypot(tr.x, tr.y);
-      if (dist > 0) k = Math.min(k, (room - markerDiameter(tr.position, maxPos, spread) / 2 - 1) / dist);
+      if (dist > 0) k = Math.min(k, (room - (shrink * markerDiameter(tr.position, maxPos, spread)) / 2 - 1) / dist);
     }
     return Math.max(0, k);
-  }, [data, side, margin, maxPos, spread]);
+  }, [data, side, margin, maxPos, spread, shrink, outer]);
 
-  /** All dots, in Dash draw order (normal → new → concentration → critical); big under small within a category. */
+  /** All dots, in the grouping's draw order (lowest tier first, Dash's normal → critical); big under small within a group. */
   const dots: Dot[] = useMemo(() => {
-    const rank = new Map(CATEGORY_ORDER.map((c, i) => [c, i]));
+    const rank = new Map(grouping.groups.map((g, i) => [g.id, i]));
     return data.traders
-      .map((tr, row) => ({ row, tr, bx: cx + tr.x * ppu, by: cy - tr.y * ppu, r0: markerDiameter(tr.position, maxPos, spread) / 2 }))
-      .sort((a, b) => rank.get(a.tr.category)! - rank.get(b.tr.category)! || b.tr.position - a.tr.position);
-  }, [data, cx, cy, ppu, maxPos, spread]);
+      .map((tr, row) => ({
+        row,
+        tr,
+        g: groupOf(grouping, row),
+        bx: cx + tr.x * ppu,
+        by: cy - tr.y * ppu,
+        r0: (shrink * markerDiameter(tr.position, maxPos, spread)) / 2,
+      }))
+      .sort((a, b) => rank.get(a.g.id)! - rank.get(b.g.id)! || b.tr.position - a.tr.position);
+  }, [data, grouping, cx, cy, ppu, maxPos, spread, shrink]);
 
   const byCat = useMemo(() => {
-    const m = new Map<TraderCategory, Dot[]>();
-    for (const c of CATEGORY_ORDER) m.set(c, []);
-    for (const d of dots) m.get(d.tr.category)!.push(d);
+    const m = new Map<string, Dot[]>();
+    for (const g of grouping.groups) m.set(g.id, []);
+    for (const d of dots) m.get(d.g.id)!.push(d);
     return m;
-  }, [dots]);
+  }, [dots, grouping]);
 
   const byRow = useMemo(() => new Map(dots.map((d) => [d.row, d])), [dots]);
 
-  const visible = useMemo(() => dots.filter((d) => !hidden.has(d.tr.category)), [dots, hidden]);
+  const visible = useMemo(() => dots.filter((d) => !hidden.has(d.g.id)), [dots, hidden]);
   /** Keyboard order: largest positions first. */
   const kbOrder = useMemo(() => [...visible].sort((a, b) => b.tr.position - a.tr.position), [visible]);
 
@@ -315,7 +208,9 @@ export function Constellation({
         // A plain wheel scrolls the page; ⌘/Ctrl + wheel (and trackpad pinch, which arrives as ctrl + wheel) zooms.
         if (event.type === "wheel") {
           const we = event as globalThis.WheelEvent;
-          return we.ctrlKey || we.metaKey;
+          const zooms = we.ctrlKey || we.metaKey;
+          if (!zooms) hintZoom();
+          return zooms;
         }
         // One finger always scrolls the page (touch-action: pan-y); two fingers pinch and pan.
         if (event.type === "touchstart") return (event as TouchEvent).touches.length >= 2;
@@ -353,15 +248,26 @@ export function Constellation({
     };
   }, [W, H]);
 
-  const zoomBy = useCallback((factor: number | null) => {
+  /** A view change (zoom, Reset, keyboard pan) on the chart's timing; null before d3.zoom is wired. */
+  const glide = useCallback(() => {
     const svg = svgRef.current;
     const zoom = zoomRef.current;
-    if (!svg || !zoom) return;
-    const sel = d3.select(svg);
-    const tr = sel.transition().duration(prefersReducedMotion() ? 0 : 420).ease(d3.easeCubicOut);
-    if (factor == null) tr.call(zoom.transform, d3.zoomIdentity);
-    else tr.call(zoom.scaleBy, factor);
+    if (!svg || !zoom) return null;
+    // Queued behind a running zoom or reset, which reads its scale at start and would otherwise be cut short.
+    const busy = d3.active<SVGSVGElement, unknown, null, undefined>(svg);
+    const tr = (busy ? busy.transition() : d3.select(svg).transition()).duration(duration("--ro-duration-chart")).ease(ease("--motion-easing-move"));
+    return { zoom, tr };
   }, []);
+
+  const zoomBy = useCallback(
+    (factor: number | null) => {
+      const g = glide();
+      if (!g) return;
+      if (factor == null) g.tr.call(g.zoom.transform, d3.zoomIdentity);
+      else g.tr.call(g.zoom.scaleBy, factor);
+    },
+    [glide],
+  );
 
   /* ── Hit testing ─────────────────────────────────────────────────── */
 
@@ -374,7 +280,8 @@ export function Constellation({
       const py = clientY - rect.top;
       const i = delaunay.find(px, py, Math.min(lastIdx.current, visible.length - 1));
       lastIdx.current = i;
-      const d = visible[i];
+      // The dot one sees under the pointer answers (the last one drawn), else the nearest.
+      const d = visible.findLast((o) => Math.hypot(sx(o) - px, sy(o) - py) <= o.r0 * rScale) ?? visible[i];
       if (!d) return null;
       const dist = Math.hypot(sx(d) - px, sy(d) - py);
       return dist <= Math.max(HIT, d.r0 * rScale + 4) ? d : null;
@@ -404,7 +311,13 @@ export function Constellation({
       e.preventDefault();
       const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
       kbIdx.current = (kbIdx.current + step + kbOrder.length) % kbOrder.length;
-      onFocus({ kind: "wallet", row: kbOrder[kbIdx.current].row, source: "constellation" });
+      const d = kbOrder[kbIdx.current];
+      onFocus({ kind: "wallet", row: d.row, source: "constellation" });
+      // Zoomed in, the view follows the keyboard the way a drag follows the mouse (a11y #27).
+      if (t.k > 1.001) {
+        const g = glide();
+        g?.tr.call(g.zoom.translateTo, d.bx, d.by);
+      }
     } else if ((e.key === "Enter" || e.key === " ") && focus?.kind === "wallet" && focus.source === "constellation") {
       e.preventDefault();
       onPin({ row: focus.row, source: "constellation" });
@@ -420,14 +333,20 @@ export function Constellation({
       return (d) => d.row === row;
     }
     const cat = focus.category;
-    if (focus.kind === "category") return (d) => d.tr.category === cat;
+    if (focus.kind === "category") return (d) => d.g.id === cat;
     const rows = restRows.get(cat);
-    return (d) => d.tr.category === cat && !!rows?.has(d.row);
+    return (d) => d.g.id === cat && !!rows?.has(d.row);
   }, [focus, restRows]);
 
   const focusDot = focus?.kind === "wallet" ? byRow.get(focus.row) : undefined;
   const pinDot = pin ? byRow.get(pin.row) : undefined;
-  const showTip = !!focusDot && focus?.source === "constellation" && !dragging && !hidden.has(focusDot.tr.category);
+  const showTip = !!focusDot && focus?.source === "constellation" && !dragging && !hidden.has(focusDot.g.id);
+  if (showTip)
+    tipShown.current = {
+      row: focusDot.row,
+      footer: pin?.row === focusDot.row ? "Pinned · click again to unpin" : svgFocused ? "Enter to pin details" : "Click to pin details",
+    };
+  const tipDot = tipShown.current ? byRow.get(tipShown.current.row) : undefined;
 
   /* ── Static layers in base coordinates (zoomed with one transform) ─ */
 
@@ -436,21 +355,22 @@ export function Constellation({
   // lights exactly the spokes of the dots it lights.
   const spokes = useMemo(
     () =>
-      CATEGORY_ORDER.map((c) => {
+      grouping.groups.map((g) => {
+        const c = g.id;
         const rest = restRows.get(c);
         const line = (d: Dot) => <line key={d.row} x1={cx} y1={cy} x2={d.bx} y2={d.by} />;
-        const all = byCat.get(c)!;
+        const all = byCat.get(c) ?? [];
         return {
           c,
+          color: g.color,
           top: all.filter((d) => !rest?.has(d.row)).map(line),
           rest: rest ? all.filter((d) => rest.has(d.row)).map(line) : [],
         };
       }),
-    [byCat, restRows, cx, cy],
+    [grouping, byCat, restRows, cx, cy],
   );
 
-  const spokeClass = (c: TraderCategory, part: "top" | "rest") => {
-    if (hidden.has(c)) return "off";
+  const spokeClass = (c: string, part: "top" | "rest") => {
     if (!focus) return "";
     if (focus.kind === "wallet") return "dim";
     if (focus.kind === "rest") return focus.category === c && part === "rest" ? "on" : "dim";
@@ -464,105 +384,41 @@ export function Constellation({
 
   /* ── Label placement (base geometry, so nothing jumps while zooming) ── */
 
-  const annotSize = useMemo(() => {
-    void fontVersion;
-    // Narrow charts get a one-line callout (title only) so the box covers less data.
-    const compact = W < 420;
-    const fs1 = narrow ? 11 : 12.5;
-    const fs2 = narrow ? 10.5 : 11.5;
-    const padX = compact ? 6 : 8;
-    const padY = compact ? 4 : 6;
-    const lh1 = fs1 * 1.3;
-    const lh2 = compact ? 0 : fs2 * 1.35;
-    const h = Math.ceil(padY * 2 + lh1 + lh2);
-    const w = ANNOTATIONS.map(
-      (a) => Math.ceil(Math.max(textWidth(a.title, font(700, fs1)), compact ? 0 : textWidth(a.sub, font(500, fs2)))) + padX * 2 + 2,
-    );
-    return { compact, fs1, fs2, padX, padY, lh1, h, w };
-  }, [W, narrow, fontVersion]);
-
-  /** "THE MARKET" sits under the hexagon: above it, the core-cluster arrowhead (15, 15) lands on the text. */
-  const marketLabelW = useMemo(() => {
-    void fontVersion;
-    return textWidth("THE MARKET", font(700, MARKET_FS)) + 10 * 0.08 * MARKET_FS;
-  }, [fontVersion]);
-
-  /** Per callout: does the chart show a wallet of its category? (No core callout on a market with no critical wallet.) */
-  const shown = useMemo(() => ANNOTATIONS.map((a) => visible.some((d) => d.tr.category === a.group)), [visible]);
+  /** The axis labels drawn: all of them, or only the outer two on a narrow score chart. */
+  const ringLabelSet = useMemo(() => (rubric && W > 0 && W < 520 ? guide.labels.slice(0, 2) : guide.labels), [W, guide, rubric]);
 
   const placement = useMemo(() => {
     if (W <= 0) return null;
+    void fontVersion;
     const pts = visible.map((d) => ({ x: d.bx, y: d.by, r: d.r0 }));
-    const label = marketBox(cx, cy, hexR, marketLabelW);
     const hex: Box = { x0: cx - hexR, y0: cy - hexR, x1: cx + hexR, y1: cy + hexR };
     // Where the Reset button sits once zoomed.
     const controls: Box = { x0: W - 104, y0: 0, x1: W, y1: 40 };
-    const placed: Box[] = [];
-    const offIdx: number[] = [];
-    ANNOTATIONS.forEach((a, ai) => {
-      if (!shown[ai]) {
-        offIdx.push(0);
-        return;
-      }
-      const hx = cx + a.head[0] * ppu;
-      const hy = cy - a.head[1] * ppu;
-      let best = 0;
-      let bestScore = Infinity;
-      a.offs.forEach((off, i) => {
-        const b = annotBox(hx, hy, off, annotSize.w[ai], annotSize.h, W, H);
-        const ar = annotArrow(b, hx, hy, a.width);
-        let score = i * 30 + dotCover(b, pts);
-        for (const o of [label, hex, controls, ...placed]) score += 40 * overlapArea(b, o);
-        if (!ar) score += 1e5;
-        else if (segmentHits(ar.x1, ar.y1, hx, hy, label)) score += 1e4;
-        if (score < bestScore) {
-          bestScore = score;
-          best = i;
-        }
-      });
-      offIdx.push(best);
-      placed.push(annotBox(hx, hy, a.offs[best], annotSize.w[ai], annotSize.h, W, H));
+    // One bearing for all ring labels (a numeric axis), clear of the dots where possible.
+    const labels = ringLabelSet.map((l) => ({ R: ringRadius(l.score) * ppu, w: textWidth(l.text, font(500, fs)) + 8 }));
+    const boxAt = (l: { R: number; w: number }, th: number, out: number): Box => {
+      const x = cx + (l.R + out) * Math.sin(th);
+      const y = cy - (l.R + out) * Math.cos(th);
+      return { x0: x - l.w / 2, y0: y - fs / 2 - 2, x1: x + l.w / 2, y1: y + fs / 2 + 2 };
+    };
+    const cost = (l: { R: number; w: number }, th: number, out: number) => {
+      const b = boxAt(l, th, out);
+      const off = b.x0 < 2 || b.x1 > W - 2 || b.y0 < 2 || b.y1 > H - 2 ? 1e4 : 0;
+      return off + dotCover(b, pts) + 40 * (overlapArea(b, hex) + overlapArea(b, controls));
+    };
+    const angle = (d3.least(RING_ANGLES, (deg) => Math.abs(deg) * 0.1 + d3.sum(labels, (l) => cost(l, (deg * Math.PI) / 180, 0))) ?? 0) * (Math.PI / 180);
+    // Each label may step a little along its ring, and the outer one just outside it, where no whale and no other label is.
+    const taken: Box[] = [];
+    return labels.map((l, i) => {
+      const places = (i === 0 && !narrow ? [0, 8, 14] : [0]).flatMap((out) => RING_STEPS.map((step) => ({ out, step, th: angle + (step * Math.PI) / 180 })));
+      const best = d3.least(places, (p) => {
+        const b = boxAt(l, p.th, p.out);
+        return cost(l, p.th, p.out) + 40 * d3.sum(taken, (o) => overlapArea(b, o)) + Math.abs(p.step) + p.out;
+      })!;
+      taken.push(boxAt(l, best.th, best.out));
+      return best;
     });
-    // One angle for all ring labels, clear of dots and callouts where possible.
-    const labels = RINGS.slice(0, 4).map((risk) => ({
-      R: ringRadius(risk) * ppu,
-      w: textWidth(risk === 0 ? "Risk 0" : String(risk), font(600, RING_FS)) + 8,
-    }));
-    let angle = 0;
-    let bestScore = Infinity;
-    for (const deg of RING_ANGLES) {
-      const th = (deg * Math.PI) / 180;
-      let score = Math.abs(deg) * 0.6;
-      for (const l of labels) {
-        const x = cx + l.R * Math.sin(th);
-        const y = cy - l.R * Math.cos(th);
-        const b: Box = { x0: x - l.w / 2, y0: y - 7, x1: x + l.w / 2, y1: y + 7 };
-        if (b.x0 < 2 || b.x1 > W - 2 || b.y0 < 2 || b.y1 > H - 2) score += 1e4;
-        score += dotCover(b, pts);
-        for (const o of [label, hex, controls, ...placed]) score += 40 * overlapArea(b, o);
-      }
-      if (score < bestScore) {
-        bestScore = score;
-        angle = th;
-      }
-    }
-    return { offIdx, angle };
-  }, [W, H, cx, cy, ppu, hexR, visible, annotSize, marketLabelW, shown]);
-
-  /* ── Annotations (screen space, clamped inside the chart) ───────── */
-
-  const annots = useMemo(() => {
-    if (W <= 0 || !placement) return [];
-    return ANNOTATIONS.flatMap((a, ai) => {
-      if (!shown[ai]) return [];
-      const hx = t.applyX(cx + a.head[0] * ppu);
-      const hy = t.applyY(cy - a.head[1] * ppu);
-      if (hx < 4 || hx > W - 4 || hy < 4 || hy > H - 4) return [];
-      const w = annotSize.w[ai];
-      const b = annotBox(hx, hy, a.offs[placement.offIdx[ai]], w, annotSize.h, W, H);
-      return [{ ...a, ...annotSize, left: b.x0, top: b.y0, w, arrow: annotArrow(b, hx, hy, a.width) }];
-    });
-  }, [W, H, t, cx, cy, ppu, placement, annotSize, shown]);
+  }, [W, H, cx, cy, ppu, hexR, visible, fs, fontVersion, ringLabelSet, narrow]);
 
   /* ── Render ─────────────────────────────────────────────────────── */
 
@@ -577,21 +433,34 @@ export function Constellation({
     const y = sy(d);
     return (
       <g key={d.row} className={cls}>
-        <circle className="dot" cx={x} cy={y} r={r} />
-        {d.tr.category === "critical" && <circle className="dot-core" cx={x} cy={y} r={Math.max(1.5, r * 0.32)} />}
+        <circle className="look-halo" cx={x} cy={y} r={r + 1.25} />
+        <circle className="dot" data-w={keys?.[d.row]} cx={x} cy={y} r={r} />
       </g>
     );
   };
 
-  const ringAngle = placement?.angle ?? 0;
-  const ringLabels = RINGS.slice(0, 4).map((risk) => {
-    const R = ringRadius(risk) * ppu * t.k;
+  // One account pointed at: the whole layer steps back at once, and the overlay below draws that account over it.
+  const one = focus?.kind === "wallet";
+  const lights = one ? null : isOn;
+  const dotsEl = useMemo(
+    () =>
+      grouping.groups.map((g) => (
+        <g key={g.id} data-g={g.id} className={`dot-cat${hidden.has(g.id) ? " off" : ""}`} style={{ fill: g.color }}>
+          {(byCat.get(g.id) ?? []).map((d) => dotEl(d, lights && !lights(d) ? "dim" : ""))}
+        </g>
+      )),
+    [grouping, hidden, byCat, sx, sy, rScale, keys, lights], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  const ringLabels = ringLabelSet.map((l, i) => {
+    const { th: ringAngle, out } = placement?.[i] ?? { th: 0, out: 0 };
+    const R = ringRadius(l.score) * ppu * t.k + out;
     const x = csx + R * Math.sin(ringAngle);
     const y = csy - R * Math.cos(ringAngle);
     if (y < 8 || y > H - 8 || x < 20 || x > W - 20) return null;
     return (
-      <text key={risk} className="ring-label" x={x} y={y} dy="0.35em" textAnchor="middle">
-        {risk === 0 ? "Risk 0" : risk}
+      <text key={`${l.score}:${l.text}`} className="ring-label" x={x} y={y} dy="0.35em" textAnchor="middle">
+        {l.text}
       </text>
     );
   });
@@ -606,10 +475,11 @@ export function Constellation({
               width={W}
               height={H}
               className="tr-svg"
-              role="img"
-              aria-label={`Threat constellation of ${data.traders.length} whale wallets. Arrow keys step through wallets, Enter pins one, plus and minus zoom.`}
+              data-travel={keys ? "" : undefined}
+              role="application"
+              aria-label={`${rubric ? "Score" : "Threat"} constellation of ${plural(data.traders.length, "whale")}. Arrow keys step through them, Enter pins one, plus and minus zoom.`}
               tabIndex={0}
-              style={{ cursor, touchAction: "pan-y" }}
+              style={{ cursor }}
               onPointerMove={onPointerMove}
               onPointerLeave={() => !dragging && onLeave()}
               onClick={onClick}
@@ -624,13 +494,13 @@ export function Constellation({
 
               <g transform={gT}>
                 <g className="rings">
-                  {RINGS.map((risk) => (
-                    <circle key={risk} cx={cx} cy={cy} r={ringRadius(risk) * ppu} />
+                  {guide.rings.map((score) => (
+                    <circle key={score} cx={cx} cy={cy} r={ringRadius(score) * ppu} />
                   ))}
                 </g>
                 <g className={`spoke-layer${focus ? " has-focus" : ""}`}>
-                  {spokes.map(({ c, top, rest }) => (
-                    <g key={c} data-cat={c} className="spokes" style={{ stroke: CAT_COLOR[c] }}>
+                  {spokes.map(({ c, color, top, rest }) => (
+                    <g key={c} data-cat={c} className={`spokes${hidden.has(c) ? " off" : ""}`} style={{ stroke: color }}>
                       <g className={`spoke-cat ${spokeClass(c, "top")}`}>{top}</g>
                       {rest.length > 0 && <g className={`spoke-cat ${spokeClass(c, "rest")}`}>{rest}</g>}
                     </g>
@@ -642,7 +512,7 @@ export function Constellation({
               {[focusDot, pinDot !== focusDot ? pinDot : undefined].map(
                 (d) =>
                   d &&
-                  !hidden.has(d.tr.category) && (
+                  !hidden.has(d.g.id) && (
                     <line
                       key={`hl-${d.row}`}
                       className="spoke-hl"
@@ -650,77 +520,32 @@ export function Constellation({
                       y1={csy}
                       x2={sx(d)}
                       y2={sy(d)}
-                      style={{ stroke: CAT_COLOR[d.tr.category] }}
+                      style={{ stroke: d.g.color }}
                     />
                   ),
               )}
 
-              <g className="dots-layer">
-                {CATEGORY_ORDER.map((c) => (
-                  <g key={c} className={`dot-cat${hidden.has(c) ? " off" : ""}`} style={{ fill: CAT_COLOR[c] }}>
-                    {byCat.get(c)!.map((d) => dotEl(d, isOn && !isOn(d) ? "dim" : ""))}
-                  </g>
-                ))}
-              </g>
+              <g className={one ? "dots-layer dim" : "dots-layer"}>{dotsEl}</g>
 
               <g className="ring-labels">{ringLabels}</g>
 
-              {/* THE MARKET */}
+              {/* The market, at the core */}
               <g className="market" transform={`translate(${csx},${csy})`}>
                 <path d={hexPath(hexR)} className="market-hex" />
-                <text className="market-label" y={hexR + 6} dy="0.86em" textAnchor="middle" style={{ fontSize: MARKET_FS }}>
-                  THE MARKET
-                </text>
-              </g>
-
-              {/* Annotations */}
-              <g className="annots" aria-hidden>
-                {annots.map((a) => (
-                  <g key={a.key} style={{ "--key": a.color } as CSSProperties}>
-                    {a.arrow && (
-                      <>
-                        <line
-                          x1={a.arrow.x1}
-                          y1={a.arrow.y1}
-                          x2={a.arrow.x2}
-                          y2={a.arrow.y2}
-                          className="annot-line"
-                          style={{ stroke: a.color, strokeWidth: a.width }}
-                        />
-                        <path d={a.arrow.head} style={{ fill: a.color }} />
-                      </>
-                    )}
-                    <rect x={a.left} y={a.top} width={a.w} height={a.h} rx={3} className="annot-box" />
-                    <text x={a.left + a.padX} y={a.top + a.padY + a.fs1 * 0.98} className="annot-title" style={{ fontSize: a.fs1 }}>
-                      {a.title}
-                    </text>
-                    {!a.compact && (
-                      <text
-                        x={a.left + a.padX}
-                        y={a.top + a.padY + a.lh1 + a.fs2 * 0.98}
-                        className="annot-sub"
-                        style={{ fontSize: a.fs2 }}
-                      >
-                        {a.sub}
-                      </text>
-                    )}
-                  </g>
-                ))}
               </g>
 
               {/* Hover + pin overlays (on top) */}
               {[pinDot, focusDot !== pinDot ? focusDot : undefined].map((d) => {
-                if (!d || hidden.has(d.tr.category)) return null;
+                if (!d || hidden.has(d.g.id)) return null;
                 const r = d.r0 * rScale;
                 const big = r * 1.18 + 2;
                 const x = sx(d);
                 const y = sy(d);
-                const pinned = d === pinDot;
                 return (
-                  <g key={`ov-${d.row}`} className="dot-overlay" style={{ fill: CAT_COLOR[d.tr.category] }}>
-                    <circle className={`focus-ring${pinned ? " pinned" : ""}`} cx={x} cy={y} r={big + 3.5} />
+                  <g key={`ov-${d.row}`} data-g={d.g.id} className="dot-overlay" style={{ fill: d.g.color }}>
+                    <circle className="look-halo" cx={x} cy={y} r={big + 3.5} />
                     <circle className="dot" cx={x} cy={y} r={big} />
-                    {d.tr.category === "critical" && <circle className="dot-core" cx={x} cy={y} r={Math.max(1.8, big * 0.32)} />}
+                    <circle className="focus-ring" cx={x} cy={y} r={big + 3.5} />
                   </g>
                 );
               })}
@@ -729,27 +554,29 @@ export function Constellation({
             {/* Wheel / pinch / keyboard do the zooming; the one control is the way back. */}
             {zoomed && (
               <div className="tr-zoom">
-                <button type="button" className="btn btn-ghost btn-sm tr-reset" onClick={() => zoomBy(null)} aria-label={`Reset zoom (${t.k.toFixed(1)}×)`}>
+                <Button size="small" className="ro-btn tr-reset" onClick={() => { svgRef.current?.focus(); zoomBy(null); }} aria-label={`Reset ${t.k.toFixed(1)}× zoom`}>
                   Reset <span className="tabular">{t.k.toFixed(1)}×</span>
-                </button>
+                </Button>
               </div>
             )}
 
-            {showTip && focusDot && (
-              <Tooltip x={sx(focusDot)} y={sy(focusDot)} visible containerWidth={W} containerHeight={H}>
-                <WalletTipBody
-                  trader={focusDot.tr}
-                  names={names}
-                  siblings={(walletRows.get(focusDot.tr.id)?.length ?? 1) - 1}
-                  footer={pin?.row === focusDot.row ? "Pinned · click again to unpin" : svgFocused ? "Enter to pin details" : "Click to pin details"}
+            <Tooltip x={tipDot ? sx(tipDot) : 0} y={tipDot ? sy(tipDot) : 0} visible={showTip} containerWidth={W} containerHeight={H}>
+              {tipDot && (
+                <card.TipBody
+                  trader={tipDot.tr}
+                  group={tipDot.g}
+                  siblings={(walletRows.get(tipDot.tr.id)?.length ?? 1) - 1}
+                  footer={tipShown.current?.footer}
                 />
-              </Tooltip>
-            )}
+              )}
+            </Tooltip>
 
-            {pinTrader && pin?.source === "constellation" && !docked && !hidden.has(pinTrader.category) && (
-              <PinCard
+            <ZoomHint shown={hintShown} style={{ left: 0, width: W, height: H }} />
+
+            {pinTrader && pinDot && pin?.source === "constellation" && !docked && !hidden.has(pinDot.g.id) && (
+              <card.PinCard
                 trader={pinTrader}
-                names={names}
+                group={pinDot.g}
                 totalVolume={totalVolume}
                 anchor={{ x: sx(pinDot!), y: sy(pinDot!) }}
                 container={{ width: W, height: H }}
@@ -759,10 +586,10 @@ export function Constellation({
           </>
         )}
       </div>
-      {pinTrader && pin?.source === "constellation" && docked && (
-        <PinCard
+      {pinTrader && pinDot && pin?.source === "constellation" && docked && (
+        <card.PinCard
           trader={pinTrader}
-          names={names}
+          group={pinDot.g}
           totalVolume={totalVolume}
           docked
           onClose={() => onPin(null)}

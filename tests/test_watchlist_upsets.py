@@ -527,6 +527,11 @@ def test_one_card_per_story():
     china = [_pk("c1", "Will Trump and Putin meet next in China?", kind="meeting_or_visit"),
              _pk("c2", "US imposes new sanctions on China by November 30, 2026?", kind="us_executive")]
     assert len(up.choose(china)) == 2
+    # the President's name marks no story, so what happened joins his two markets on one bill
+    veto = [_pk("v1", "Will Trump veto the Epstein files bill?"), _pk("v2", "Will Trump issue a veto in 2026?")]
+    assert len(up.choose(veto)) == 2
+    veto[1]["what_happened"] = "Trump issued a veto of the Epstein files bill."
+    assert [p["condition_id"] for p in up.choose(veto)] == ["v1"]
     # a market sent to the main page is never folded out, and takes its story's place
     got = up.choose(huang, requested=frozenset({"h1"}))
     assert [p["condition_id"] for p in got] == ["h1"]

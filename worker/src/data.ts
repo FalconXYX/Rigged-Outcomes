@@ -40,20 +40,24 @@ export async function data({ req, env, url, params }: Ctx): Promise<Response> {
   if (page !== undefined ? !page || !PAGE_NAME.test(page) : !LISTS.includes(file)) notFound();
   const name = `${D.blob_prefix}${file}`;
 
-  const head = await env.DB.prepare("SELECT version FROM job_blobs WHERE name = ?").bind(name).first<{ version: string }>();
-  if (!head) notFound();
   const cacheFor = (version: string) =>
     page === undefined ? D.list_cache : url.searchParams.get("v") === version ? D.market_cache_versioned : D.market_cache;
-  if (matches(req.headers.get("if-none-match"), head.version)) {
-    return new Response(null, { status: 304, headers: { etag: `"${head.version}"`, "cache-control": cacheFor(head.version) } });
-  }
   const headers = (version: string): Record<string, string> => ({
     "content-type": "application/json; charset=utf-8",
     "content-encoding": "gzip",
     etag: `"${version}"`,
     "cache-control": cacheFor(version),
   });
-  if (req.method === "HEAD") return new Response(null, { headers: headers(head.version), encodeBody: "manual" });
+  // the version alone, only for a request it can answer
+  const known = req.headers.get("if-none-match");
+  if (known || req.method === "HEAD") {
+    const head = await env.DB.prepare("SELECT version FROM job_blobs WHERE name = ?").bind(name).first<{ version: string }>();
+    if (!head) notFound();
+    if (matches(known, head.version)) {
+      return new Response(null, { status: 304, headers: { etag: `"${head.version}"`, "cache-control": cacheFor(head.version) } });
+    }
+    if (req.method === "HEAD") return new Response(null, { headers: headers(head.version), encodeBody: "manual" });
+  }
 
   // the head and the first part together, so a save that lands between the two reads can't mix versions
   const first = await env.DB.prepare(

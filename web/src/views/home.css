@@ -1,144 +1,249 @@
-/* ── Hero: copy on the left, the pipeline panel (home/pipeline.css) on
-   the right. Natural height on phones; from 900px it fills the first
-   screen so the market cards start below the fold. ─────────────────── */
+/* ── Markets section: heading row (title, topics, Sort & filter), the key, the cards, Show all ── */
 
-.hero {
-  padding: var(--sp-6) 0 var(--sp-2);
+/* 32 px under the hero, 8 of them the section's own: "Explore markets" stops with it under the header, its row at 56 px. */
+.home .hero {
+  margin-bottom: var(--base-size-24);
 }
 
-.hero-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--sp-5);
-  align-items: center;
-}
-
-.hero-copy {
-  min-width: 0;
-}
-
-.hero-title {
-  margin-top: 10px;
-  font-size: var(--fs-display);
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: -0.035em;
-  padding-bottom: 0.08em; /* keep descenders inside the clipped gradient */
-  text-wrap: balance;
-}
-
-.hero-lede {
-  margin-top: 12px;
-  max-width: 52ch;
-  text-wrap: pretty;
-}
-
-.hero-cta {
-  margin-top: 20px;
-}
-
-@media (min-width: 900px) {
-  .hero {
-    display: grid;
-    align-content: center;
-    min-height: calc(100vh - var(--header-h));
-    min-height: calc(100svh - var(--header-h));
-    padding: var(--sp-5) 0;
-  }
-  .hero-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: clamp(24px, 4vw, 56px);
-  }
-}
-
-/* Wide screens: the copy takes a little more than half. */
-@media (min-width: 1200px) {
-  .hero-grid {
-    grid-template-columns: minmax(0, 7fr) minmax(0, 6fr);
-  }
-}
-
-/* ── Markets section ───────────────────────────────────────────────── */
-
+/* never shorter than the screen, so a filter that leaves few cards can't scroll the page under the pop-up */
 .markets {
-  padding-bottom: var(--sp-6);
-  scroll-margin-top: 4px; /* "Explore markets" lands under the header (with the page's scroll-padding-top) */
+  min-height: calc(100svh - var(--ro-header-h));
+  padding-block: var(--base-size-8) var(--base-size-48);
+  scroll-margin-top: calc(-1 * var(--base-size-8));
 }
 
 /* The title takes focus after "Explore markets"; it is not a control. */
-.markets-head .section-title:focus {
+.markets .section-title:focus {
   outline: none;
 }
 
-.markets-head {
-  margin-bottom: 12px;
+/* a tap shows the control's own fill, not the browser's flash */
+.markets :is(a, button) {
+  -webkit-tap-highlight-color: transparent;
 }
 
-.section-sub {
-  margin-top: 4px;
-  max-width: 60ch;
-  font-size: var(--fs-body);
-  color: var(--text-2);
+.markets .ro-error-note {
+  margin-top: var(--base-size-16);
 }
 
-/* The one key for every preview: small and muted under the section head. */
-.preview-key {
-  margin-top: 8px;
+/* over the cards, for the pop-up */
+.mk-row {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
 }
 
-.preview-key .legend-item {
-  padding-left: 0;
-  color: var(--text-3);
+.mk-row .ro-popup-anchor {
+  margin-left: auto;
 }
 
-.preview-key .legend {
-  gap: 2px 12px;
+/* ── Topics: text tabs, and no line under the row, so it never reads as a second site menu ── */
+
+/* Under 768 px they have the row's second line to themselves, without the counts. */
+.mk-topics {
+  position: relative;
+  order: 1;
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  height: var(--control-xlarge-size);
+  color: var(--fgColor-muted);
+}
+
+.mk-topics a {
+  flex: 1 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--base-size-4);
+  height: 100%;
+  padding-inline: var(--base-size-4);
+  border-radius: var(--borderRadius-medium);
+  color: var(--fgColor-default);
+  white-space: nowrap;
+  transition: background-color var(--ro-duration-hover) var(--motion-easing-hover);
+}
+
+.mk-topics a:hover {
+  text-decoration: none;
+}
+
+.mk-topics a:focus-visible {
+  outline-offset: -2px;
+}
+
+.mk-topics [aria-current] .mk-topic-name,
+.mk-topic-name::before {
+  font-weight: var(--base-text-weight-semibold);
+}
+
+/* The current name's semibold width is every name's, so nothing shifts. */
+.mk-topic-name::before {
+  content: attr(data-name);
+  display: block;
+  height: 0;
+  visibility: hidden;
+}
+
+.mk-topic-n {
+  display: none;
+  color: var(--fgColor-muted);
+}
+
+/* all six on one line down to 320 px */
+@media (max-width: 359.98px) {
+  .mk-topics {
+    font-size: var(--text-body-size-small);
+  }
+}
+
+@media (min-width: 768px) {
+  .mk-row {
+    flex-wrap: nowrap;
+    gap: var(--base-size-24);
+    height: var(--control-xlarge-size);
+  }
+
+  .mk-topics {
+    order: 0;
+    flex: none;
+    gap: var(--base-size-8);
+    padding-top: var(--base-size-4); /* its names stand on the title's baseline */
+  }
+
+  .mk-topics a {
+    height: var(--control-medium-size);
+    padding-inline: var(--base-size-8);
+  }
+
+  .mk-topic-n {
+    display: inline;
+  }
+}
+
+/* counts of two digits still fit between the title and the button */
+@media (min-width: 768px) and (max-width: 899.98px) {
+  .mk-topics {
+    gap: 0;
+  }
+
+  .mk-topics a {
+    padding-inline: var(--base-size-6);
+  }
+}
+
+@media (hover: hover) {
+  .mk-topics a:hover {
+    background: var(--bgColor-neutral-muted);
+  }
+}
+
+/* ── Sort & filter ── */
+
+.mk-sort {
+  position: relative;
+  overflow: visible;
+}
+
+/* A sort or filter in use: a dot on the button's corner, clear of the icon and the words. */
+.mk-sort.is-active::after {
+  content: "";
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: var(--base-size-8);
+  height: var(--base-size-8);
+  border-radius: 50%;
+  background: var(--bgColor-accent-emphasis);
+  box-shadow: 0 0 0 2px var(--bgColor-default);
+}
+
+.mk-pop-sort {
+  padding-block: 0 var(--base-size-8);
+}
+
+/* inside the row: the pop-up's sticky heading covers what stands over the first one */
+.markets .mk-pop-sort [role="option"]:focus-visible {
+  outline-offset: -2px;
+}
+
+.mk-pop-sort li {
+  margin-inline: var(--base-size-8);
+}
+
+@media (max-width: 767.98px) {
+  .mk-pop-sort [data-component="ActionList.Item"] > div {
+    align-content: center;
+    min-height: var(--control-minTarget-coarse);
+  }
+}
+
+.mk-pop-sort + .ro-popup-row {
+  padding-top: var(--base-size-8);
+  border-top: var(--borderWidth-thin) solid var(--borderColor-muted);
+}
+
+.mk-pop-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--base-size-8);
+  height: var(--control-xlarge-size);
+  margin-top: var(--base-size-8);
+  padding-inline: var(--base-size-16);
+  border-top: var(--borderWidth-thin) solid var(--borderColor-muted);
+  font: var(--text-body-shorthand-small);
+  color: var(--fgColor-muted);
+}
+
+/* ── The key, the cards' grid and what ends it ── */
+
+.mk-keys {
+  display: flex;
+  margin-top: var(--base-size-16);
+}
+
+/* the one that comes and goes */
+.mk-keys [data-key="hi"] {
+  animation: ro-fade-in var(--ro-duration-open) var(--motion-easing-enter) backwards;
 }
 
 .market-grid {
   list-style: none;
-  margin: 0;
+  margin: var(--base-size-16) 0 0;
   padding: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--base-size-16);
 }
 
-@media (min-width: 920px) {
+@media (min-width: 1012px) {
   .market-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px;
   }
 }
 
-/* Grid items stretch to the row; the preview is the card's one flexible part
-   (preview.css: flex: 1), so figures and actions stay level across a row. */
+.mk-none {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-16);
+}
+
+.mk-all {
+  margin-top: var(--base-size-16);
+}
+
+/* ── Market card: meta line, title, preview, flag mix, figures ── */
+
+/* Grid items stretch to the row; the flag mix is the card's one flexible part (preview.css .fm: flex: 1 0 auto),
+   so figures stay level across a row. */
 .mc-item {
   display: flex;
   align-items: stretch;
   min-width: 0;
-  animation: card-rise 520ms var(--ease) backwards;
-  animation-delay: calc(var(--i, 0) * 60ms);
 }
-
-.home.no-intro .mc-item {
-  animation: none;
-}
-
-@keyframes card-rise {
-  from {
-    opacity: 0;
-    transform: translateY(12px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .mc-item {
-    animation: none;
-  }
-}
-
-/* ── Market card: meta line, title, preview, flag mix, figures, actions ── */
 
 .market-card {
   position: relative;
@@ -146,97 +251,145 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--base-size-12);
   min-width: 0;
-  padding: 14px;
-  color: inherit;
-  transition: border-color var(--dur) var(--ease);
 }
 
-@media (min-width: 720px) {
-  .market-card {
-    padding: 16px;
+.market-card:has(a.mc-link:active) {
+  background-color: var(--bgColor-muted);
+}
+
+/* 24 px, so the topic is a full-size target */
+.mc-top {
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-12);
+  height: var(--base-size-24);
+  min-width: 0;
+}
+
+/* Above the stretched title link. */
+.mc-topic {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--base-size-4);
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  text-underline-offset: 0.2em;
+  transition: color var(--ro-duration-hover) var(--motion-easing-hover);
+}
+
+@media (hover: hover) {
+  .mc-topic:hover {
+    color: var(--fgColor-accent);
+    text-decoration: underline;
   }
 }
 
-.market-card:not(.is-skeleton):is(:hover, :focus-within) {
-  border-color: var(--border-strong);
-}
-
-.mc-top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px 12px;
-  min-width: 0;
-}
-
-.mc-dates {
+/* The answer to the key pointed at. */
+.mc-answer {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--base-size-4);
+  margin-left: auto;
   white-space: nowrap;
+  animation: ro-fade-in var(--ro-duration-hover) var(--motion-easing-enter) backwards;
+}
+
+.mc-answer b {
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-default);
+}
+
+/* no room for it beside the topic and the outcome */
+@media (max-width: 543.98px) {
+  .mc-answer {
+    display: none;
+  }
 }
 
 .mc-title {
-  font-size: var(--fs-h3);
-  font-weight: 600;
-  line-height: 1.3;
-  letter-spacing: -0.01em;
-  color: var(--text);
-  text-wrap: balance;
-  overflow-wrap: anywhere;
+  font: var(--text-title-shorthand-small);
+  color: var(--fgColor-default);
 }
 
-@media (min-width: 720px) {
+/* Stretched link: the title's ::after covers the card, so the whole card opens the timeline. The link is the
+   clamped block itself, so it stays one box for the title glide. One line with an ellipsis where a card is wide enough,
+   else two. */
+a.mc-link {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: inherit;
+  text-decoration: none;
+  text-decoration-thickness: var(--borderWidth-thin);
+  text-underline-offset: 0.2em;
+  /* the focus ring sits on the whole card, so a focused title scrolls far enough to clear the header (a11y #48) */
+  scroll-margin-top: var(--base-size-48);
+}
+
+/* two lines' room for a short title too, so the charts in a row stay level */
+@media (min-width: 1012px) and (max-width: 1279.98px) {
   .mc-title {
-    font-size: 17px;
+    min-height: 2lh;
   }
 }
 
-/* Stretched link: the title's ::after covers the card, so the whole card opens the timeline. */
-.mc-link {
-  color: inherit;
-  text-decoration: none;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
-  text-decoration-color: var(--text-3);
+@media (min-width: 768px) and (max-width: 1011.98px), (min-width: 1280px) {
+  a.mc-link {
+    display: block;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
 }
 
-.mc-link::after {
+a.mc-link::after {
   content: "";
   position: absolute;
   z-index: 1;
   inset: 0;
+  border-radius: var(--borderRadius-medium);
 }
 
-.mc-link:focus-visible {
+a.mc-link:focus-visible {
+  text-decoration-line: underline;
+}
+
+@media (hover: hover) {
+  a.mc-link:hover {
+    text-decoration-line: underline;
+  }
+}
+
+a.mc-link:focus-visible {
   outline: none;
 }
 
-.mc-link:focus-visible::after {
-  outline: 2px solid var(--focus);
+a.mc-link:focus-visible::after {
+  outline: 2px solid var(--focus-outline-color);
   outline-offset: 2px;
-  border-radius: var(--radius);
-}
-
-.market-card:hover:not(:has(.mc-act-alt:hover)) .mc-link,
-.mc-link:focus-visible {
-  text-decoration-line: underline;
 }
 
 /* Figures: four cells on one hairline, label over a tabular value. */
 .mc-figs {
   margin: 0;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
+  padding-top: var(--base-size-12);
+  border-top: var(--borderWidth-thin) solid var(--borderColor-muted);
   display: grid;
   grid-template-columns: repeat(2, minmax(min-content, 1fr));
-  gap: 10px 12px;
+  gap: var(--base-size-12);
 }
 
-/* Four across from one-up cards ≥ 640 and two-up ≥ 1280. Columns share the
-   width evenly but never go narrower than their label, so where an even
-   share is a few pixels short (1280–1359, 640–660, 360) "Flagged accounts"
-   takes them from the shorter columns instead of being cut off. */
-@media (min-width: 640px) and (max-width: 919.98px), (min-width: 1280px) {
+/* Four across on one-up cards from 544 and on two-up cards from 1280. Columns never go narrower than their label. */
+@media (min-width: 544px) and (max-width: 1011.98px), (min-width: 1280px) {
   .mc-figs {
     grid-template-columns: repeat(4, minmax(min-content, 1fr));
   }
@@ -249,117 +402,61 @@
 .mc-fig dt {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--base-size-4);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .mc-fig dd {
-  margin: 3px 0 0;
-  font-size: var(--fs-stat);
-  font-weight: 600;
-  line-height: 1.1;
-  letter-spacing: -0.02em;
-  color: var(--text);
+  margin: var(--base-size-4) 0 0;
+  font-size: var(--text-title-size-medium);
+  font-weight: var(--base-text-weight-semibold);
+  line-height: var(--base-text-lineHeight-tight);
+  color: var(--fgColor-default);
   white-space: nowrap;
 }
 
-/* Actions: two text links on one line. */
-.mc-foot {
+/* ── Skeleton: the card's anatomy, each bar in a box at its line's final height ── */
+
+.mc-bone {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 4px 20px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
+  min-width: 0;
 }
 
-.mc-act {
-  font-size: var(--fs-ui);
-  font-weight: 500;
-  line-height: 1.3;
-  color: var(--text-2);
-  text-decoration: none;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
-  text-decoration-color: var(--text-3);
-  white-space: nowrap;
-  transition: color var(--dur) var(--ease);
+/* = .mc-top */
+.mc-bone-top {
+  height: var(--base-size-24);
 }
 
-.mc-act-alt {
-  position: relative;
-  z-index: 2; /* above the stretched title link */
-  /* a 24px-tall target inside the card-wide title link, the text where it was */
-  padding-block: 4px;
-  margin-block: -4px;
+.mc-bone-label {
+  height: calc(var(--text-body-size-small) * var(--text-body-lineHeight-small));
 }
 
-.market-card:hover:not(:has(.mc-act-alt:hover)) .mc-act:not(.mc-act-alt),
-.market-card:has(.mc-link:focus-visible) .mc-act:not(.mc-act-alt),
-.mc-act-alt:is(:hover, :focus-visible) {
-  color: var(--text);
-  text-decoration-line: underline;
+.mc-bone-title {
+  height: calc(2 * var(--text-title-size-small) * var(--text-title-lineHeight-small));
 }
 
-/* ── Skeleton ──────────────────────────────────────────────────────── */
-
-.market-card.is-skeleton {
-  min-height: 440px;
-}
-
-.sk {
-  display: block;
-  border-radius: var(--radius-xs);
-  background: linear-gradient(90deg, var(--surface-3), var(--surface-2), var(--surface-3));
-  background-size: 200% 100%;
-  animation: sk-shimmer 1.4s linear infinite;
-}
-
-.sk-top {
-  width: 120px;
-  height: 14px;
-}
-
-.sk-line {
-  width: 72%;
-  height: 20px;
-}
-
-.sk-preview {
-  flex: 1 0 auto;
-  min-height: 140px;
-}
-
-@media (min-width: 560px) {
-  .sk-preview {
-    min-height: 180px;
+@media (min-width: 768px) and (max-width: 1011.98px), (min-width: 1280px) {
+  .mc-bone-title {
+    height: calc(var(--text-title-size-small) * var(--text-title-lineHeight-small));
   }
 }
 
-.sk-bar {
-  height: 40px;
+/* = preview.css .mt */
+.mc-bone-preview {
+  aspect-ratio: 5 / 2;
 }
 
-.sk-figs {
-  height: 44px;
+/* = preview.css .fm-bar */
+.mc-bone-bar {
+  height: 6px;
 }
 
-.sk-foot {
-  width: 200px;
-  max-width: 100%;
-  height: 16px;
+.mc-bone-legend {
+  height: calc(var(--text-body-size-small) * var(--base-text-lineHeight-snug));
 }
 
-@keyframes sk-shimmer {
-  to {
-    background-position: -200% 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sk {
-    animation: none;
-  }
+.mc-bone-value {
+  margin-top: var(--base-size-4);
+  height: calc(var(--text-title-size-medium) * var(--base-text-lineHeight-tight));
 }

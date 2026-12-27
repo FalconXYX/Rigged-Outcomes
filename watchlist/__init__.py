@@ -64,7 +64,7 @@ Public API (what the lists build on):
   filters.exclusion(market, event=None) -> (category, detail) | None
   filters.paid_out(market)             -> (index, name) | None
   filters.group_by_event(markets)      -> [{event_id, event, markets}]
-  filters.pool_reason(m, event, now)   -> None | reason
+  filters.pool_reason(m, event, min_volume) -> None | reason
   net.walk_open_events(min_volume=100_000)          -> [event]
   net.closed_markets(since, until=None, min_volume=100_000) -> [market] (closedTime in window)
   net.fetch_event(id) / get_json(url, params) / install()

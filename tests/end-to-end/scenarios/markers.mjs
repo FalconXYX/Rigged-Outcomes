@@ -19,11 +19,12 @@
 //   node tests/end-to-end/scenarios/markers.mjs [--port-base 9640] [--market fired] [--state DIR] [--bot-fail]
 //                                               [--headed] [--wait-open SECONDS] [--verbose] [--keep]
 //
-// Screenshots of failures go to --shots (default <scratchpad>/e2e-shots/markers). The stack's state folder is
+// Screenshots of failures go to --shots (default <tmp>/e2e-shots/markers). The stack's state folder is
 // removed when every scenario passed (--keep keeps the stack running and its folder). The table is written there
 // as JSON too (results-all.json; results-botfail.json with --bot-fail). Exit 0 passed, 1 failed.
 
 import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launch } from "../lib/browser.mjs";
 import { secs, sleep } from "../lib/proc.mjs";
@@ -34,9 +35,7 @@ const args = parseArgs(process.argv.slice(2));
 const opts = stackOptions({ "port-base": 9640, picks: 1, cards: 1, ...args, quiet: !args.verbose });
 const MARKET = String(args.market ?? "fired");
 const WAIT_OPEN_MS = Number(args["wait-open"] ?? 180) * 1000;
-const SHOTS = String(
-  args.shots ?? "/private/tmp/claude-501/-Users-parthjain-Documents-Code-CCT416-Rigged-Outcomes/be509dc4-4b5f-41b9-a722-8a1126673a44/scratchpad/e2e-shots/markers",
-);
+const SHOTS = String(args.shots ?? join(tmpdir(), "e2e-shots", "markers"));
 mkdirSync(SHOTS, { recursive: true });
 
 /** Words that hedge or say something doesn't work; none of them may show on the market page. */
@@ -60,20 +59,24 @@ async function person(name) {
   return page;
 }
 
+// the legend also has an "Events" button (aria-pressed); the haspopup marks the one that opens the panel
+const evToggle = (page) => page.getByRole("button", { name: /^Events/ }).and(page.locator('[aria-haspopup="dialog"]'));
+const PANEL = '[role=dialog][aria-label="Timeline events"]';
+
 const marketUrl = () => `${stack.urls.site}#/m/${MARKET}`;
 
 /** Open the market's timeline; resolves once the Events control is there (the API has answered or failed). */
 async function openMarket(page) {
   const at = Date.now();
   await page.goto(marketUrl());
-  await page.locator("button.tl-ev-toggle").waitFor({ timeout: 60_000 });
+  await evToggle(page).waitFor({ timeout: 60_000 });
   return Date.now() - at;
 }
 
 async function openPanel(page) {
-  const toggle = page.locator("button.tl-ev-toggle");
+  const toggle = evToggle(page);
   if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
-  await page.locator(".tl-ev-panel").waitFor({ timeout: 10_000 });
+  await page.locator(PANEL).waitFor({ timeout: 10_000 });
 }
 
 /** The panel's rows: label, and whether it has Remove (else its tag). */
@@ -96,8 +99,8 @@ const chartHas = (page, label) =>
 
 /** The panel's own words (the markers' labels left out: they are what people typed). */
 const panelText = async (page) =>
-  (await page.locator(".tl-ev-panel").count())
-    ? page.locator(".tl-ev-panel").evaluate((el) => {
+  (await page.locator(PANEL).count())
+    ? page.locator(PANEL).evaluate((el) => {
         const copy = el.cloneNode(true);
         copy.querySelectorAll(".tl-ev-label, input").forEach((n) => n.remove());
         return copy.textContent ?? "";
@@ -105,7 +108,7 @@ const panelText = async (page) =>
     : "";
 
 /**
- * Type a label and press "Add marker". Resolves when the add has ended (the button reads "Add marker" again), then
+ * Type a label and press "Add marker". Resolves when the add has ended (the field is empty again, or an error shows), then
  * reads the row or the error: { ok, ms, error, status } (status: the POST /api/markers answer, or "none" when it
  * never got one).
  */
@@ -125,13 +128,13 @@ async function addMarker(page, label) {
   page.on("requestfailed", onFail);
   const at = Date.now();
   await page.locator('.tl-ev-form button[type="submit"]').click();
-  // the row shows at once, before the bot check and the save: decide only once the button reads "Add marker" again
+  // the row shows at once, before the bot check and the save: decide only once the label field is empty again, or an error shows
   const ended = await page
-    .waitForFunction(() => document.querySelector('.tl-ev-form button[type="submit"]')?.textContent === "Add marker", null, { timeout: 60_000 })
+    .waitForFunction(() => document.querySelector("#tl-ev-error") || document.querySelector('.tl-ev-form input:not([type="datetime-local"])')?.value === "", null, { timeout: 60_000 })
     .then(() => true, () => false);
   const ms = Date.now() - at;
   const row = page.locator(".tl-ev-list li .tl-ev-label", { hasText: label });
-  const err = page.locator(".tl-ev-error");
+  const err = page.locator("#tl-ev-error");
   const which = !ended ? "timeout" : (await err.count()) ? "error" : (await row.count()) ? "row" : "none";
   await sleep(300); // let the response listener settle
   page.off("response", onRes);
@@ -228,7 +231,7 @@ try {
       check(!(await apiHas("E2E bot fails")), "the API has no such marker");
       const reloadAt = Date.now();
       await a.reload();
-      await a.locator("button.tl-ev-toggle").waitFor({ timeout: 60_000 });
+      await evToggle(a).waitFor({ timeout: 60_000 });
       check(!(await rowOf(a, "E2E bot fails")), `after a reload (${secs(reloadAt)} s) it isn't there either`);
     });
   } else {
@@ -252,7 +255,7 @@ try {
       check(await apiHas("E2E first marker"), "the API lists it");
       const text = await panelText(A);
       check(!HEDGE.test(text), `no hedging text in the panel${HEDGE.test(text) ? `: "${text.match(HEDGE)[0]}"` : ""}`);
-      check(!(await A.locator(".tl-ev-error").count()), "no error shows");
+      check(!(await A.locator("#tl-ev-error").count()), "no error shows");
     });
 
     await scenario("second", "It shows for a second browser context", 'a person opening the page after the add sees it at once, tagged "added", with no Remove', async (note, check) => {
@@ -278,7 +281,7 @@ try {
       await B.evaluate(() => (window.location.hash = "#/"));
       await B.locator("a.mc-link").first().waitFor({ timeout: 30_000 });
       await B.evaluate((m) => (window.location.hash = `#/m/${m}`), MARKET);
-      await B.locator("button.tl-ev-toggle").waitFor({ timeout: 30_000 });
+      await evToggle(B).waitFor({ timeout: 30_000 });
       const nav = await rowOf(B, "E2E second marker");
       check(!!nav, `after going to the home page and back in the same tab (no reload), B ${nav ? "shows" : "still doesn't show"} it`);
     });
@@ -286,13 +289,13 @@ try {
     await scenario("reload", "Reload", "after a reload B sees both markers (tagged added); A sees both, still with Remove", async (note, check) => {
       let at = Date.now();
       await B.reload();
-      await B.locator("button.tl-ev-toggle").waitFor({ timeout: 60_000 });
+      await evToggle(B).waitFor({ timeout: 60_000 });
       const b = await rows(B);
       const bE = b.filter((x) => x.label.startsWith("E2E"));
       check(bE.length === 2 && bE.every((x) => !x.remove && x.tag === "added"), `B after a reload (${secs(at)} s): ${JSON.stringify(bE)}`);
       at = Date.now();
       await A.reload();
-      await A.locator("button.tl-ev-toggle").waitFor({ timeout: 60_000 });
+      await evToggle(A).waitFor({ timeout: 60_000 });
       const aE = (await rows(A)).filter((x) => x.label.startsWith("E2E"));
       check(aE.length === 2 && aE.every((x) => x.remove), `A after a reload (${secs(at)} s), both with Remove: ${JSON.stringify(aE)}`);
     });
@@ -305,7 +308,7 @@ try {
       const gone = await A.locator(".tl-ev-list li", { hasText: "E2E second marker" }).waitFor({ state: "detached", timeout: 30_000 }).then(() => Date.now() - at, () => null);
       check(gone !== null, `gone from A's list ${gone !== null ? `${s(gone)} after the click` : "never (30 s)"}`);
       check((await chartLines(A)) === linesBefore - 1, `A's chart lost its line (${linesBefore} -> ${await chartLines(A)})`);
-      check(!(await A.locator(".tl-ev-error").count()), "no error shows");
+      check(!(await A.locator("#tl-ev-error").count()), "no error shows");
       const removed = !(await apiHas("E2E second marker"));
       if (removed) removedHere++;
       check(removed, "the API no longer lists it");
@@ -340,7 +343,7 @@ try {
       const r = await addMarker(A, "E2E while down");
       note(`after the click: ${r.which} in ${s(r.ms)} (POST ${r.status})${r.error ? `, it reads "${r.error}"` : ""}`);
       const row = await rowOf(A, "E2E while down");
-      note(`A's list: ${row ? `shows it (${row.remove ? "with Remove" : row.tag})` : "doesn't show it"}; panel note: "${(await A.locator(".tl-ev-note").innerText().catch(() => "")).trim()}"`);
+      note(`A's list: ${row ? `shows it (${row.remove ? "with Remove" : row.tag})` : "doesn't show it"}`);
       const text = await panelText(A);
       check(!HEDGE.test(text), `no hedging text${HEDGE.test(text) ? `: "${text.match(HEDGE)[0]}"` : ""}`);
       const at = Date.now();
@@ -352,7 +355,7 @@ try {
       if (r2.ok && (await apiHas("E2E after back"))) serverAdds++;
       check(await apiHas("E2E after back"), `A's next add in the same tab, the API back: ${r2.ok ? "shows for A" : `not shown (${r2.error})`}, POST ${r2.status}, the API ${(await apiHas("E2E after back")) ? "has it" : "doesn't have it"}`);
       await A.reload();
-      await A.locator("button.tl-ev-toggle").waitFor({ timeout: 60_000 });
+      await evToggle(A).waitFor({ timeout: 60_000 });
       const afterReload = await rowOf(A, "E2E while down");
       check(!!afterReload, `after a reload A ${afterReload ? "still shows" : "no longer shows"} "E2E while down"`);
       const F = await person("F");

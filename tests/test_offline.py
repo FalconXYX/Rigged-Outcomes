@@ -25,7 +25,6 @@ import pandas as pd  # noqa: E402
 from pipeline import add_market  # noqa: E402
 from pipeline import export  # noqa: E402
 from pipeline import polymarket_api as api  # noqa: E402
-from pipeline import polymarket_trades  # noqa: E402
 from pipeline import scrape_insiders  # noqa: E402
 
 WALLET = "0x7c3db723f1d4d8cb9c550095203b686cb11e5c6b"
@@ -187,9 +186,7 @@ def test_correct_outcome_must_match_win_status():
 
 def test_zero_whale_market_writes_full_header_and_exports():
     m = {"name": "tiny", "slug": "tiny-market", "output": "Tiny", "correct_outcome": "Yes"}
-    with fake_feed([]):  # no whale -> no history fetched
-        with contextlib.redirect_stdout(io.StringIO()):
-            text = add_market.insiders_text(scrape_insiders.score_frame(m, _clean_rows("Yes")))
+    text = add_market.insiders_text(add_market.score(m, _clean_rows("Yes"), None))      # no whale: no history asked
     assert text.strip() == ",".join(scrape_insiders.INSIDER_COLS), text
     assert list(add_market.frame(text).columns) == scrape_insiders.INSIDER_COLS
     with contextlib.redirect_stdout(io.StringIO()):
@@ -203,45 +200,8 @@ def test_zero_whale_market_writes_full_header_and_exports():
 
 def test_scoring_a_wrong_sided_market_is_refused():
     m = {"name": "wrong", "slug": "wrong-side", "output": "Wrong", "correct_outcome": "No"}
-    with contextlib.redirect_stdout(io.StringIO()):
-        e = raises(lambda: scrape_insiders.score_frame(m, _clean_rows("Yes")), ValueError)
+    e = raises(lambda: add_market.score(m, _clean_rows("Yes"), None), ValueError)
     assert "correct_outcome='No'" in str(e)
-
-
-def test_failed_history_aborts_the_market():
-    m = {"name": "fail", "slug": "fail-market", "output": "Fail", "correct_outcome": "Yes"}
-    clean = _clean_rows("Yes")
-    clean.loc[0, "dollar_amount"] = 5000.0
-    orig = api.get_json
-
-    def get_json(url, params=None, timeout=30, retry=api.RETRY):
-        raise api.PolymarketAPIError("HTTP 500 boom")
-    api.get_json = get_json
-    try:
-        with contextlib.redirect_stdout(io.StringIO()):
-            e = raises(lambda: scrape_insiders.score_frame(m, clean), RuntimeError)
-    finally:
-        api.get_json = orig
-    assert WALLET in str(e) and "boom" in str(e)
-
-
-# ── module hygiene ───────────────────────────────────────────────────────────
-
-def test_raw_csv_schema_unchanged():
-    cols = list(polymarket_trades.format_row({"proxyWallet": "", "timestamp": 0}, {}).keys())
-    assert cols == ["user_id", "eoa_address", "side", "market_id", "market_title", "outcome", "odds", "contracts",
-                    "dollar_amount", "win_status", "timestamp", "transaction_hash"]
-    assert scrape_insiders.INSIDER_COLS[-1] == "market_title"
-
-
-def test_import_graph_has_no_cycle():
-    """Every module imports cleanly in a fresh interpreter, in either order."""
-    import subprocess
-    for order in ("polymarket_trades, scrape_insiders, export",
-                  "scrape_insiders, polymarket_trades, export"):
-        code = f"from pipeline import {order}; from pipeline import polymarket_api; print('ok')"
-        out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=120)
-        assert out.returncode == 0 and out.stdout.strip() == "ok", out.stderr
 
 
 if __name__ == "__main__":

@@ -14,21 +14,14 @@ import contextlib
 import io
 import json
 import os
-import re
 import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import fake_api  # noqa: E402
 from fake_api import FakeApi  # noqa: E402
-from backend import contract as C  # noqa: E402
 from watchlist import blobs, publish as P, sync  # noqa: E402
-
-fake_api.BLOB_NAME = re.compile("|".join(f"(?:{p})" for p in C.CONTRACT["blob_names"].values()))
-fake_api.HISTORY = re.compile(r"^(state|site:(index|closed|open)\.json)$")
-fake_api.PREFIX = re.compile(r"^[a-z0-9:._/-]{0,40}$")
 
 
 def test_a_list_is_saved_byte_for_byte():

@@ -1,8 +1,8 @@
 """
-Adding a market to the main page, as steps of an `add` run (docs/BACKEND.md): the same
-pipeline as add_market.add, cut where a Vercel call can stop and carry on.
+Adding a market to the main page, as steps of an `add` run (docs/BACKEND.md): the
+pipeline/ modules, cut where a Vercel call can stop and carry on.
 
-  add.fetch    Gamma's check and the page name; every fill, page by page into add_market.Fills (past the step's
+  add.fetch    Gamma's check, the page name and topic; every fill, page by page into add_market.Fills (past the step's
                time, or the deadline reached inside a page's fetch, the fills and the feed's place go to a scratch
                blob and the step goes out as partial; so do they when the walk ends with under CLEAN_S left); the
                positions cleaned, saved as a scratch blob; the whales listed, spawned as add.whales batches of 40.
@@ -93,6 +93,7 @@ def fetch(ctx):
     from pipeline import add_market as A
     from pipeline import polymarket_api
     from backend import site
+    from watchlist import filters
 
     cur = ctx.cursor or {}
     saved = None
@@ -120,6 +121,7 @@ def fetch(ctx):
             return _stop(ctx, cid, "failed", name, str(e))
         if there is not None:
             return _stop(ctx, cid, "added", there["name"], there["note"])
+        entry["topic"] = filters.topic(market)
         fills, walk, before = A.Fills(market), {}, 0
 
     def save():
@@ -212,8 +214,8 @@ def whales(ctx):
                 down.set()
             raise
         with lock:
+            ctx.checkpoint(cursor={"done": sorted(done | {i})}, results=[(whale_key(wallet, cutoff), totals)])
             done.add(i)
-            ctx.checkpoint(cursor={"done": sorted(done)}, results=[(whale_key(wallet, cutoff), totals)])
         ctx.units(1)
 
     errors = []

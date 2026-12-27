@@ -22,7 +22,6 @@ from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(ROOT, "data", "watchlist")
-CACHE_DIR = os.path.join(DATA_DIR, "cache")
 # WATCHLIST_DB points every module at another store (a test copy, say); WATCHLIST_JOB_DIR moves the files the
 # state's pull and push leave for each other (state_pulled.json, state_pushed.json; watchlist.state)
 DB_PATH = os.environ.get("WATCHLIST_DB") or os.path.join(DATA_DIR, "watchlist.db")
@@ -160,12 +159,6 @@ def step_sleep(seconds, what, sleep=time.sleep):
     if left is not None and left - seconds < outcomes.MIN_REQUEST_S:
         out_of_time(f"{what}: a wait of {seconds:.0f} s does not fit in the {max(0.0, left):.0f} s left")
     sleep(seconds)
-
-
-def submit(pool, fn, *args, **kwargs):
-    """pool.submit with the caller's context copied into the thread (the step's deadline, clock and objects)."""
-    import contextvars
-    return pool.submit(contextvars.copy_context().run, fn, *args, **kwargs)
 
 
 class Budget:

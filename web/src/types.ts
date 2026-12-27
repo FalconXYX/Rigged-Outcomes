@@ -8,6 +8,8 @@
 export interface MarketEvent {
   t: number;
   label: string;
+  /** Added on the page (AddedEvent): its label stands only where the market's own leave room. */
+  added?: boolean;
 }
 
 /**
@@ -26,10 +28,15 @@ export interface AddedEvent {
   created_at?: number;
 }
 
+/** A market's subject on the main page, from Polymarket's tags (watchlist/filters.py). */
+export type Topic = "world" | "politics" | "business" | "tech" | "culture";
+
 export interface MarketIndexEntry {
   name: string; // route key, e.g. "usiran"
   title: string;
   slug: string;
+  /** null when no topic fits; absent until the entry's first rebuild with topics */
+  topic?: Topic | null;
   correctOutcome: string | null;
   start: number; // first trade
   end: number; // last trade
@@ -64,14 +71,25 @@ export interface MarketIndexEntry {
   spectrum?: IndexSpectrum | null;
 }
 
+/** A bet on a home card. `odds` and `flag` are absent until the entry's first rebuild with them. */
+export interface PreviewBet {
+  t: number;
+  v: number;
+  hi: boolean;
+  /** what the bet paid, in percent, unrounded: the page's own Whale.odds × 100 */
+  odds?: number;
+  /** how many flags its account has, by the rule the Timeline uses */
+  flag?: 0 | 1 | 2;
+}
+
 /** Downsampled series for the home-page card preview (display only, never for stats). */
 export interface MarketPreview {
-  /** [t, odds %] — median per equal-width time bin over [start, end]. */
+  /** [t, odds %] — median per equal-width time bin over [start, end]; the two ends are the page's own first and last odds. */
   odds: [number, number][];
   /** [binStart, crowd USD] — crowd hourly volume summed per bin. */
   crowd: [number, number][];
   /** Biggest whale positions + every highlighted user; sorted small → big. */
-  whales: { t: number; v: number; hi: boolean }[];
+  whales: PreviewBet[];
   /** Whale capital (USD) per trader category on the Traders tab; null without insider data. */
   flagMix: Record<TraderCategory, number> | null;
 }
@@ -195,7 +213,8 @@ export interface RubricDisplay {
   bands: RubricBand[];
   questions: RubricQuestion[];
   factors: RubricFactor[];
-  /** The paragraph at the foot of the Insider score tab: the rubric file's [about], its {names} filled in. */
+  /** The rubric file's [about], its {names} filled in: `heading` titles the row at the foot of the Insider score tab, and `text`
+   *  names the two bands a flagged account starts in (startingBands). */
   about?: { heading: string; text: string };
 }
 

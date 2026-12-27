@@ -246,8 +246,9 @@ export async function listVersions({ env, params }: Ctx): Promise<Response> {
  * Take a market off the main page (backend.site's remove: its market:<name> record and its
  * site:markets/<name>.json page, then the index saved again) or drop a scratch blob, with the live parts. The
  * request that added the market is marked failed, "taken off the main page", so the site stops linking to it
- * (visitors see it as removed) and no one can send it again. The state, the index and the lists are never
- * deleted (400): a save replaces them, and a kept version restores one.
+ * (visitors see it as removed) and no one can send it again; the market leaves the catalog and its timeline's
+ * markers go, so they never show on a later market of the same page name. The state, the index and the lists are
+ * never deleted (400): a save replaces them, and a kept version restores one.
  */
 export async function deleteBlob({ env, params }: Ctx): Promise<Response> {
   const name = blobName(params[0]);
@@ -261,6 +262,8 @@ export async function deleteBlob({ env, params }: Ctx): Promise<Response> {
     ).bind(name, page, now()),
     env.DB.prepare("DELETE FROM job_blob_parts WHERE name = ?1 AND version = (SELECT version FROM job_blobs WHERE name = ?1)").bind(name),
     env.DB.prepare("DELETE FROM job_blobs WHERE name = ? RETURNING name").bind(name),
+    env.DB.prepare("DELETE FROM catalog WHERE kind = 'market' AND id = ?").bind(page),
+    env.DB.prepare("UPDATE markers SET deleted_at = ?1, deleted_by = 'owner' WHERE market = ?2 AND deleted_at IS NULL").bind(now(), page),
   ]);
   if (!gone.results.length) fail(404, "no_blob", "No such blob.");
   return noContent();

@@ -27,9 +27,16 @@ function trim(v: number) {
 /** 1,284 */
 export const fmtInt = (v: number | null | undefined) => (v == null || !isFinite(v) ? "—" : num0(v));
 
+/** "1 whale", "1,284 whales": a count with its noun. */
+export const plural = (n: number, one: string, many = `${one}s`): string => `${fmtInt(n)} ${n === 1 ? one : many}`;
+
 /** 30.9% (one decimal, like the Dash app) */
 export const fmtPct = (v: number | null | undefined, digits = 1) =>
   v == null || !isFinite(v) ? "—" : `${v.toFixed(digits)}%`;
+
+/** Odds in percent: "94%", with a tenth only above 99% and under 1% ("99.9%"). */
+export const fmtOdds = (v: number | null | undefined) =>
+  v == null || !isFinite(v) ? "—" : `${v > 99 || v < 1 ? Number(v.toFixed(1)) : Math.round(v)}%`;
 
 /** Feb 28 · 01:12 (day unpadded, like the axes: "Feb 7") */
 export const fmtDateTime = d3.utcFormat("%b %-d · %H:%M");
@@ -41,11 +48,27 @@ export const fmtDay = d3.utcFormat("%b %-d");
 export const fmtDayYY = d3.utcFormat("%b %-d ’%y");
 /** Thu, Feb 28 */
 export const fmtWeekDay = d3.utcFormat("%a, %b %-d");
+const moment = d3.utcFormat("%b %-d, %H:%M");
+/** Feb 28, 01:12 from exported seconds: a moment inside a line of figures */
+export const fmtMoment = (t: number) => moment(toDate(t));
 /** February 28, 2026 */
 export const fmtLongDate = d3.utcFormat("%B %-d, %Y");
 
 /** Feb 28 · 01:12 ET from exported seconds */
 export const fmtT = (t: number) => `${fmtDateTime(toDate(t))} ET`;
+
+/**
+ * "Jan 19 – Feb 28, 2026" (year once when both ends share it). Across years:
+ * "Sep 27, 2025 – Mar 16, 2026", or "Sep 27 ’25 – Mar 16 ’26" when `compact` (a phone).
+ */
+export function fmtSpan(start: number, end: number, { compact = false }: { compact?: boolean } = {}) {
+  const a = toDate(start);
+  const b = toDate(end);
+  if (a.getUTCFullYear() === b.getUTCFullYear()) return `${fmtDay(a)} – ${fmtDate(b)}`;
+  return compact ? `${fmtDayYY(a)} – ${fmtDayYY(b)}` : `${fmtDate(a)} – ${fmtDate(b)}`;
+}
+
+export const spanTitle = (start: number, end: number) => `First trade ${fmtT(start)} · last trade ${fmtT(end)}`;
 
 /* ── Toronto time ─────────────────────────────────────────────────────── */
 // The backend keeps every day as a Toronto calendar day (docs/BACKEND.md), and every moment the Watchlist shows

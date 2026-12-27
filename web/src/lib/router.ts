@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
+import { viewTransition } from "./motion";
 
 // Hash routing: GitHub Pages has no SPA fallback, so routes live after `#`.
 //   #/                     home
@@ -60,19 +62,75 @@ export function parseRoute(path: string): Route {
 // Forward over a pushed entry arrive as popstate.
 const ROUTE_EVENT = "rigged:routechange";
 
-function subscribe(cb: () => void) {
-  window.addEventListener("hashchange", cb);
-  window.addEventListener("popstate", cb);
-  window.addEventListener(ROUTE_EVENT, cb);
+/** What a route shows (page, market, view), without its query: a change of it cross-fades, or between a market's tabs goes through `changeTab`. */
+function pathKey(path: string) {
+  const r = parseRoute(path);
+  return r.page === "market" ? `m/${r.name}/${r.view}` : r.page === "notfound" ? `404${path.split("?")[0]}` : r.page;
+}
+
+/** How the market on screen changes tab: it is given the change to make, and makes it. */
+let changeTab: ((change: () => void) => void) | null = null;
+
+/** MarketPage's: its tabs change by views/travel.ts and not by a cross-fade. Returns the way to take it back. */
+export function onTabChange(run: (change: () => void) => void) {
+  changeTab = run;
   return () => {
-    window.removeEventListener("hashchange", cb);
-    window.removeEventListener("popstate", cb);
-    window.removeEventListener(ROUTE_EVENT, cb);
+    changeTab = null;
+  };
+}
+
+const sameMarket = (a: Route, b: Route) => a.page === "market" && b.page === "market" && a.name === b.name;
+
+// The hash every render reads: it changes only in notifyAll, so no render shows a new path outside its transition.
+let shown = typeof window === "undefined" ? "/" : currentPath();
+// The last hash acted on: Back fires popstate, then hashchange, and the second must not start another transition.
+let latest = shown;
+let transition: ViewTransition | null = null;
+const subs = new Set<() => void>();
+
+function notifyAll() {
+  shown = latest = currentPath();
+  subs.forEach((f) => f());
+}
+
+function onLocation(e: Event) {
+  const next = currentPath();
+  if (next === latest) return;
+  latest = next;
+  if (e.type === ROUTE_EVENT || pathKey(next) === pathKey(shown)) {
+    notifyAll();
+    return;
+  }
+  if (changeTab && sameMarket(parseRoute(next), parseRoute(shown))) {
+    changeTab(() => flushSync(notifyAll));
+    return;
+  }
+  const root = document.documentElement;
+  root.classList.add("ro-route");
+  const vt = viewTransition(() => flushSync(notifyAll));
+  transition = vt;
+  const settle = () => {
+    if (transition === vt) root.classList.remove("ro-route");
+  };
+  if (vt) vt.finished.then(settle, settle);
+  else settle();
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("hashchange", onLocation);
+  window.addEventListener("popstate", onLocation);
+  window.addEventListener(ROUTE_EVENT, onLocation);
+}
+
+function subscribe(cb: () => void) {
+  subs.add(cb);
+  return () => {
+    subs.delete(cb);
   };
 }
 
 export function useRoute(): Route {
-  const path = useSyncExternalStore(subscribe, currentPath, () => "/");
+  const path = useSyncExternalStore(subscribe, () => shown, () => "/");
   return parseRoute(path);
 }
 
@@ -163,8 +221,4 @@ export const href = {
 export function replaceHash(hash: string) {
   window.history.replaceState(window.history.state, "", hash.startsWith("#") ? hash : `#${hash}`);
   window.dispatchEvent(new Event(ROUTE_EVENT));
-}
-
-export function navigate(hash: string) {
-  window.location.hash = hash.replace(/^#/, "");
 }

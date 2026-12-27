@@ -1,0 +1,45 @@
+/* Watch and Add to main page: on a card's face, in its details panel and in the Add a market box. */
+
+.wl-act {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--base-size-4) var(--base-size-8);
+  min-width: 0;
+}
+
+/* the open market's Watch in its panel: a line of its own under the others */
+.wl-act.op-watch {
+  flex-basis: 100%;
+}
+
+.wl-act .ro-inline-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* "Watching", "Adding to the main page", "Taken off the main page": the state in the button's place */
+.wl-act-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--base-size-4);
+  font-size: var(--text-body-size-small);
+  font-weight: 600;
+  line-height: var(--text-body-lineHeight-small);
+  color: var(--fgColor-default);
+}
+
+.wl-act-tick {
+  color: var(--fgColor-success);
+}
+
+/* where the bot check shows if Cloudflare asks for a click (empty otherwise) */
+.ts-slot {
+  display: block;
+  flex-basis: 100%;
+  overflow: clip;
+}
+
+.ts-slot:empty {
+  display: none;
+}

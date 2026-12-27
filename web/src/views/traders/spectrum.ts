@@ -7,17 +7,17 @@
 //
 // Views this feeds (docs/WALLET_RUBRIC.md, "On the site"):
 //   Spectrum strip   layoutSpectrum(): a 0–100 axis split into bands, one dot per
-//                    whale (beeswarm), area ∝ position, fill = band colour. The
-//                    top band's dots get the surface-coloured core the
-//                    "critical" key has today (second channel beside colour).
+//                    whale (beeswarm), area ∝ position, fill = band colour.
 //   Constellation    spectrumData(): radius = 110 − score; spectrumGuide(): the
-//                    guide rings at the band cut-offs, labelled with band names.
+//                    guide rings at the band cut-offs.
 //   Treemap          bandGrouping(): top-level groups are bands.
 //   Wallet card      levelSegments(): one stacked bar per score question, its
 //                    segments coloured by where each level sits on the scale;
-//                    likeliestLevel() for the label beside it; formatFact().
-//   Stat tiles       bandGrouping() flags = bands with flagged = true.
-//   Market tab       flaggedCount(): the scored whales in flagged bands.
+//                    likeliestLevel() for the label beside it; formatFact()
+//                    (spokenFact() for screen readers).
+//   Finding          flaggedFrom(): the score a whale counts as flagged from.
+//   Explainer        countedQuestions(), and startingBands(): where one flag and
+//                    both start an account.
 
 import type {
   RubricBand,
@@ -28,12 +28,17 @@ import type {
   Trader,
   TraderSpectrum,
   TradersData,
-  IndexSpectrum,
 } from "../../types";
 import type { Group, Grouping, RingGuide } from "./groups";
 
+/** What a saved page calls the colours of its five bands, lowest first; the site draws them in --c-band-1 to -5. */
+const BAND_COLORS = ["--c-normal", "--c-notable", "--c-new", "--c-highlight", "--c-critical"];
+
 /** A band's colour as CSS: the rubric names a token, the browser resolves it. */
-export const bandColor = (b: { color: string }) => (b.color.startsWith("--") ? `var(${b.color})` : b.color);
+export function bandColor(b: { color: string }): string {
+  const step = BAND_COLORS.indexOf(b.color) + 1;
+  return `var(${step ? `--c-band-${step}` : b.color})`;
+}
 
 /** The band a score falls in (min inclusive; the top band includes the scale's max). Every view bands
  *  by score through this, so the page's own rubric decides, whatever band id was exported. */
@@ -80,14 +85,12 @@ export function spectrumData(t: TradersData & { rubric: RubricDisplay }): Trader
 
 /** The rubric's bands as the charts' groups (rows of `traders` must all be scored: see spectrumData). */
 export function bandGrouping(rubric: RubricDisplay, traders: readonly Trader[]): Grouping {
-  const top = rubric.bands[rubric.bands.length - 1]?.id;
   const flagged = isFlagged(rubric);
   const groups: Group[] = rubric.bands.map((b) => ({
     id: b.id,
     label: b.label,
     short: b.label,
     color: bandColor(b),
-    core: b.id === top,
     flagged: flagged(b),
   }));
   return {
@@ -98,19 +101,7 @@ export function bandGrouping(rubric: RubricDisplay, traders: readonly Trader[]):
   };
 }
 
-/* ── Words built from the rubric ───────────────────────────────────── */
-
-/** "A", "A or B", "A, B or C". */
-export function orList(items: readonly string[]): string {
-  if (items.length <= 1) return items[0] ?? "";
-  return `${items.slice(0, -1).join(", ")} or ${items[items.length - 1]}`;
-}
-
-/** "A", "A and B", "A, B and C". */
-export function andList(items: readonly string[]): string {
-  if (items.length <= 1) return items[0] ?? "";
-  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
-}
+/* ── What the rubric says ──────────────────────────────────────────── */
 
 const num = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
 
@@ -121,18 +112,16 @@ export function isFlagged(rubric: RubricDisplay): (b: RubricBand) => boolean {
   return (b) => (any ? b.flagged : b.id === top);
 }
 
-/** The flagged bands: labels, and the score range they cover when they are the top bands without a gap. */
-export function flaggedBands(rubric: RubricDisplay): { labels: string[]; from: number | null; to: number } {
-  const bands = rubric.bands;
-  const flagged = isFlagged(rubric);
-  const labels = bands.filter(flagged).map((b) => b.label);
-  const first = bands.findIndex(flagged);
-  const contiguous = first >= 0 && bands.slice(first).every(flagged);
-  return { labels, from: contiguous ? bands[first].min : null, to: rubric.scale[1] };
-}
+/** The score a whale counts as flagged from: where the first flagged band starts. */
+export const flaggedFrom = (rubric: RubricDisplay): number => rubric.bands.find(isFlagged(rubric))!.min;
 
-/** "Insider score 60–100" for a score range. */
-export const rangeText = (rubric: RubricDisplay, from: number, to: number) => `${rubric.name} ${num(from)}–${num(to)}`;
+/** The bands one flag and both flags start an account in: the two the rubric's [about] text names in its sentence on the
+ *  cut-offs ("… starts at Unusual, one meeting both at Suspicious"). Null when it names no such pair. */
+export function startingBands(rubric: RubricDisplay): RubricBand[] | null {
+  const said = rubric.about?.text.split(/(?<=\.)\s+/).find((sentence) => sentence.includes("cut-off")) ?? "";
+  const named = rubric.bands.filter((b) => said.includes(b.label));
+  return named.length === 2 ? named : null;
+}
 
 /** Questions that count toward the score, heaviest first (ties keep the rubric's order). */
 export function countedQuestions(rubric: RubricDisplay): RubricQuestion[] {
@@ -147,44 +136,19 @@ export function countedQuestions(rubric: RubricDisplay): RubricQuestion[] {
 
 /**
  * Rings at the scale's ends and every band cut-off; a numeric axis labels the
- * cut-offs ("Score 0", 20, 40, ...) up to the top band, whose ring the core
- * callout already names; the two callouts name the top band (at the core) and
- * the lowest band (the outer orbit) and aim at a real wallet of their band.
+ * cut-offs ("Score 0", 20, 40, ...) up to the top band, whose ring lies too
+ * near the core for a number.
  */
 export function spectrumGuide(rubric: RubricDisplay): RingGuide {
   const [lo, hi] = rubric.scale;
   const cuts = new Set<number>([lo, hi]);
   for (const b of rubric.bands) if (b.min > lo && b.min < hi) cuts.add(b.min);
-  // The guide speaks the constellation's 0–100 units; the callouts quote the rubric's own scale.
-  const rings = [...cuts].sort((a, b) => a - b).map((c) => toHundred(rubric, c));
   const top = rubric.bands[rubric.bands.length - 1];
-  const bottom = rubric.bands[0];
-  const mid = (b: RubricBand) => toHundred(rubric, (b.min + b.max) / 2);
-  const at = (score: number, deg: number): [number, number] => {
-    const r = 110 - score;
-    const th = (deg * Math.PI) / 180;
-    return [r * Math.cos(th), r * Math.sin(th)];
-  };
+  const sorted = [...cuts].sort((a, b) => a - b);
+  // The guide speaks the constellation's 0–100 units; its labels quote the rubric's own scale.
   return {
-    rings,
-    labels: [...cuts]
-      .filter((c) => c < top.min)
-      .sort((a, b) => a - b)
-      .map((c) => ({ score: toHundred(rubric, c), text: c === lo ? `Score ${num(c)}` : num(c) })),
-    core: {
-      head: at(mid(top), 45),
-      group: top.id,
-      title: top.label,
-      sub: rangeText(rubric, top.min, top.max),
-      color: bandColor(top),
-    },
-    orbit: {
-      head: at(mid(bottom), 225),
-      group: bottom.id,
-      title: bottom.label,
-      sub: rangeText(rubric, bottom.min, bottom.max),
-      color: bandColor(bottom),
-    },
+    rings: sorted.map((c) => toHundred(rubric, c)),
+    labels: sorted.filter((c) => c < top.min).map((c) => ({ score: toHundred(rubric, c), text: c === lo ? `Score ${num(c)}` : num(c) })),
   };
 }
 
@@ -321,7 +285,13 @@ export function answerOf(s: TraderSpectrum, q: RubricQuestion) {
 const int = (v: number) => Math.round(v).toLocaleString("en-US");
 
 /** A factor value as the card shows it, by the rubric's format. */
-export function formatFact(v: number | boolean | null | undefined, format: RubricFormat | string): string {
+export const formatFact = (v: number | boolean | null | undefined, format: RubricFormat | string) => factText(v, format, false);
+
+/** The same value as a screen reader should hear it: "55.6 hours" where the card shows "55.6 h". */
+export const spokenFact = (v: number | boolean | null | undefined, format: RubricFormat | string) => factText(v, format, true);
+
+function factText(v: number | boolean | null | undefined, format: RubricFormat | string, spoken: boolean): string {
+  const h = (n: string) => (spoken ? `${n} ${n === "1" ? "hour" : "hours"}` : `${n} h`);
   if (v == null || (typeof v === "number" && !Number.isFinite(v))) return "—";
   if (typeof v === "boolean" || format === "flag") return v ? "Yes" : "No";
   const neg = v < 0 ? "−" : "";
@@ -337,34 +307,15 @@ export function formatFact(v: number | boolean | null | undefined, format: Rubri
       return `${neg}${int(a)}`;
     case "hours":
       if (a < 1) return `${neg}${Math.max(1, Math.round(a * 60))} min`;
-      if (a < 48) return `${neg}${a.toFixed(a < 10 ? 1 : 0)} h`;
+      if (a < 48) return `${neg}${h(a.toFixed(a < 10 ? 1 : 0))}`;
       return `${neg}${int(a / 24)} days`;
     case "days":
-      if (a < 1 / 24) return `${neg}<1 h`;
-      if (a < 1) return `${neg}${Math.round(a * 24)} h`;
+      if (a < 1 / 24) return spoken ? `${neg}under 1 hour` : `${neg}<1 h`;
+      if (a < 1) return `${neg}${h(String(Math.round(a * 24)))}`;
       return `${neg}${int(a)} day${Math.round(a) === 1 ? "" : "s"}`;
     case "x":
       return `${neg}${a < 10 ? a.toFixed(1) : int(a)}×`;
     default:
       return `${neg}${a < 10 ? a.toFixed(2) : int(a)}`;
   }
-}
-
-/* ── Counts outside the Traders view ───────────────────────────────── */
-
-/** Whales in flagged bands on a scored page (the market tab's count); null when the page is not scored. */
-export function flaggedCount(t: TradersData | null | undefined): number | null {
-  if (!hasSpectrum(t)) return null;
-  const flagged = isFlagged(t.rubric);
-  let n = 0;
-  for (const tr of t.traders) if (tr.spectrum && Number.isFinite(tr.spectrum.score) && flagged(bandOf(t.rubric, tr.spectrum.score))) n += 1;
-  return n;
-}
-
-/** Whales in flagged bands from a market's index entry (the tab's count before the page loads). */
-export function indexFlaggedCount(s: IndexSpectrum | null | undefined): number | null {
-  if (!s || s.bands.length === 0) return null;
-  const any = s.bands.some((b) => b.flagged);
-  const top = s.bands[s.bands.length - 1].id;
-  return s.bands.reduce((n, b) => n + ((any ? b.flagged : b.id === top) ? b.count : 0), 0);
 }

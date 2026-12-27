@@ -325,8 +325,8 @@ export const LIMITS = {
   request: [5, 50],
   /** a market pasted as a link put on the watchlist: Add's limits, as the daily run adds it once it resolves */
   link_watch: [5, 50],
-  /** a pasted link looked up on Polymarket (GET /api/lookup), counted only when Gamma is asked */
-  lookup: [100, 20_000],
+  /** a pasted link looked up (GET /api/lookup): each reads up to 600 D1 rows, of the free plan's 5 million a day */
+  lookup: [100, 5_000],
 } as const;
 
 /** New markers one market's timeline takes a Toronto day, from everyone together (so no one fills it in a day). */
@@ -411,8 +411,9 @@ export async function turnstile(req: Request, env: Env, token: unknown, action: 
 
 /**
  * A marker label as stored: NFC, whitespace collapsed and trimmed, 1 to 40 code points, and plain words:
- * no control or invisible formatting characters (an emoji's zero-width joiner is fine), nothing that reads
- * as a link (http, www., <, >, or "x.ab/"). Anything else is 400 bad_label.
+ * no control or invisible formatting characters (an emoji's zero-width joiner is fine), something to see, no
+ * stacked accents or very wide signs (they run over the chart), nothing that reads as a link (http, www., <, >, or
+ * "x.ab/"). Anything else is 400 bad_label.
  */
 export function cleanLabel(raw: unknown): string {
   if (typeof raw !== "string") fail(400, "bad_request", "label must be a string.");
@@ -423,6 +424,8 @@ export function cleanLabel(raw: unknown): string {
     n > 40 ||
     /[\p{Cc}\p{Cs}\p{Co}]/u.test(s) ||
     /\p{Cf}/u.test(s.replace(/‍/g, "")) ||
+    !/[^\p{M}\p{DI}\s\u2800]/u.test(s) ||
+    /\p{M}{4}|[\uFDFD\u2E3A\u2E3B]|\p{Script=Cuneiform}/u.test(s) ||
     /http|www\.|[<>]/i.test(s) ||
     /\w\.[a-z]{2,}\//i.test(s);
   if (bad) fail(400, "bad_label", "Labels are plain words, no links, 1 to 40 characters.");

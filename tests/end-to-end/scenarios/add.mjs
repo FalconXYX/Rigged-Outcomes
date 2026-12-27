@@ -212,14 +212,14 @@ await group("main", 0, {}, 6, async (stack, browser, picks) => {
     if (p) {
       const { context, page } = await openWatchlist(browser, stack, p);
       await cardOf(page, p).locator("button.cl-card-more").click();
-      const panelBtn = page.locator("button.cl-add-btn", { hasText: "Add to main page" });
+      const panelBtn = page.locator(".wl-panel-foot .wl-act button", { hasText: "Add to main page" });
       await panelBtn.waitFor({ timeout: 15_000 });
       const before = { card: await faceOf(page, p), panel: await panelOf(page) };
       const res = await addAndWait(stack, page, p, "panel", {
         reads: { card: () => faceOf(page, p), panel: () => panelOf(page) },
         before: () => panelBtn.click(),
       });
-      const panelLink = page.locator("a.cl-add-btn", { hasText: "On the main page" });
+      const panelLink = page.locator(".wl-panel-foot .wl-act a", { hasText: "On the main page" });
       const panelLanded = await shows(panelLink, 90_000);
       const cardAdding = res.w.first("card", /^Adding to the main page$/);
       const panelAdding = res.w.first("panel", /^Adding to the main page$/);
@@ -309,7 +309,7 @@ await group("main", 0, {}, 6, async (stack, browser, picks) => {
       const at = Date.now();
       const w = watch(at, { card: () => faceOf(page, p) }, "limit", say);
       await addButton(page, p).click();
-      const alert = cardOf(page, p).locator(".wl-act-error[role=alert]");
+      const alert = cardOf(page, p).locator(".ro-inline-error[role=alert]");
       const shown = await shows(alert, 60_000);
       await sleep(20_000);
       await w.stop();
@@ -338,7 +338,7 @@ await group("botfail", 4, { "bot-fail": true }, 1, async (stack, browser, picks)
   const at = Date.now();
   const w = watch(at, { card: () => faceOf(page, p) }, "botfail", say);
   await addButton(page, p).click();
-  const alert = cardOf(page, p).locator(".wl-act-error[role=alert]");
+  const alert = cardOf(page, p).locator(".ro-inline-error[role=alert]");
   const shown = await shows(alert, 90_000);
   const text = shown ? norm(await alert.innerText()) : null;
   // the person tries again, as the message says
@@ -637,6 +637,9 @@ async function openMarket() {
   return m ? { slug: m.slug, event: m.events[0].slug, question: m.question } : null;
 }
 
+const addMarket = (page) => page.getByRole("button", { name: "Add a market", exact: true });
+const BOX = '[role=dialog][aria-label="Add a market"]';
+
 /** The home page in a fresh context, its "+ Add a market" button shown. */
 async function openHome(browser, stack) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
@@ -644,13 +647,13 @@ async function openHome(browser, stack) {
   page.errors = [];
   page.on("pageerror", (e) => page.errors.push(String(e)));
   await page.goto(`${stack.urls.site}#/`);
-  await page.locator("button.am-trigger").waitFor({ timeout: 60_000 });
+  await addMarket(page).waitFor({ timeout: 60_000 });
   return { context, page };
 }
 
 /** The box opened (when it isn't), its link field shown. */
 async function openBox(page) {
-  if (!(await page.locator(".am-pop").count())) await page.locator("button.am-trigger").click();
+  if (!(await page.locator(BOX).count())) await addMarket(page).click();
   await page.locator("#am-link").waitFor({ timeout: 20_000 });
 }
 
@@ -664,8 +667,8 @@ async function pasteLink(page, link) {
   }, link);
 }
 
-const boxText = (page) => page.locator(".am-pop").innerText({ timeout: 1500 }).then(norm, () => "(no box)");
-const actText = (page) => page.locator(".am-pop .am-act").innerText({ timeout: 1500 }).then(norm, () => "");
+const boxText = (page) => page.locator(BOX).innerText({ timeout: 1500 }).then(norm, () => "(no box)");
+const actText = (page) => page.locator(`${BOX} .am-act`).innerText({ timeout: 1500 }).then(norm, () => "");
 
 await (async () => {
   if (ONLY && !ONLY.includes("link")) return;
@@ -677,9 +680,9 @@ await (async () => {
       const onWatchlist = await (async () => {
         await page.goto(`${stack.urls.site}#/watchlist`);
         await sleep(2500);
-        const n = await page.locator("button.am-trigger").count();
+        const n = await addMarket(page).count();
         await page.goto(`${stack.urls.site}#/`);
-        await page.locator("button.am-trigger").waitFor({ timeout: 30_000 });
+        await addMarket(page).waitFor({ timeout: 30_000 });
         return n;
       })();
       await openBox(page);
@@ -694,9 +697,9 @@ await (async () => {
       // Polymarket down: the one thing to act on is trying again
       gamma.fail = true;
       await pasteLink(page, `https://polymarket.com/event/${LINK_EVENT}`);
-      const down = await shows(page.locator(".am-error"), 20_000) ? norm(await page.locator(".am-error").innerText()) : "(no error)";
+      const down = await shows(page.locator(`${BOX} .ro-inline-error[role=alert]`), 20_000) ? norm(await page.locator(`${BOX} .ro-inline-error[role=alert]`).innerText()) : "(no error)";
       gamma.fail = false;
-      await page.locator(".am-form button[type=submit]").click();
+      await page.locator("form:has(#am-link) button[type=submit]").click();
       const back = await shows(page.locator(".am-q"), 30_000) ? norm(await page.locator(".am-q").innerText()) : "(nothing)";
       report.row(
         "Polymarket not answering",
@@ -707,12 +710,12 @@ await (async () => {
 
       // a link that isn't a market's
       await page.locator("#am-link").fill("https://example.com/event/x");
-      await page.locator(".am-form button[type=submit]").click();
-      const bad = await shows(page.locator(".am-error"), 10_000) ? norm(await page.locator(".am-error").innerText()) : "(no error)";
+      await page.locator("form:has(#am-link) button[type=submit]").click();
+      const bad = await shows(page.locator(`${BOX} .ro-inline-error[role=alert]`), 10_000) ? norm(await page.locator(`${BOX} .ro-inline-error[role=alert]`).innerText()) : "(no error)";
       await page.locator("#am-link").fill(`https://polymarket.com/event/nothing-here-${Date.now()}`);
-      await page.locator(".am-form button[type=submit]").click();
+      await page.locator("form:has(#am-link) button[type=submit]").click();
       await sleep(500);
-      const unknown = await shows(page.locator(".am-error"), 20_000) ? norm(await page.locator(".am-error").innerText()) : "(no error)";
+      const unknown = await shows(page.locator(`${BOX} .ro-inline-error[role=alert]`), 20_000) ? norm(await page.locator(`${BOX} .ro-inline-error[role=alert]`).innerText()) : "(no error)";
       report.row(
         "a link that isn't a market",
         '"That isn\'t a link to a Polymarket market." for another site; "Polymarket has no market at that link." for an unknown one',
@@ -722,11 +725,11 @@ await (async () => {
 
       // an event of several markets: a list to pick from; the one on the main page links to its page
       await pasteLink(page, `https://polymarket.com/event/${LINK_MANY}`);
-      const listed = await shows(page.locator(".am-pick .am-opt").nth(1), 30_000) ? await page.locator(".am-pick .am-opt").count() : 0;
-      await page.locator(".am-pick .am-opt", { hasText: "Michael B. Jordan" }).first().click().catch(() => {});
+      const listed = await shows(page.locator("[role=listbox] [role=option]").nth(1), 30_000) ? await page.locator("[role=listbox] [role=option]").count() : 0;
+      await page.locator("[role=listbox] [role=option]", { hasText: "Michael B. Jordan" }).first().click().catch(() => {});
       const mbj = await shows(page.locator(".am-act a", { hasText: "On the main page" }), 15_000);
       const mbjHref = mbj ? await page.locator(".am-act a").first().getAttribute("href") : null;
-      await page.locator(".am-pick .am-opt").first().click();
+      await page.locator("[role=listbox] [role=option]").first().click();
       const other = await actText(page);
       report.row(
         "an event of several markets",
@@ -763,9 +766,9 @@ await (async () => {
       const tileShown = got.shown ? await shows(tile, 60_000) : false;
       report.row(
         "a pasted market added, the page left open",
-        `the market's question and "Resolved · Yes"; a double click on "+ Add to main page" sends one add; "Adding to the main page", then "On the main page →" by itself within ${WITHIN_MS / 60_000} min, and its tile on the home page behind the box; one add run, done`,
+        `the market's question and "Resolved Yes"; a double click on "+ Add to main page" sends one add; "Adding to the main page", then "On the main page →" by itself within ${WITHIN_MS / 60_000} min, and its tile on the home page behind the box; one add run, done`,
         `box "${shown.slice(0, 160)}"; ${w.seen("box")}; ${posts} POST(s); ${got.shown ? `on the main page after ${secs(t0, landedAt)} s` : `never (stopped waiting: ${got.why})`}; API ${api.request?.status} as ${api.request?.name}; ${runs.length} add run(s) ${runs.map((r) => r.state).join(",")}; tile ${tileShown ? "shown" : "missing"}; hedging: ${hedges(w).join(", ") || "none"}`,
-        /Epstein/.test(shown) && !/Pick a market/.test(shown) && /Resolved · Yes/i.test(shown) && got.shown && landedAt - t0 <= WITHIN_MS && w.first("box", /^Adding to the main page$/) !== null && posts === 1 && runs.length === 1 && runs[0].state === "done" && api.request?.status === "added" && tileShown && !hedges(w).length,
+        /Epstein/.test(shown) && !/Pick a market/.test(shown) && /Resolved Yes/i.test(shown) && got.shown && landedAt - t0 <= WITHIN_MS && w.first("box", /^Adding to the main page$/) !== null && posts === 1 && runs.length === 1 && runs[0].state === "done" && api.request?.status === "added" && tileShown && !hedges(w).length,
       );
       if (!got.shown) await report.shot(page, "link-add");
 
@@ -774,12 +777,12 @@ await (async () => {
         const ctx = await browser.newContext({ viewport: { width: 375, height: 760 }, isMobile: true, hasTouch: true });
         const phone = await ctx.newPage();
         await phone.goto(`${stack.urls.site}#/`);
-        await phone.locator("button.am-trigger").waitFor({ timeout: 60_000 });
-        const label = norm(await phone.locator("button.am-trigger").innerText());
+        await addMarket(phone).waitFor({ timeout: 60_000 });
+        const label = norm(await addMarket(phone).innerText());
         await openBox(phone);
         await pasteLink(phone, `https://polymarket.com/event/${LINK_MANY}`);
-        await shows(phone.locator(".am-pick .am-opt").nth(1), 30_000);
-        const box = await phone.locator(".am-pop").boundingBox();
+        await shows(phone.locator("[role=listbox] [role=option]").nth(1), 30_000);
+        const box = await phone.locator(BOX).boundingBox();
         const wide = await phone.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
         await report.shot(phone, "link-box-phone");
         report.row(
@@ -794,7 +797,7 @@ await (async () => {
 
       // a reload: the tile stays, and the link reads "On the main page →"
       await page.reload();
-      await page.locator("button.am-trigger").waitFor({ timeout: 30_000 });
+      await addMarket(page).waitFor({ timeout: 30_000 });
       const tileAfter = await shows(page.locator(`a.mc-link[href="#/m/${api.request?.name}"]`), 30_000);
       await openBox(page);
       await pasteLink(page, `https://polymarket.com/event/${LINK_EVENT}`);
@@ -814,8 +817,8 @@ await (async () => {
         const story = `link:${open.slug}`;
         const watchingNow = () => fetch(`${stack.urls.api}/api/watch?story=${encodeURIComponent(story)}`).then((r) => r.json(), () => ({}));
         await pasteLink(page, link);
-        const offered = await shows(page.locator(".am-act button", { hasText: "Watch this market" }), 30_000);
-        await page.locator(".am-act button", { hasText: "Watch this market" }).click().catch(() => {});
+        const offered = await shows(page.locator(".am-act button", { hasText: /^Watch$/ }), 30_000);
+        await page.locator(".am-act button", { hasText: /^Watch$/ }).click().catch(() => {});
         const on = await shows(page.locator(".am-act button", { hasText: "Stop watching" }), 30_000);
         const api1 = await watchingNow();
         await page.reload();
@@ -824,12 +827,12 @@ await (async () => {
         const kept = await shows(page.locator(".am-act button", { hasText: "Stop watching" }), 30_000);
         const keptText = await actText(page);
         await page.locator(".am-act button", { hasText: "Stop watching" }).click().catch(() => {});
-        const offAgain = await shows(page.locator(".am-act button", { hasText: "Watch this market" }), 30_000);
+        const offAgain = await shows(page.locator(".am-act button", { hasText: /^Watch$/ }), 30_000);
         const api2 = await watchingNow();
         const work = (await stack.api("GET", "/api/job/work")).body?.watched?.map((x) => x.story) ?? [];
         report.row(
           "an open market watched from its link",
-          '"Watch this market"; a click: "Watching · Stop watching", on the site\'s watchlist as link:<slug>; a reload and the link pasted again: still watching; Stop watching takes it off',
+          '"Watch"; a click: "Watching · Stop watching", on the site\'s watchlist as link:<slug>; a reload and the link pasted again: still watching; Stop watching takes it off',
           `"${open.question.slice(0, 70)}": offered ${offered}; watching after the click ${on} (API ${api1.listed}/${api1.watching}); after a reload "${keptText}"; stopped ${offAgain} (API ${api2.watching}); on the job's watchlist now: ${work.includes(story)}`,
           offered && on && api1.watching === true && kept && offAgain && api2.watching === false && !work.includes(story),
         );

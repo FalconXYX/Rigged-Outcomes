@@ -1,0 +1,300 @@
+/*
+ * Every UI duration, delay, easing and motion distance, built on Primer's --motion-* and --base-* tokens (never
+ * redefined here). lib/motion.ts reads the same tokens, so the ones JS reads hold a plain time, never calc().
+ */
+
+:root {
+  interpolate-size: allow-keywords;
+
+  --ro-duration-press: var(--motion-duration-micro);
+  --ro-duration-hover: var(--motion-duration-micro);
+  --ro-duration-open: var(--motion-duration-short);
+  --ro-duration-close: var(--motion-duration-short);
+  --ro-duration-expand: var(--motion-duration-short);
+  --ro-duration-enter: var(--motion-duration-medium);
+  --ro-duration-result: var(--motion-duration-short);
+  --ro-duration-highlight: var(--base-duration-1000);
+  --ro-duration-reorder: var(--motion-duration-medium);
+  --ro-duration-route: var(--motion-duration-short);
+  --ro-duration-glide: var(--motion-duration-medium);
+  --ro-duration-chart: var(--motion-duration-medium);
+  --ro-duration-chart-zoom: var(--motion-duration-long);
+  --ro-duration-sweep: var(--base-duration-800);
+  --ro-duration-progress: 8s;
+  --ro-duration-confirm: 1800ms;
+  --ro-duration-hint: 1500ms;
+  --ro-delay-pending: var(--base-duration-300);
+  --ro-delay-progress: var(--base-duration-200);
+  --ro-delay-point: 150ms;
+  --ro-delay-dim: var(--base-duration-100);
+  --ro-stagger: var(--base-duration-50);
+  --ro-dim-opacity: 0.45;
+  --ro-dim-series: 0.32;
+  --ro-press-scale: 0.97;
+  --ro-rise: var(--base-size-8);
+  --ro-slide: var(--base-size-4);
+}
+
+/* Movement stops; opening, closing, fade-up and results stay as short fades. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ro-duration-press: 0ms;
+    --ro-duration-open: var(--motion-duration-micro);
+    --ro-duration-close: var(--motion-duration-micro);
+    --ro-duration-expand: 0ms;
+    --ro-duration-enter: var(--motion-duration-micro);
+    --ro-duration-result: var(--motion-duration-micro);
+    --ro-duration-reorder: 0ms;
+    --ro-duration-route: var(--motion-duration-micro);
+    --ro-duration-chart: 0ms;
+    --ro-duration-chart-zoom: 0ms;
+    --ro-duration-sweep: 0ms;
+    --ro-stagger: 0ms;
+    --ro-press-scale: 1;
+    --ro-rise: 0px;
+    --ro-slide: 0px;
+  }
+}
+
+/* ── Press-in, and Primer's button timing ──────────────────────────── */
+
+/* Primary, default and danger buttons only; invisible and link buttons keep Primer's hover alone. (0,2,1) beats
+   Primer's 80 ms transition at (0,1,0) and (0,2,0). */
+button:is([data-component="Button"], [data-component="IconButton"]):is([data-variant="primary"], [data-variant="default"], [data-variant="danger"]) {
+  transition-property: color, fill, background-color, border-color, transform;
+  transition-duration: var(--ro-duration-hover), var(--ro-duration-hover), var(--ro-duration-hover), var(--ro-duration-hover), var(--ro-duration-press);
+  transition-timing-function: var(--motion-easing-hover);
+}
+
+/* Primer's :active sets `transition: none`, so the pressed rule brings its own. */
+button:is([data-component="Button"], [data-component="IconButton"]):is([data-variant="primary"], [data-variant="default"], [data-variant="danger"]):active:not([data-loading="true"], [aria-disabled="true"], :disabled, [data-inactive="true"]) {
+  transform: scale(var(--ro-press-scale));
+  transition: transform var(--ro-duration-press) var(--motion-easing-hover);
+}
+
+/* ── Effects ───────────────────────────────────────────────────────── */
+
+/* The individual translate and scale properties leave any positioning transform alone. */
+
+/* A new state from a click in this session: Watching, Copied, a found market. */
+.ro-result {
+  animation: ro-result var(--ro-duration-result) var(--motion-easing-enter) backwards;
+}
+
+@keyframes ro-result {
+  from {
+    opacity: 0;
+    scale: 0.9;
+  }
+}
+
+/* A new or changed row or card, once. */
+.ro-flash {
+  animation: ro-flash var(--ro-duration-highlight) var(--motion-easing-linear);
+}
+
+@keyframes ro-flash {
+  from {
+    background-color: var(--bgColor-accent-muted);
+  }
+}
+
+/* Primer's AnchoredOverlay keeps its own entrance; useExit holds it open through this fade. */
+.app .ro-overlay.is-closing {
+  animation: ro-lift-out var(--ro-duration-close) var(--motion-easing-exit) forwards;
+  pointer-events: none;
+}
+
+@keyframes ro-lift-out {
+  to {
+    opacity: 0;
+    translate: 0 calc(-1 * var(--ro-slide));
+  }
+}
+
+/* A pop-up (ui.css) grows from its button and shrinks back into it; docked on a phone it rises from the bottom edge. */
+.ro-popup {
+  animation: ro-popup-in var(--ro-duration-open) var(--motion-easing-enter) backwards;
+}
+
+.ro-popup.is-closing {
+  animation: ro-popup-out var(--ro-duration-close) var(--motion-easing-exit) forwards;
+  pointer-events: none;
+}
+
+@keyframes ro-popup-in {
+  from {
+    opacity: 0;
+    scale: 0.6;
+  }
+}
+
+@keyframes ro-popup-out {
+  to {
+    opacity: 0;
+    scale: 0.6;
+  }
+}
+
+@media (max-width: 767.98px) {
+  .ro-popup {
+    animation-name: ro-sheet-in;
+  }
+  .ro-popup.is-closing {
+    animation-name: ro-sheet-out;
+  }
+}
+
+@keyframes ro-sheet-in {
+  from {
+    translate: 0 100%;
+  }
+}
+
+@keyframes ro-sheet-out {
+  to {
+    translate: 0 100%;
+  }
+}
+
+/* Pinned whale, trader and score cards (their look is in base.css). */
+.ro-pop {
+  animation: ro-pop-in var(--ro-duration-open) var(--motion-easing-enter) backwards;
+}
+
+.ro-pop.is-closing {
+  animation: ro-pop-out var(--ro-duration-close) var(--motion-easing-exit) forwards;
+  pointer-events: none;
+}
+
+@keyframes ro-pop-in {
+  from {
+    opacity: 0;
+    translate: 0 var(--ro-slide);
+  }
+}
+
+@keyframes ro-pop-out {
+  to {
+    opacity: 0;
+    translate: 0 var(--ro-slide);
+  }
+}
+
+/* In-page panels open from and close to nothing; the clip margin keeps focus rings at the edge visible. */
+.ro-expand {
+  overflow: clip;
+  overflow-clip-margin: var(--base-size-4);
+  transition:
+    height var(--ro-duration-expand) var(--motion-easing-move),
+    opacity var(--ro-duration-open) var(--motion-easing-enter);
+}
+
+@starting-style {
+  .ro-expand {
+    height: 0;
+    opacity: 0;
+  }
+}
+
+.ro-expand.is-closing {
+  height: 0;
+  opacity: 0;
+  transition-duration: var(--ro-duration-expand), var(--ro-duration-close);
+  transition-timing-function: var(--motion-easing-move), var(--motion-easing-exit);
+}
+
+/* <Details className="ro-details">: the closing timing sits on the closed state, the opening timing on [open]. */
+.ro-details::details-content {
+  block-size: 0;
+  opacity: 0;
+  overflow: clip;
+  transition:
+    block-size var(--ro-duration-expand) var(--motion-easing-move),
+    opacity var(--ro-duration-close) var(--motion-easing-exit),
+    content-visibility var(--ro-duration-expand) var(--motion-easing-move) allow-discrete;
+}
+
+.ro-details[open]::details-content {
+  block-size: auto;
+  opacity: 1;
+  transition-duration: var(--ro-duration-expand), var(--ro-duration-open), var(--ro-duration-expand);
+  transition-timing-function: var(--motion-easing-move), var(--motion-easing-enter), var(--motion-easing-move);
+}
+
+/* Fade-up once, as content first arrives: style={{ "--ro-i": i }} staggers the first 6. Backwards fill, so no
+   offset lingers once it lands. */
+.ro-enter {
+  animation: ro-enter var(--ro-duration-enter) var(--motion-easing-enter) backwards;
+  animation-delay: calc(min(var(--ro-i, 0), 5) * var(--ro-stagger));
+}
+
+@keyframes ro-enter {
+  from {
+    opacity: 0;
+    translate: 0 var(--ro-rise);
+  }
+}
+
+/* The previous view while the next loads (with `inert`). */
+.ro-stale {
+  opacity: 0.5;
+  transition: opacity var(--ro-duration-hover) var(--motion-easing-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ro-result,
+  .ro-popup {
+    animation-name: ro-fade-in;
+  }
+  .ro-popup.is-closing {
+    animation-name: ro-fade-out;
+  }
+}
+
+@keyframes ro-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes ro-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+/* ── View transitions ──────────────────────────────────────────────── */
+
+/* Routes and theme switches cross-fade; lib/motion.ts skips the transition under reduced motion. A market's tabs
+   change without one: views/travel.ts moves the whales from tab to tab. */
+::view-transition-group(*),
+::view-transition-old(*),
+::view-transition-new(*) {
+  animation-duration: var(--ro-duration-route);
+  animation-timing-function: var(--motion-easing-move);
+}
+
+/* On a route change (html.ro-route) the header and the top bar hold still; a theme switch fades them too. */
+html.ro-route::view-transition-old(ro-header),
+html.ro-route::view-transition-old(ro-progress) {
+  display: none;
+}
+
+html.ro-route::view-transition-new(ro-header),
+html.ro-route::view-transition-new(ro-progress) {
+  animation: none;
+}
+
+/* A market's title glides from its card into the market page's h1. */
+::view-transition-group(ro-title),
+::view-transition-old(ro-title),
+::view-transition-new(ro-title) {
+  animation-duration: var(--ro-duration-glide);
+}
+
+/* from or to a page without that title it comes and goes with its own page */
+::view-transition-old(ro-title):only-child,
+::view-transition-new(ro-title):only-child {
+  animation-duration: var(--ro-duration-route);
+}

@@ -90,12 +90,12 @@ const READY = `SELECT j.lane AS lane, group_concat(DISTINCT j.kind) AS kinds FRO
 
 /**
  * Take a lane's turn to be woken, in one statement so two senders never both wake it: not paused, and either
- * nothing unanswered, a handler's wake-up while fewer than handler_free_wakes are unanswered (a visitor's click
- * goes out at once), or the back-off has passed. It adds one to unanswered.
+ * nothing unanswered, a handler's wake-up while fewer than handler_free_wakes are unanswered or backoff_base_s
+ * after the last one (a visitor's click goes out at once, even after a long outage), or the back-off has passed. It adds one to unanswered.
  */
 const TURN = `UPDATE lanes SET unanswered = unanswered + 1, last_wake_at = ?1
   WHERE lane = ?2 AND paused_until <= ?1
-    AND (unanswered = 0 OR (?3 = 1 AND unanswered < ?4)
+    AND (unanswered = 0 OR (?3 = 1 AND (unanswered < ?4 OR ?1 >= last_wake_at + ?5))
          OR ?1 >= last_wake_at + min(?5 * (1 << min(unanswered - 1, 20)), ?6))
   RETURNING lane`;
 
@@ -104,7 +104,7 @@ export interface WakeOpts {
   only?: readonly Lane[];
   /** Not this lane (the caller of /complete that claims again itself). */
   except?: Lane;
-  /** A visitor's action: goes out at once while fewer than handler_free_wakes are unanswered. */
+  /** A visitor's action: goes out at once while fewer than handler_free_wakes are unanswered, or backoff_base_s after the last. */
   handler?: boolean;
 }
 

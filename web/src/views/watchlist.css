@@ -1,193 +1,39 @@
 /* ── Watchlist page ────────────────────────────────────────────────────
-   Two sections, one family of cards. On top, "Open now": the latest list of
-   up to 3 open markets (watchlist/OpenNow.tsx), the page's lead, each card
-   under an indigo rule; a still placeholder while there is none. Below,
-   "Recently closed": one list of up to 3 closed markets, each card under a
-   rule in its verdict's colour. Each is a row of cards (one column on a
-   phone). A card's foot holds "Details" and its action ("Watch this market",
-   "+ Add to main page"). "Details" opens a panel of its own under the card's
-   row (under the card on a phone; watchlist/shared.tsx); one is open at a
-   time. */
+   Two sections, one family of cards: "Open now" (watchlist/OpenNow.tsx,
+   its own rules in open-now.css) and "Recently closed" (WatchlistPage.tsx).
+   Each is a row of up to 3 cards. "Details" opens a panel of its own under
+   the card's row (watchlist/shared.tsx); one is open at a time. The card
+   actions' rules are in watchlist/controls.css. */
 
 .wl-page {
-  display: grid;
-  gap: 12px;
-  padding-block: 20px 32px;
+  padding-block: var(--base-size-24) var(--base-size-32);
 }
 
-.wl-title {
-  font-size: var(--fs-h1);
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.2;
+@media (max-width: 767.98px) {
+  .wl-page {
+    padding-top: var(--base-size-16);
+  }
 }
 
-.cl-empty {
-  font-size: var(--fs-sm);
-  color: var(--text-3);
-}
-
-/* a section's name: "Open now", "Recently closed" */
+/* a section's name and its mark: "Open now", "Recently closed" */
 .wl-sec-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  font-size: var(--fs-h2);
-  font-weight: 700;
-  letter-spacing: -0.015em;
-  line-height: 1.2;
+  display: flex;
+  align-items: baseline;
+  gap: var(--base-size-8);
+  font: var(--text-title-shorthand-medium);
 }
 
 .wl-sec-icon {
   flex: none;
-  color: var(--text-3);
+  align-self: center;
 }
 
-/* "Recently closed" is the archive: a size down, in the second ink */
-.wl-closed .wl-sec-title {
-  gap: 7px;
-  font-size: var(--fs-h3);
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--text-2);
-}
-
-.wl-closed .wl-sec-icon {
-  width: 14px;
-  height: 14px;
-}
-
-/* ── Open now: header and placeholder ──────────────────────────────── */
-
-/* a hairline on top whose left end is the brand gradient, fading out */
-.wl-open {
-  /* the ghosts' empty bars: faint, a little stronger on dark */
-  --bone: color-mix(in oklab, var(--text) 6%, transparent);
-  position: relative;
-  display: grid;
-  gap: 12px;
-  min-width: 0;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:where(:not([data-theme="light"])) .wl-open {
-    --bone: color-mix(in oklab, var(--text) 9%, transparent);
-  }
-}
-
-:root[data-theme="dark"] .wl-open {
-  --bone: color-mix(in oklab, var(--text) 9%, transparent);
-}
-
-/* a hairline on top whose left end is the brand gradient, fading out */
-.wl-open::before {
-  content: "";
-  position: absolute;
-  top: -1px;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: linear-gradient(90deg, var(--brand-a), var(--brand-b) 32%, transparent 78%);
-}
-
-/* the section's mark: a still dot in the gradient */
-.wl-dot {
-  flex: none;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--brand-gradient);
-}
-
-/* the one sentence under the header: what the list is */
-.op-lede {
-  max-width: 80ch;
-  font-size: var(--fs-ui);
-  line-height: 1.55;
-  color: var(--text-2);
-  text-wrap: pretty;
-}
-
-/* No list: three ghost cards in the open cards' shape and the cards'
-   columns, dashed, empty and still. Each spans 3 rows of the grid and shares
-   them (subgrid), so the message in the middle one lines up with the
-   others' bars. */
-.wl-ghosts {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.wl-ghost {
-  grid-row: span 3;
-  display: grid;
-  grid-template-rows: subgrid;
-  min-width: 0;
-  padding: 14px 16px;
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--radius);
-}
-
-.wl-ghost-head,
-.wl-ghost-who {
-  display: grid;
-  align-content: start;
-  gap: 8px;
-  min-width: 0;
-}
-
-.wl-ghost-msg {
-  font-size: var(--fs-ui);
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--text-2);
-  text-wrap: balance;
-}
-
-/* the headline row's place: an empty inset, like the cards' */
-.wl-ghost-line {
-  display: grid;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-xs);
-}
-
-.wl-bone {
-  display: block;
-  height: 10px;
-  border-radius: 2px;
-  background: var(--bone);
-}
-
-.wl-bone[data-w="xs"] {
-  width: 26%;
-  height: 7px;
-  margin-bottom: 3px;
-}
-
-.wl-bone[data-w="s"] {
-  width: 45%;
-}
-
-.wl-bone[data-w="m"] {
-  width: 70%;
-}
-
-.wl-bone[data-w="l"] {
-  width: 88%;
-}
-
-/* ── Recently closed: title + facts left, day picker right ─────────── */
+/* ── A section's heading: its title and facts, and the day picker ──── */
 
 .wl-closed {
   display: grid;
-  gap: 14px;
+  gap: var(--base-size-16);
   min-width: 0;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
 }
 
 .cl-top {
@@ -195,7 +41,7 @@
   flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 12px 24px;
+  gap: var(--base-size-12) var(--base-size-24);
 }
 
 .cl-heading {
@@ -203,188 +49,200 @@
 }
 
 .cl-meta {
-  margin-top: 6px;
+  margin-top: var(--base-size-4);
 }
 
-/* ‹ [day ⌄] › as one joined control */
+/* day before, the day, day after */
 .cl-daypick {
-  display: inline-flex;
-  align-items: stretch;
+  display: flex;
+  align-items: center;
+  gap: var(--base-size-4);
+  min-width: 0;
 }
 
-.cl-daypick .select select {
-  border-radius: 0;
+/* while a list loads: the facts' line and the picker, as bars */
+.cl-skel-meta {
+  width: min(100%, calc(6 * var(--base-size-48)));
+  height: 1lh;
 }
 
-.cl-step {
-  display: inline-grid;
-  place-items: center;
-  width: 30px;
-  padding: 0;
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  color: var(--text-2);
-  cursor: pointer;
-  transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease);
+.cl-skel-pick {
+  width: calc(6 * var(--base-size-48));
+  height: var(--control-small-size);
 }
 
-.cl-step:first-child {
-  border-right: 0;
-  border-radius: var(--radius-xs) 0 0 var(--radius-xs);
-}
+/* From 768 px the facts stand on the title's baseline and the day picker ends its row. Where the three don't fit, the
+   facts take the row under it, as wide as they are, so there is never a third. */
+@media (min-width: 768px) {
+  .cl-top {
+    align-items: flex-start;
+  }
 
-.cl-step:last-child {
-  border-left: 0;
-  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
-}
+  .cl-heading {
+    flex: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--base-size-4) var(--base-size-16);
+  }
 
-.cl-step:hover:not(:disabled) {
-  background: var(--surface-2);
-  color: var(--text);
-}
+  .cl-meta {
+    flex: none;
+    margin-top: 0;
+  }
 
-.cl-step:disabled {
-  color: var(--border-strong);
-  cursor: default;
-}
+  .cl-skel-meta {
+    align-self: center; /* it has no baseline */
+  }
 
-.cl-step:focus-visible {
-  position: relative;
-  z-index: 1;
-  outline-offset: -2px;
+  /* as tall as the title's line, so it is centred on it */
+  .cl-daypick {
+    height: var(--control-medium-size);
+  }
 }
 
 /* ── the cards ─────────────────────────────────────────────────────── */
 
-/* Three columns, a whole list (COLS in watchlist/shared.tsx), so one card
-   never stretches across the page; a short row's empty columns are fill
-   cells in Open now, while in Recently closed its cards share the row
-   (data-cards, below). Each card spans its rows of this grid and shares them (subgrid), so
-   each part lines up across the row whatever its length: a closed card's 6
-   (verdict and close date, title, outcome, what happened, checks,
-   "Details"), an open card's 4 (title, quote, who knows first, "Details").
-   A card's panel comes right after it in the markup and spans the whole
-   row; `dense` lets the cards after it fill the row first, so the panel
-   lands under the row (under the card on a phone). */
+/* One column on a phone, two from 768, three (a whole list, COLS in
+   watchlist/shared.tsx) from 1012. Each card spans its rows of this grid and
+   shares them (subgrid), so each part lines up across the row whatever its
+   length. A card's panel comes right after it in the markup and spans the
+   whole row; `dense` lets the cards after it fill the row first, so the
+   panel lands under the row (under the card on a phone). */
 .cl-cards {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  grid-auto-flow: row dense;
-  gap: 12px;
-}
-
-/* Recently closed, a day of 1 or 2 cards: they share the row, no empty
-   columns (a phone stacks them as always) */
-.cl-cards[data-cards="1"] {
   grid-template-columns: minmax(0, 1fr);
+  grid-auto-flow: row dense;
+  gap: var(--base-size-16);
 }
 
-@media (min-width: 600px) {
+/* a day of 1 or 2 cards: they share the row, no empty columns */
+@media (min-width: 768px) {
+  .cl-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cl-cards[data-cards="1"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 1012px) {
+  .cl-cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .cl-cards[data-cards="1"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .cl-cards[data-cards="2"] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-/* A closed card's colour: its verdict's. Potential case: the site's red;
-   weaker: the amber; unlikely: a muted slate (cool grey, apart from the
-   open cards' indigo). --vc is the rule and the marks; --vc-ink the same hue
-   as text (the amber a step darker in light, lighter in dark, so its label
-   reads). An open card has none: it takes the indigo accent. */
-.wl-page {
-  --slate: #64748b;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:where(:not([data-theme="light"])) .wl-page {
-    --slate: #8d9bb0;
-  }
-}
-
-:root[data-theme="dark"] .wl-page {
-  --slate: #8d9bb0;
-}
-
+/* A closed card's colour: its verdict's. --vc is the rule and the marks,
+   --vc-ink the same hue as text. An open card has none: its rule is the
+   accent, its marks are ink. Buttons are blue on every card. */
 [data-verdict="potential case"] {
   --vc: var(--c-critical);
-  --vc-ink: var(--c-critical);
+  --vc-ink: var(--look-ink-5);
 }
 
 [data-verdict="weak"] {
   --vc: var(--c-highlight);
-  --vc-ink: color-mix(in oklab, var(--c-highlight) 76%, var(--text));
+  --vc-ink: var(--look-ink-flag);
 }
 
 [data-verdict="not a case"] {
-  --vc: var(--slate);
-  --vc-ink: var(--slate);
+  --vc: var(--brand-slate);
+  --vc-ink: var(--brand-slate);
 }
 
-/* one 3px rule on top in the card's colour; no inner boxes, one hairline
-   (above the checks) */
+/* one 2px rule on top in the card's colour; it keeps it while the border is
+   dark: under the pointer or with the focus (ui.css), and while the card's
+   panel is open */
 .cl-card {
-  grid-row: span 6;
   display: grid;
   grid-template-rows: subgrid;
-  row-gap: 10px;
+  row-gap: var(--base-size-8);
   min-width: 0;
-  padding: 16px 18px 14px;
-  border-top: 3px solid var(--vc, var(--accent));
-  border-radius: var(--radius-xs);
+}
+
+.card.cl-card {
+  border-top: var(--borderWidth-thick) solid var(--vc, var(--fgColor-accent));
   cursor: pointer;
-  transition: border-color var(--dur) var(--ease);
 }
 
-.cl-card:hover {
-  border-color: var(--border-strong);
-  border-top-color: var(--vc, var(--accent));
-}
-
-/* the open card: only its hairline a step darker (its panel is a box of its
-   own under the row, named in words, nothing joining the two) */
-.cl-card[data-open] {
-  border-color: var(--border-strong);
-  border-top-color: var(--vc, var(--accent));
+.card.cl-card[data-open] {
+  border-color: var(--borderColor-emphasis);
   cursor: default;
 }
 
-/* "POTENTIAL CASE", in the verdict's colour; across from it "CLOSED NOV 21"
-   in the label's grey */
+.card.cl-card:is(:hover, :has(:focus-visible), [data-open]) {
+  border-top-color: var(--vc, var(--fgColor-accent));
+}
+
+/* a closed card's six rows: verdict, title, outcome, what happened, checks, foot */
+.cl-card[data-verdict],
+.cl-skel {
+  grid-row: span 6;
+}
+
+/* the loading frame: neutral rule, nothing to point at */
+.card.cl-card.cl-skel {
+  border-color: var(--borderColor-default);
+  cursor: default;
+}
+
+/* "Potential case" in the verdict's colour; across from it "Closed Nov 21" */
 .cl-verdict {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 2px 12px;
+  gap: 0 var(--base-size-12);
   color: var(--vc-ink);
 }
 
+.cl-verdict > span:first-child {
+  font-weight: var(--base-text-weight-semibold);
+}
+
 .cl-closed {
-  color: var(--text-3);
+  color: var(--fgColor-muted);
   white-space: nowrap;
 }
 
+/* the question: 3 lines at most on a phone, 2 from 768 (the panel's first line and the Details button name it whole) */
 .cl-card-title {
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-  line-height: 1.3;
-  color: var(--text);
-  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  font: var(--text-title-shorthand-small);
+  color: var(--fgColor-default);
+  text-wrap: pretty;
   overflow-wrap: anywhere;
+}
+
+@media (min-width: 768px) {
+  .cl-card-title {
+    -webkit-line-clamp: 2;
+  }
 }
 
 /* "Resolved Yes · news broke 17 h before the market closed" */
 .cl-outcome {
-  margin-top: -2px;
-  font-size: var(--fs-ui);
-  font-weight: 500;
-  line-height: 1.45;
-  color: var(--text-2);
+  font-size: var(--text-body-size-medium);
+  font-weight: var(--base-text-weight-medium);
+  line-height: var(--text-body-lineHeight-medium);
+  color: var(--fgColor-muted);
   text-wrap: balance;
 }
 
 .cl-outcome b {
-  font-weight: 600;
-  color: var(--text);
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-default);
 }
 
 /* what happened: two lines at most (the panel has it whole) */
@@ -393,17 +251,16 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
-  font-size: var(--fs-ui);
+  font-size: var(--text-body-size-medium);
   line-height: 1.5;
-  color: var(--text);
+  color: var(--fgColor-default);
 }
 
-/* ── the three checks: filled yes · half partly · dashed can't tell · empty no */
+/* ── the three checks: filled yes, half partly, dashed can't tell, empty no */
 
 /* the size container the checks' layout follows */
 .cl-checks-box {
   min-width: 0;
-  margin-top: 4px;
   container-type: inline-size;
 }
 
@@ -411,371 +268,213 @@
 .cl-checks {
   display: grid;
   align-content: start;
-  gap: 3px;
+  gap: var(--base-size-4);
   margin: 0;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-  font-size: var(--fs-sm);
-  line-height: 1.4;
+  padding-top: var(--base-size-12);
+  border-top: var(--borderWidth-thin) solid var(--borderColor-muted);
+  font-size: var(--text-body-size-small);
+  line-height: var(--text-body-lineHeight-small);
 }
 
 .cl-checks > div {
   display: flex;
   justify-content: space-between;
-  gap: 0 12px;
+  gap: 0 var(--base-size-12);
 }
 
 .cl-checks dt {
-  color: var(--text-2);
+  color: var(--fgColor-muted);
 }
 
 .cl-checks dd {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--base-size-4);
   margin: 0;
-  font-weight: 600;
-  color: var(--text);
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-default);
   white-space: nowrap;
 }
 
 .cl-checks [data-state="unknown"] dd,
 .cl-checks [data-state="no"] dd {
-  font-weight: 500;
-  color: var(--text-3);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-muted);
 }
 
 /* wide card: three columns, the name over the answer */
 @container (min-width: 300px) {
   .cl-checks {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
+    gap: var(--base-size-12);
   }
 
   .cl-checks > div {
     display: grid;
     justify-content: start;
-    gap: 2px;
+    gap: var(--base-size-4);
   }
 }
 
 /* the mark: in the card's (or panel's) verdict colour when filled */
 .cl-glyph {
+  --glyph: 10px;
   flex: none;
   display: inline-block;
   box-sizing: border-box;
-  width: 10px;
-  height: 10px;
-  border: 1.5px solid var(--text-3);
+  width: var(--glyph);
+  height: var(--glyph);
+  border: 1.5px solid var(--fgColor-muted);
   border-radius: 50%;
 }
 
 [data-state="met"] .cl-glyph {
-  background: var(--vc, var(--text));
-  border-color: var(--vc, var(--text));
+  background: var(--vc, var(--fgColor-default));
+  border-color: var(--vc, var(--fgColor-default));
 }
 
+/* half filled: two hard stops, no blend */
 [data-state="part"] .cl-glyph {
-  background: linear-gradient(90deg, var(--vc, var(--text-2)) 50%, transparent 50%);
-  border-color: var(--vc, var(--text-2));
+  background: linear-gradient(90deg, var(--vc, var(--fgColor-muted)) 50%, transparent 50%);
+  border-color: var(--vc, var(--fgColor-muted));
 }
 
 [data-state="unknown"] .cl-glyph {
   border-style: dashed;
 }
 
-/* the card's foot: "Details ⌄" (or "Close ⌃") and "Polymarket ↗" on the
-   left, the card's action on the right ("+ Add to main page", "Watch this
-   market"); on top of its row, so each card's "Details" lines up across the
+/* the foot: "Details" and "Polymarket" on the left, the card's action at
+   the end; on top of its row, so each card's "Details" lines up across the
    row when one foot wraps */
 .cl-card-foot {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   align-self: start;
-  gap: 4px 16px;
+  gap: var(--base-size-4) var(--base-size-8);
   min-width: 0;
+  font-size: var(--text-body-size-small);
 }
 
-/* "Polymarket ↗" keeps beside "Details" */
+/* the invisible button's own padding would push its label off the card's text edge */
+.cl-card-foot .cl-card-more {
+  margin-inline-start: var(--base-size-negative-8);
+}
+
+/* "Polymarket" keeps beside "Details" */
 .cl-card-pm {
   margin-right: auto;
 }
 
-/* "Details ⌄": opens the card's panel; "Close ⌃" while it is open */
-.cl-card-more {
+/* ── Polymarket: a link with its external-link icon ────────────────── */
+
+a.cl-ext {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  min-height: 24px; /* the smallest target size */
-  padding: 2px 0;
-  border: 0;
-  background: none;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--text-2);
-  cursor: pointer;
-  transition: color var(--dur) var(--ease);
+  gap: var(--base-size-4);
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-medium);
 }
 
-.cl-card:not([data-open]):hover .cl-card-more,
-.cl-card-more:hover,
-.cl-card-more[aria-expanded="true"] {
-  color: var(--text);
-}
-
-.cl-chev[data-up] {
-  transform: rotate(180deg);
-}
-
-/* ── Open now: the cards ───────────────────────────────────────────── */
-
-/* the closed cards' shape under the section's indigo rule (no --vc) */
-.op-card {
-  grid-row: span 4;
-}
-
-/* the headline that put it on the list: a quote, the headline in ink after
-   an indigo rule, its source and date under it; the whole of it a link */
-.op-quote {
-  display: grid;
-  align-content: start;
-  align-self: start;
-  gap: 4px;
-  min-width: 0;
-  padding: 1px 0 1px 12px;
-  border-left: 3px solid var(--accent);
-  color: var(--text);
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-
-.op-quote-text {
-  font-size: var(--fs-body);
-  font-weight: 500;
-  line-height: 1.45;
-  color: var(--text);
-  text-wrap: pretty;
-}
-
-a.op-quote:hover .op-quote-text {
-  text-decoration: underline;
-  text-decoration-color: var(--text-3);
-  text-underline-offset: 3px;
-}
-
-.op-quote-src {
-  font-size: var(--fs-xs);
-  font-weight: 500;
-  line-height: 1.3;
-  color: var(--text-3);
-}
-
-/* a dated card with no headline: in the quote's place, at least a two-line
-   quote's height (two lines of headline, the source line, the gap and the
-   padding), a calendar tile under the indigo rule, the month over the day,
-   and beside it two lines in the quote's two styles */
-.op-date {
-  display: flex;
-  align-items: center;
-  align-self: start;
-  gap: 12px;
-  min-width: 0;
-  min-height: calc(2 * 1.45 * var(--fs-body) + 4px + 1.3 * var(--fs-xs) + 2px);
-}
-
-.op-date-tile {
-  flex: none;
-  align-self: stretch;
-  display: grid;
-  align-content: center;
-  justify-items: center;
-  gap: 4px;
-  min-width: 48px;
-  padding: 4px 6px 5px;
-  border: 1px solid var(--border-strong);
-  border-top: 3px solid var(--accent);
-  border-radius: var(--radius-xs);
-}
-
-.op-date-mon {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  line-height: 1;
-  text-transform: uppercase;
-  white-space: nowrap;
-  color: var(--accent);
-}
-
-.op-date-day {
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  color: var(--text);
-}
-
-.op-date-text {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.op-date-when {
-  font-size: var(--fs-body);
-  font-weight: 500;
-  line-height: 1.45;
-  color: var(--text);
-  text-wrap: pretty;
-}
-
-.op-date-why {
-  font-size: var(--fs-xs);
-  font-weight: 500;
-  line-height: 1.3;
-  color: var(--text-3);
-  text-wrap: pretty;
-}
-
-/* "Known first by: the President, Lutnick and a few aides" */
-.op-who {
-  font-size: var(--fs-ui);
-  line-height: 1.5;
-  color: var(--text-2);
-  text-wrap: pretty;
-}
-
-.op-who-k {
-  font-weight: 600;
-  color: var(--accent);
-}
-
-/* a row of 1 or 2 open cards: the empty columns, dashed, say why, at the
-   cards' height (an open card's 4 rows); wide screens only, narrower ones
-   show the sentence under the cards instead */
-.wl-fill {
-  grid-row: span 4;
-  display: grid;
-  align-content: center;
-  min-width: 0;
-  padding: 14px 16px;
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--radius);
-}
-
-.wl-fill p,
-.wl-few {
-  font-size: var(--fs-sm);
-  line-height: 1.5;
-  color: var(--text-3);
-  text-wrap: pretty;
-}
-
-/* "Only 2 markets qualify today." under the cards */
-.wl-few {
-  display: none;
+/* "Polymarket" when the market's address isn't https: plain text in the link's place */
+.cl-ext-plain {
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-muted);
 }
 
 /* ── Details: a panel of its own under the card's row ──────────────── */
 
 /* It spans the cards' row (see .cl-cards) as a box of its own: its own
-   border and corners, 16px of page above it, nothing joining it to the card
-   (its first line names the market instead). The story on the left; the
-   news on the right (the headlines, folded to 3); the actions under the
-   story; one hairline, above the actions. Its
-   text starts where the cards' does. It fades in (no slide, so the scroll
-   that brings it into view measures it where it lands). */
+   border and corners, the grid's gap above it, nothing joining it to the
+   card (its first line names the market instead). It expands open and
+   collapses shut (.ro-expand, motion.css); the padding sits inside, so it
+   folds to its border. The story on the left, the news on the right, the
+   actions under the story; one column under 1012. */
 .wl-panel {
   grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
-  grid-template-rows: auto auto 1fr;
-  grid-template-areas:
-    "top top"
-    "main side"
-    "foot side";
-  align-items: start;
-  gap: 16px 56px;
   min-width: 0;
-  margin-block: 4px;
-  padding: 16px 18px 22px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  animation: wl-fade var(--dur) var(--ease) both;
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  border-radius: var(--borderRadius-medium);
+  background: var(--bgColor-default);
 }
 
-@keyframes wl-fade {
-  from {
-    opacity: 0;
+.wl-panel-in {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "top"
+    "main"
+    "side"
+    "foot";
+  gap: var(--base-size-24);
+  min-width: 0;
+  padding: var(--base-size-16);
+}
+
+@media (max-width: 543.98px) {
+  .wl-panel-in {
+    padding: var(--base-size-12);
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .wl-panel {
-    animation: none;
+@media (min-width: 1012px) {
+  .wl-panel-in {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
+    grid-template-rows: auto auto 1fr;
+    grid-template-areas:
+      "top top"
+      "main side"
+      "foot side";
+    align-items: start;
+    gap: var(--base-size-16) var(--base-size-48);
   }
 }
 
-/* "DETAILS  Will Howard Lutnick leave office …?" and × */
+/* "Details  Will Howard Lutnick leave office …?" on one line, and the close button */
 .wl-panel-top {
   grid-area: top;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--base-size-16);
+  min-width: 0;
+}
+
+@media (max-width: 1011.98px) {
+  .wl-panel-top {
+    margin-bottom: var(--base-size-negative-8);
+  }
 }
 
 .wl-panel-name {
   min-width: 0;
-  padding-top: 5px;
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  line-height: 1.45;
-  color: var(--text-2);
-  text-wrap: pretty;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  font-size: var(--text-body-size-medium);
+  font-weight: var(--base-text-weight-medium);
+  line-height: var(--text-body-lineHeight-medium);
+  color: var(--fgColor-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
-/* only where focus lands when it opens, not a control: no ring (the next Tab reaches ×, which has one) */
+/* only where focus lands when it opens, not a control: no ring (the next Tab reaches the close button, which has one) */
 .wl-panel-name:focus {
   outline: none;
 }
 
-/* "DETAILS", in the card's colour (a closed card's verdict, an open card's indigo) */
+/* "Details", in a closed card's verdict colour; ink on an open card, since it can't be pressed */
 .wl-panel-k {
-  margin-right: 10px;
-  font-size: var(--fs-xs);
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--vc-ink, var(--accent));
+  margin-right: var(--base-size-8);
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--vc-ink, var(--fgColor-default));
 }
 
-/* × : close the panel, alone at the end of its first line */
-.wl-panel-x {
+.wl-panel-top .wl-panel-x {
   flex: none;
-  display: inline-grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  margin: 0 -10px 0 0;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: none;
-  color: var(--text-3);
-  cursor: pointer;
-  transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease);
-}
-
-.wl-panel-x:hover {
-  background: var(--surface-2);
-  color: var(--text);
+  margin-inline-end: var(--base-size-negative-4);
 }
 
 .wl-panel-main,
@@ -783,7 +482,7 @@ a.op-quote:hover .op-quote-text {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: 22px;
+  gap: var(--base-size-24);
   min-width: 0;
 }
 
@@ -799,41 +498,38 @@ a.op-quote:hover .op-quote-text {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: 8px;
+  gap: var(--base-size-8);
   min-width: 0;
 }
 
 /* the panel's lead: what happened, or Polymarket's own question */
 .wl-panel-lead {
   max-width: 36em;
-  font-size: 18px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-  line-height: 1.35;
-  color: var(--text);
+  font: var(--text-title-shorthand-small);
+  color: var(--fgColor-default);
   text-wrap: pretty;
   overflow-wrap: anywhere;
 }
 
 /* "Part of …": the market's group */
 .cl-event {
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  line-height: 1.4;
-  color: var(--text-3);
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-medium);
+  line-height: var(--text-body-lineHeight-small);
+  color: var(--fgColor-muted);
 }
 
 .cl-event span {
-  color: var(--text-2);
+  color: var(--fgColor-default);
 }
 
 /* why, its opening words in ink naming the verdict; why this kind is watched */
 .wl-panel-text {
   max-width: 72ch;
-  margin-top: 4px;
-  font-size: var(--fs-ui);
-  line-height: 1.6;
-  color: var(--text-2);
+  margin-top: var(--base-size-4);
+  font-size: var(--text-body-size-medium);
+  line-height: 1.5;
+  color: var(--fgColor-muted);
   text-wrap: pretty;
 }
 
@@ -842,42 +538,34 @@ a.op-quote:hover .op-quote-text {
 }
 
 .wl-panel-text b {
-  font-weight: 600;
-  color: var(--text);
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-default);
 }
 
-/* a heading in the panel: sentence case, no tracking, in ink (the controls
-   are the grey ones, with a chevron or an arrow); an open card's in its
-   indigo, as the card's "Known first by:" (a closed card's colour is in its
-   marks) */
+/* a heading in the panel: sentence case, in ink */
 .cl-h {
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--text);
-}
-
-.wl-panel:not([data-verdict]) .cl-h {
-  color: var(--accent);
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-semibold);
+  line-height: var(--text-body-lineHeight-small);
+  color: var(--fgColor-default);
 }
 
 .cl-h-aside {
-  font-weight: 500;
-  color: var(--text-3);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-muted);
 }
 
-/* the checks, a line each: mark | check | answer | what the news said, in
+/* the checks, a line each: mark, check, answer, what the news said, in
    columns (on a phone what the news said goes under them) */
 .cl-ledger {
   display: grid;
   grid-template-columns: 10px max-content max-content minmax(0, 1fr);
-  column-gap: 10px;
-  row-gap: 8px;
+  gap: var(--base-size-8);
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: var(--fs-ui);
-  line-height: 19px;
+  font-size: var(--text-body-size-medium);
+  line-height: var(--text-body-lineHeight-medium);
 }
 
 .cl-ledger li {
@@ -887,112 +575,118 @@ a.op-quote:hover .op-quote-text {
   align-items: start;
 }
 
+/* centred on the first line of its row */
 .cl-ledger .cl-glyph {
-  margin-top: 4.5px;
+  margin-top: calc((1lh - var(--glyph)) / 2);
 }
 
 .cl-ledger b {
-  font-weight: 600;
-  color: var(--text);
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-default);
 }
 
 .cl-ledger-ans {
-  padding-right: 8px;
-  font-weight: 500;
-  color: var(--text-3);
+  padding-right: var(--base-size-8);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-muted);
 }
 
 .cl-ledger-why {
   min-width: 0;
-  color: var(--text-2);
+  color: var(--fgColor-muted);
   overflow-wrap: anywhere;
 }
 
 .cl-ledger [data-state="unknown"] > b,
 .cl-ledger [data-state="no"] > b {
-  font-weight: 500;
-  color: var(--text-3);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-muted);
 }
 
-.cl-ledger [data-state="unknown"] > .cl-ledger-why,
-.cl-ledger [data-state="no"] > .cl-ledger-why {
-  color: var(--text-3);
+@media (max-width: 543.98px) {
+  .cl-ledger {
+    grid-template-columns: 10px max-content minmax(0, 1fr);
+  }
+
+  .cl-ledger-why {
+    grid-column: 2 / -1;
+  }
 }
 
 /* "On the open list from Nov 9" */
 .cl-onlist {
-  font-size: var(--fs-sm);
-  color: var(--text-3);
+  font-size: var(--text-body-size-small);
+  color: var(--fgColor-muted);
 }
 
-/* the markets counted under this one (the same news settled them); a long
-   list starts folded */
+/* the markets counted under this one (the same news settled them) */
 .wl-plain {
   display: grid;
-  gap: 4px;
+  gap: var(--base-size-4);
   margin: 0;
-  padding-left: 18px;
-  font-size: var(--fs-ui);
+  padding-left: var(--base-size-16);
+  font-size: var(--text-body-size-medium);
   line-height: 1.5;
-  color: var(--text-2);
+  color: var(--fgColor-muted);
+}
+
+.wl-panel-fold .wl-plain {
+  margin-top: var(--base-size-8);
 }
 
 /* headlines, newest last: the headline, "Source · Nov 11" under it */
 .wl-news {
   display: grid;
-  gap: 12px;
+  gap: var(--base-size-12);
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: var(--fs-ui);
-  line-height: 1.45;
+  font-size: var(--text-body-size-medium);
+  line-height: var(--text-body-lineHeight-medium);
   overflow-wrap: anywhere;
 }
 
 .wl-news li {
   display: grid;
   justify-items: start;
-  gap: 2px;
   min-width: 0;
 }
 
-.wl-news a {
-  font-weight: 500;
-  color: var(--text);
+/* a headline: ink, underlined under the pointer */
+a.ro-ink-link {
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-default);
   text-decoration: none;
 }
 
-.wl-news li[data-mark] a {
-  font-weight: 600;
+a.ro-ink-link:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--fgColor-muted);
+  text-underline-offset: 0.2em;
 }
 
-.wl-news a:hover {
-  text-decoration: underline;
-  text-decoration-color: var(--text-3);
-  text-underline-offset: 3px;
+.wl-news li[data-mark] a.ro-ink-link,
+.wl-news li[data-mark] .wl-news-plain {
+  font-weight: var(--base-text-weight-semibold);
 }
 
 /* a headline whose address isn't https: the same words, as plain text */
 .wl-news-plain {
-  font-weight: 500;
-  color: var(--text);
-}
-
-.wl-news li[data-mark] .wl-news-plain {
-  font-weight: 600;
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-default);
 }
 
 .wl-news-src {
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  line-height: 1.4;
-  color: var(--text-3);
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-medium);
+  line-height: var(--text-body-lineHeight-small);
+  color: var(--fgColor-muted);
 }
 
-/* "Show all 12 headlines ⌄" / "Show fewer ⌃" */
-.wl-news-all {
-  margin-top: 2px;
-  min-height: 24px; /* the smallest target size */
+/* "Show all 12 headlines", its label on the list's text edge */
+.wl-news + .wl-news-all {
+  justify-self: start;
+  margin-inline-start: var(--base-size-negative-8);
 }
 
 /* "Reuters · Nov 12" never splits across lines */
@@ -1000,24 +694,10 @@ a.op-quote:hover .op-quote-text {
   white-space: nowrap;
 }
 
-/* "First report" in the verdict's colour; an open card's "On the card", "Step" in indigo */
+/* "First report" in the verdict's colour; an open card's "Step" and "On the card" in ink */
 .wl-news-mark {
-  font-weight: 600;
-  color: var(--vc-ink, var(--accent));
-}
-
-/* "No report yet that it has happened (checked Nov 13)" */
-.op-checked {
-  font-size: var(--fs-sm);
-  line-height: 1.5;
-  color: var(--text-3);
-}
-
-/* "It also asks about Jan 31, Feb 28 …" */
-.op-ask-more {
-  font-size: var(--fs-sm);
-  line-height: 1.4;
-  color: var(--text-3);
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--vc-ink, var(--fgColor-default));
 }
 
 /* the actions, under the story */
@@ -1026,350 +706,76 @@ a.op-quote:hover .op-quote-text {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 20px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-  font-size: var(--fs-sm);
-  color: var(--text-3);
+  gap: var(--base-size-8) var(--base-size-16);
+  padding-top: var(--base-size-16);
+  border-top: var(--borderWidth-thin) solid var(--borderColor-muted);
+  font-size: var(--text-body-size-small);
+  color: var(--fgColor-muted);
 }
 
-/* "+ Add to main page", "Watch this
-   market · …": a quiet text button, then what happens next, no box around
-   it. A longer
-   note wraps beside its button. */
-.cl-add {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 6px;
-  color: var(--text-3);
-}
+/* ── a folded list ─────────────────────────────────────────────────── */
 
-.cl-add-btn {
-  padding-block: 4px;
-}
-
-.cl-add-btn[aria-disabled="true"],
-.cl-add-btn[aria-disabled="true"]:hover {
-  color: var(--text-3);
-  cursor: not-allowed;
-}
-
-.cl-note {
-  font-size: var(--fs-xs);
-  line-height: 1.3;
-  color: var(--text-3);
-  white-space: nowrap;
-}
-
-.cl-note-wrap {
-  flex: 1 1 14em;
-  white-space: normal;
-}
-
-/* the open card's "Watch this market": a line of its own under the others */
-.op-watch {
-  flex-basis: 100%;
-}
-
-/* where the bot check shows if Cloudflare asks for a click (empty otherwise) */
-.ts-slot {
-  flex-basis: 100%;
-}
-
-.ts-slot:empty {
-  display: none;
-}
-
-/* "Polymarket ↗": a link, level with the button beside it */
-.cl-link.cl-ext {
-  padding-block: 4px;
-  line-height: 1.3;
-  text-decoration: none;
-}
-
-.cl-ext:hover {
-  text-decoration: underline;
-  text-decoration-color: var(--text-3);
-  text-underline-offset: 3px;
-}
-
-/* "Polymarket" when the market's address isn't https: plain text in the link's place */
-.cl-ext-plain {
-  padding-block: 4px;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--text-2);
-}
-
-/* a quiet text button or link */
-.cl-link {
-  display: inline-flex;
-  align-items: center;
-  justify-self: start;
-  gap: 5px;
-  padding: 0;
-  border: 0;
-  background: none;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--text-2);
-  cursor: pointer;
-}
-
-/* a control under the pointer: ink, underlined (the headings never are) */
-.cl-link:not([aria-disabled]):hover,
-.cl-more > summary:hover {
-  color: var(--text);
-  text-decoration: underline;
-  text-decoration-color: var(--text-3);
-  text-underline-offset: 3px;
-}
-
-/* ── the actions: on the card's face and in its panel ──────────────── */
-
-/* On the card, beside "Details": "+ Add to main page", "Watch this
-   market", a text button in the card's colour (a closed card's verdict, an
-   open card's indigo); once used, the result in its place ("On the main page →",
-   "Watching · Stop watching"). */
-.wl-act {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 6px;
-  min-width: 0;
-  font-size: var(--fs-sm);
-  color: var(--text-3);
-}
-
-.wl-act-btn,
-.wl-act-stop {
-  padding-block: 2px;
-}
-
-/* the panel's buttons take the same colour */
-.wl-act-btn,
-.cl-add-btn,
-.wl-act-state,
-.cl-add-state {
-  color: var(--vc-ink, var(--accent));
-}
-
-.wl-act-state,
-.cl-add-state {
-  font-weight: 600;
-}
-
-.wl-act-btn:not([aria-disabled]):hover,
-.cl-add-btn:not([aria-disabled]):hover {
-  color: var(--vc-ink, var(--accent));
-  text-decoration-color: currentColor;
-}
-
-.wl-act-btn[aria-disabled="true"],
-.wl-act-btn[aria-disabled="true"]:hover {
-  color: var(--text-3);
-  cursor: not-allowed;
-}
-
-/* "Stop watching": a plain grey control, on the card and in the panel */
-.cl-link.wl-act-stop {
-  color: var(--text-2);
-}
-
-.cl-link.wl-act-stop:not([aria-disabled]):hover {
-  color: var(--text);
-  text-decoration-color: var(--text-3);
-}
-
-/* "Couldn't send: …" under the foot */
-.wl-act-error {
-  flex-basis: 100%;
-  white-space: normal;
-}
-
-/* ── how these were picked ─────────────────────────────────────────── */
-
-.cl-more > summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  list-style: none;
-  cursor: pointer;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--text-2);
-}
-
-.cl-more > summary::-webkit-details-marker {
-  display: none;
+.cl-chev {
+  transition: rotate var(--ro-duration-expand) var(--motion-easing-move);
 }
 
 .cl-more[open] > summary .cl-chev {
-  transform: rotate(180deg);
+  rotate: 180deg;
 }
 
-.cl-more ul {
-  margin: 6px 0 0;
-  padding-left: 18px;
-  font-size: var(--fs-sm);
-  line-height: 1.5;
-  color: var(--text-2);
+/* ── How these were picked: columns of short rows, each led by a figure or a word in ink ── */
+
+/* the tone of the rules between the sections */
+.wl-how {
+  border-top-color: var(--borderColor-muted);
 }
 
-.cl-dayinfo {
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
+.wl-how-cols {
+  display: grid;
+  gap: var(--base-size-16) var(--base-size-32);
+  padding: var(--base-size-4) 0 var(--base-size-24);
 }
 
-/* one paragraph, the container's full width */
-.cl-dayinfo p {
-  margin-top: 6px;
-  font-size: var(--fs-sm);
-  line-height: 1.5;
-  color: var(--text-3);
-}
-
-
-/* ── narrower screens ──────────────────────────────────────────────── */
-
-@media (max-width: 899px) {
-  .cl-cards,
-  .wl-ghosts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .wl-fill {
-    display: none;
-  }
-
-  .wl-few {
-    display: block;
-  }
-
-  .wl-ghost[data-pos="prev"] {
-    display: none;
-  }
-
-  /* the panel in one column: story, headlines, actions */
-  .wl-panel {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: none;
-    grid-template-areas:
-      "top"
-      "main"
-      "side"
-      "foot";
-    row-gap: 22px;
-  }
-
-  .wl-panel-top {
-    margin-bottom: -6px;
+@media (min-width: 768px) {
+  .wl-how-cols {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
-@media (max-width: 599px) {
-  .cl-cards,
-  .wl-ghosts {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.wl-how-cols h4 {
+  margin-bottom: var(--base-size-4);
+}
 
-  .wl-ghost[data-pos="next"] {
-    display: none;
-  }
+.wl-how-cols ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 
-  .cl-card-title {
-    font-size: 19px;
-  }
+.wl-how-cols li {
+  padding-block: var(--base-size-4);
+  color: var(--fgColor-muted);
+  text-wrap: pretty;
+}
 
-  .wl-panel-lead {
-    font-size: 17px;
-  }
+.wl-how-cols b {
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-default);
+}
 
-  .cl-ledger {
-    grid-template-columns: 10px max-content minmax(0, 1fr);
-  }
+/* ── phones ────────────────────────────────────────────────────────── */
 
-  .cl-ledger-why {
-    grid-column: 2 / -1;
-  }
-
-  .wl-panel {
-    padding: 12px 16px 18px;
-  }
-
+@media (max-width: 543.98px) {
+  /* the day picker takes its own line under the title, the day filling it */
   .cl-daypick {
     width: 100%;
   }
 
-  .cl-daypick .select {
+  .cl-daypick .ro-select {
     flex: 1;
   }
 
-  .cl-daypick .select select {
+  .cl-daypick .ro-select > span:not(.visually-hidden) {
     width: 100%;
   }
-}
-
-/* ── the action buttons: real buttons, on the card and in the panel ── */
-
-/* "+ Add to main page", "Watch this market", "On the main page →": an
-   outlined button in the card's colour that fills on hover; "Stop watching"
-   is the plain outlined one. */
-.wl-act,
-.cl-add {
-  align-items: center;
-}
-
-.cl-link.wl-act-btn,
-.cl-link.cl-add-btn,
-.cl-link.wl-act-stop {
-  padding: 5px 11px;
-  border: 1px solid var(--vc-ink, var(--accent));
-  border-radius: var(--radius-xs);
-  background: var(--surface);
-  color: var(--vc-ink, var(--accent));
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  line-height: 1.3;
-  text-decoration: none;
-  white-space: nowrap;
-  transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease), border-color var(--dur) var(--ease);
-}
-
-.cl-link.wl-act-btn:not([aria-disabled]):hover,
-.cl-link.cl-add-btn:not([aria-disabled]):hover {
-  background: var(--vc-ink, var(--accent));
-  color: var(--text-inverse);
-  text-decoration: none;
-}
-
-.cl-link.wl-act-stop {
-  border-color: var(--border-strong);
-  color: var(--text-2);
-}
-
-.cl-link.wl-act-stop:not([aria-disabled]):hover {
-  background: var(--surface-2);
-  border-color: var(--text-3);
-  color: var(--text);
-  text-decoration: none;
-}
-
-.cl-link.wl-act-btn[aria-disabled="true"],
-.cl-link.wl-act-btn[aria-disabled="true"]:hover,
-.cl-link.cl-add-btn[aria-disabled="true"],
-.cl-link.cl-add-btn[aria-disabled="true"]:hover {
-  border-color: var(--border-strong);
-  background: var(--surface-2);
-  color: var(--text-3);
-  cursor: not-allowed;
-}
-
-.cl-link.wl-act-btn:focus-visible,
-.cl-link.cl-add-btn:focus-visible,
-.cl-link.wl-act-stop:focus-visible {
-  outline: 2px solid var(--vc-ink, var(--accent));
-  outline-offset: 2px;
 }

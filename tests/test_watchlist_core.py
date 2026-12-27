@@ -71,7 +71,7 @@ def test_games_are_excluded_by_tag_sport_gameid_type_and_pattern():
     ex = filters.exclusion
     assert ex(market(tags=["sports", "nba"]))[0] == "game"
     assert ex(market(event={"id": "e", "title": "t", "tags": [{"slug": "esports"}]}))[0] == "game"
-    assert ex(market(), event={"title": "t", "tags": ["games"]})[0] == "game"
+    assert ex(market(q="Will Half-Life 3 be announced before 2027?"), event={"title": "t", "tags": ["games"]}) is None
     assert ex(market(event={"id": "e", "title": "t", "sport": {"sport": "cfb"}}))[0] == "game"
     assert ex(market(event={"id": "e", "title": "t", "gameId": 90117197}))[0] == "game"
     assert ex(market(sportsMarketType="spreads"))[0] == "game"
@@ -174,26 +174,20 @@ def test_paid_out_reads_a_v2_markets_own_resolution_too():
     assert filters.paid_out(market(outcomePrices='["1", "0"]', resolutionStatus="proposed")) is None
 
 
-def test_pool_keeps_long_shots_and_drops_only_decided_markets():
+def test_pool_reason():
     end = "2026-11-20T00:00:00Z"
-    r = lambda **kw: filters.pool_reason(market(**{"endDate": end, **kw}), now=NOW)  # noqa: E731
+    r = lambda **kw: filters.pool_reason(market(**{"endDate": end, **kw}), event=None, min_volume=10_000)  # noqa: E731
     assert r(outcomePrices='["0.04", "0.96"]') is None          # 4 cents before a war: kept
-    assert r(outcomePrices='["0.985", "0.015"]') is None
-    assert r(outcomePrices='["0.99", "0.01"]') == "decided"     # >= 99 cents: only arbitrage left
-    assert r(outcomePrices='["0.995", "0.005"]') == "decided"
     assert r(closed=True) == "closed"
     assert r(active=False) == "inactive"
-    assert r(volumeNum=99_999) == "volume"
-    assert r(volumeNum=100_000) is None
+    assert r(volumeNum=9_999) == "volume"
+    assert r(volumeNum=10_000) is None
     assert r(endDate=None) == "no_end_date"
-    assert r(endDate="2027-03-01T00:00:00Z") == "ends_later"
+    assert r(endDate="2028-03-01T00:00:00Z") is None             # no limit in days
     assert r(endDate="2026-11-01T00:00:00Z") is None             # past its end, still open: kept
     assert r(outcomePrices="[]") == "no_prices"
     assert r(tags=["sports"]) == "game"
     assert r(q="Bitcoin Up or Down?") == "price"
-    # the 60-day horizon is inclusive
-    assert filters.pool_reason(market(endDate=NOW + 60 * DAY), now=NOW) is None
-    assert filters.pool_reason(market(endDate=NOW + 60 * DAY + 1), now=NOW) == "ends_later"
 
 
 # ── filters: events ──────────────────────────────────────────────────────────
@@ -215,10 +209,8 @@ def test_group_by_event_keeps_first_seen_order():
 
 # ── store ────────────────────────────────────────────────────────────────────
 
-def test_store_meta_and_ai_labels_round_trip():
+def test_store_ai_labels_round_trip():
     conn = store.connect(":memory:")
-    store.set_meta(conn, "cursor", {"a": 1})
-    assert store.get_meta(conn, "cursor") == {"a": 1} and store.get_meta(conn, "nope", 5) == 5
     store.save_ai_label(conn, "1", "sha", {"type": "other", "reveal_kind": "unclear"}, "m", True, {"x": 1})
     assert store.get_ai_label(conn, "1", "sha")["type"] == "other"
 

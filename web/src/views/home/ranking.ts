@@ -1,15 +1,17 @@
-import type { MarketIndexEntry } from "../../types";
+import type { MarketIndexEntry, Topic } from "../../types";
 import type { Query } from "../../lib/router";
 
 /*
- * Home ordering and filters. Both live in the route query so a sorted or
+ * Home topics, ordering and filters. All live in the route query so a sorted or
  * filtered home is a shareable link:
+ *   #/?topic=tech         only a topic's markets
  *   #/?sort=volume        rank by a metric (absent = Newest: the latest end date first)
  *   #/?resolved=yes|no    only markets that resolved that way
  *   #/?flagged=1          only markets with at least one flagged wallet
- * The default view (Newest, no filter) writes no keys at all, keeping `#/` clean.
- * Each change is also saved in this browser ("ro-home-view"): a key the address
- * lacks comes from that saved choice, else the default; Clear forgets it.
+ * The default view (All, Newest, no filter) writes no keys at all, keeping `#/` clean.
+ * Each change of the sort or a filter is also saved in this browser ("ro-home-view"): a key
+ * the address lacks comes from that saved choice, else the default; Clear forgets it. The topic
+ * is in the address alone, so a new visit opens on All.
  */
 
 export type SortKey = "newest" | "suspicious" | "winnings" | "accounts" | "volume" | "added";
@@ -64,6 +66,24 @@ export function filterMarkets(markets: MarketIndexEntry[], f: MarketFilters): Ma
 
 /** True when neither a sort nor a filter is active (the plain home). */
 export const isDefaultView = (sort: SortKey, f: MarketFilters) => sort === DEFAULT_SORT && f.resolved === "any" && !f.flagged;
+
+/* ── Topics ──────────────────────────────────────────────────────────────── */
+
+/** In the order of the tabs. */
+export const TOPICS: { id: Topic; label: string }[] = [
+  { id: "world", label: "World" },
+  { id: "politics", label: "Politics" },
+  { id: "business", label: "Business" },
+  { id: "tech", label: "Tech" },
+  { id: "culture", label: "Culture" },
+];
+
+/** `?topic=` → a topic; absent or unknown is null: All. */
+export const parseTopic = (s: string | undefined): Topic | null => TOPICS.find((t) => t.id === s)?.id ?? null;
+
+/** A topic's markets; All (null) has every one, also those no topic fits. */
+export const inTopic = (markets: MarketIndexEntry[], topic: Topic | null): MarketIndexEntry[] =>
+  topic ? markets.filter((m) => m.topic === topic) : markets;
 
 /* ── Sort ────────────────────────────────────────────────────────────────── */
 

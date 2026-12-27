@@ -2,7 +2,7 @@
 """
 A stand-in for the Worker's job API (docs/BACKEND.md) for the backend's offline tests: the queue
 (claim, checkpoint, complete, results, news), the job endpoints the add steps call (work, done, catalog), and
-the blob endpoints (tests/fake_api.FakeApi, with the backend's blob names). Kept in memory, with the contract's
+the blob endpoints (tests/fake_api.FakeApi). Kept in memory, with the contract's
 rules: one live lease per lane, need_s, barriers (failed and cancelled count as finished, and come back as
 `missing`), the heavy rule, a background job only while no job of another kind is ready for its lane or the heavy
 slot (its checkpoint answered {"give_way": true} once one is, and its partial sent with gave_way then not counted),
@@ -15,7 +15,6 @@ backend.runtime.WorkerClient, so the tests go through the real HTTP client code.
 import copy
 import json
 import os
-import re
 import secrets
 import sys
 import tempfile
@@ -31,24 +30,7 @@ import fake_api  # noqa: E402
 from backend.contract import BACKGROUND_KINDS, CONTRACT, JOB_KINDS, LIMITS, RUN_GRAPHS  # noqa: E402
 from watchlist import sync  # noqa: E402
 
-NAMES = re.compile("|".join(f"(?:{p})" for p in CONTRACT["blob_names"].values()))
-PREFIX = re.compile(r"^[a-z0-9:./_-]{0,60}$")          # the Worker's (worker/src/blobs.ts): "site:markets/" too
 BUDGET = {"level": "ok", "add_whales_left": 800, "open_searches": 300, "open_reads": 30, "open_out": 60}
-
-
-class Blobs(fake_api.FakeApi):
-    """fake_api.FakeApi with the backend's blob names (state, site:*, market:*, scratch:*) and prefixes."""
-
-    _swap = threading.Lock()
-
-    def request(self, method, path, body=None):
-        with Blobs._swap:
-            saved = fake_api.BLOB_NAME, fake_api.PREFIX
-            fake_api.BLOB_NAME, fake_api.PREFIX = NAMES, PREFIX
-            try:
-                return super().request(method, path, body)
-            finally:
-                fake_api.BLOB_NAME, fake_api.PREFIX = saved
 
 
 class FakeWorker:
@@ -56,7 +38,7 @@ class FakeWorker:
         self.offset = 0 if now is None else int(now - time.time())
         self.runs, self.jobs, self.results, self.news = {}, {}, {}, {}
         self.budget = dict(BUDGET)
-        self.blobs = Blobs()
+        self.blobs = fake_api.FakeApi()
         self.requests, self.done, self.catalog, self.calls = [], [], [], []
         self.claims, self.completes, self.checkpoints = [], [], []
         self.results_page = 500
@@ -104,8 +86,12 @@ class FakeWorker:
             and self.runs[f["run_id"]]["state"] in ("queued", "running") and not self._blocking(f)
             and (f["lane"] == j["lane"] or (j["heavy"] and f["heavy"])) for f in self.jobs.values())
 
-    def claim(self, lane, left_s):
+    def claim(self, lane, left_s, token=None):
         now = self.now()
+        held = next((j for j in self.jobs.values() if token and j["lease_token"] == token and j["state"] == "leased"),
+                    None)
+        if held:                                 # the same ask sent again (its answer was lost)
+            return self._claimed(held, now)
         live = [j for j in self.jobs.values() if j["state"] == "leased" and j["lease_until"] > now]
         if any(j["lane"] == lane for j in live):
             return None
@@ -117,11 +103,15 @@ class FakeWorker:
             return None
         j = min(ready, key=lambda x: (CONTRACT["run_priority"][self.runs[x["run_id"]]["kind"]], x["run_after"],
                                       x["seq"]))
-        j.update(state="leased", lease_token=secrets.token_hex(16),
+        j.update(state="leased", lease_token=token or secrets.token_hex(16),
                  lease_until=now + left_s + CONTRACT["step"]["lease_slack_s"])
         run = self.runs[j["run_id"]]
         if run["state"] == "queued":
             run["state"] = "running"
+        return self._claimed(j, now)
+
+    def _claimed(self, j, now):
+        run = self.runs[j["run_id"]]
         missing = [{"kind": d["kind"], "part": d["part"], "state": d["state"], "error": d["error"]}
                    for d in self.jobs.values() if d["run_id"] == j["run_id"] and d["kind"] in j["after"]
                    and d["state"] in ("failed", "cancelled")]
@@ -187,8 +177,12 @@ class FakeWorker:
             assert body.get("reason") in CONTRACT["later_reasons"], body.get("reason")
             # a step waiting for its model (reason "waiting"): no sooner than waiting_min_s, its own cap (waiting_max)
             waiting = body["reason"] == "waiting"
+            # an outage: each wait at least doubles, up to an hour (worker/src/queue.ts OUTAGES)
+            outage = body["reason"] in ("polymarket_down", "news_limited", "model_busy")
+            floor = (r["waiting_min_s"] if waiting
+                     else min(r["polymarket_down_s"] * 2 ** j["laters"], 3600) if outage else 0)
             j.update(state="queued", laters=j["laters"] + 1,
-                     run_after=min(max(int(body["run_after"]), now + (r["waiting_min_s"] if waiting else 0)),
+                     run_after=min(max(int(body["run_after"]), now + floor),
                                    now + 2 * 86400))
             cap = r["waiting_max"] if waiting else r["laters_max"]
             if j["laters"] > cap:
@@ -218,7 +212,7 @@ class FakeWorker:
             if url.path == "/api/job/claim":
                 assert len(json.dumps(body)) <= LIMITS["claim_body_bytes"]
                 self.claims.append(copy.deepcopy(body))
-                return self.claim(body["lane"], body["left_s"])
+                return self.claim(body["lane"], body["left_s"], body.get("token"))
             if url.path == "/api/job/checkpoint":
                 return self.checkpoint(body)
             if url.path == "/api/job/complete":
@@ -324,7 +318,8 @@ def serve(worker, lane, late_s=0, environ=None, handlers=None, tmp_root=None):
             _drop_handlers()
 
 
-SCRATCH = os.environ.get("RO_TEST_TMP") or os.path.join(tempfile.gettempdir(), "ro-backend-tests")
+_TMP = tempfile.TemporaryDirectory(prefix="ro-backend-")     # each test process its own: several files run at once
+SCRATCH = os.environ.get("RO_TEST_TMP") or _TMP.name
 
 
 # ── the fake's own checks ────────────────────────────────────────────────────
@@ -412,8 +407,8 @@ def _reading(clock):
 
 def test_a_waiting_later_has_its_own_floor_and_cap():
     """A step waiting for its model to be free (watchlist/steps.py Gate, reason "waiting") comes back no sooner than
-    waiting_min_s and fails only past waiting_max; any other later still fails past laters_max (worker/src/queue.ts
-    complete)."""
+    waiting_min_s and fails only past waiting_max; any other later still fails past laters_max, an outage's waits
+    growing from 2 minutes to an hour (worker/src/queue.ts complete)."""
     r = CONTRACT["retry"]
     assert (r["waiting_min_s"], r["waiting_max"], r["laters_max"]) == (60, 150, 12)
     clock = [1_796_100_000]
@@ -431,15 +426,22 @@ def test_a_waiting_later_has_its_own_floor_and_cap():
     assert read["state"] == "failed" and read["error"] == "waited 150 times: waiting", read
 
     w, busy, later = _reading(clock)
+    start = clock[0]
     later("model_busy", 10)
-    assert busy["run_after"] == clock[0] + 10                          # no floor for any other reason
+    assert busy["run_after"] == clock[0] + 120                         # an outage's first wait
     for n in range(2, r["laters_max"] + 1):
         clock[0] = busy["run_after"]
         later("model_busy", -5)                                        # a time gone by: now
-        assert busy["state"] == "queued" and busy["laters"] == n and busy["run_after"] == clock[0], n
+        assert busy["state"] == "queued" and busy["laters"] == n, n
+        assert busy["run_after"] == clock[0] + min(120 * 2 ** (n - 1), 3600), n
+    assert busy["run_after"] - start > 7 * 3600                        # the 12 waits outlast an outage of 7 hours
     clock[0] = busy["run_after"]
     later("model_busy", 600)                                           # the 13th
     assert busy["state"] == "failed" and busy["error"] == "waited 12 times: model_busy", busy
+
+    w, moved, later = _reading(clock)
+    later("state_moved", 10)
+    assert moved["run_after"] == clock[0] + 10                         # no floor for any other reason
 
     w, far, later = _reading(clock)
     later("waiting", 3 * 86400)

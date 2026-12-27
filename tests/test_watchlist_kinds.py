@@ -932,6 +932,11 @@ def test_a_streamer_finishing_a_game_is_not_a_finished_work():
         assert (_filed(t).kind, _filed(t).place) == ("finished_content", "dated"), t
 
 
+def test_a_childs_custody_is_no_arrest():
+    assert _filed("Will Elon Musk get full custody of the St. Clair child?").kind != "charge_or_arrest"
+    assert _filed("Will Maduro be in US custody by December 31?").kind == "charge_or_arrest"
+
+
 def test_kind_ranks():
     # the user's insider-prone kinds first, whatever their group (a court ruling or a charge is group 2); crypto last
     assert K.CORE_KINDS <= set(K.KINDS) and K.CRYPTO_KINDS <= set(K.KINDS) and not K.CORE_KINDS & K.CRYPTO_KINDS

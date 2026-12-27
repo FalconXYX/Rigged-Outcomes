@@ -84,6 +84,8 @@ const PRUNE_WATCH_YEAR = "prune watch year";
 /** A pasted market's watch (test/gamma.mjs's open market prune-open-m), which --prune finds 400 days old and still on. */
 const PRUNE_LINK_WATCH = "link:prune-open-m";
 const PRUNE_LIVE_VERSION = "0".repeat(31) + "1";
+/** A run's scratch file, which --prune finds 4 days old like every other file, and gone after it. */
+const PRUNE_SCRATCH = `scratch:${"0".repeat(16)}:fills`;
 const PRUNE_ORPHAN = "0".repeat(31) + "2";
 const CID_PREFIX = crypto.randomUUID().replace(/-/g, "");
 /** A condition id unique to this run. */
@@ -438,11 +440,11 @@ async function suite() {
     check("add: job/work lists it at once, with no page name (the job makes one from the slug)", work.body?.requests?.some((x) => x.condition_id === c1 && x.status === "approved" && x.name === null), work.body?.requests);
     expect("add: there is no approve or decline step", await call("POST", `/api/admin/requests/${c1}`, { auth: JOB, body: { action: "approve", name: "page-name" } }), 404, "not_found");
 
-    const fail = await call("POST", "/api/job/done", { auth: JOB, body: { requests: [{ condition_id: c1, status: "failed", name: "old-page-name", note: "too many trades to add automatically" }] } });
+    const fail = await call("POST", "/api/job/done", { auth: JOB, body: { requests: [{ condition_id: c1, status: "failed", name: "old-page-name", note: "stopped part way" }] } });
     expect("add: the job reports a failure (204)", fail, 204);
     const pub = await call("GET", `/api/request?cid=${c1}`);
     check("add: failed is recorded", pub.body?.request?.status === "failed" && pub.body.request.done_at > 0, pub.body);
-    check("add: ...with its reason", (await call("GET", "/api/job/status", { auth: JOB })).body?.requests?.find((x) => x.condition_id === c1)?.note === "too many trades to add automatically");
+    check("add: ...with its reason", (await call("GET", "/api/job/status", { auth: JOB })).body?.requests?.find((x) => x.condition_id === c1)?.note === "stopped part way");
     const before = await call("GET", "/api/job/work", { auth: JOB });
     check("add: a failed one is not handed to the job again", !before.body?.requests?.some((x) => x.condition_id === c1));
     const retry = await call("POST", "/api/request", { visitor: "retry", body: { condition_id: c1, token: TOKEN } });
@@ -452,6 +454,7 @@ async function suite() {
     const usedRetry = await call("GET", "/api/request?cid=" + c1);
     check("add: ...and it reads as on its way", usedRetry.body?.request?.status === "approved", usedRetry.body);
     await call("POST", "/api/job/done", { auth: JOB, body: { requests: [{ condition_id: c1, status: "failed", name: null, note: "too many trades to add automatically" }] } });
+    expect("add: one with too many trades is never read again (409 add_failed)", await call("POST", "/api/request", { visitor: "retry", body: { condition_id: c1, token: TOKEN } }), 409, "add_failed");
 
     const c3 = CLOSED[3].condition_id;
     const name = `page-${RUN}`;
@@ -633,6 +636,10 @@ async function links() {
     expect(`links: "${bad}" is 400 bad_link`, await look(bad), 400, "bad_link");
   }
   expect("links: no link at all is 400 bad_link", await at("/api/lookup"), 400, "bad_link");
+  const from = (origin) => look(ev(`${P}-one`), { headers: { "sec-fetch-site": "cross-site", ...(origin ? { origin } : {}) } });
+  expect("links: another site's image is 403 bad_origin", await from(), 403, "bad_origin");
+  expect("links: another site's script is 403 bad_origin", await from("https://evil.example"), 403, "bad_origin");
+  expect("links: the site's own page may ask", await from(ALLOWED), 200);
   expect("links: an event Polymarket doesn't have is 404 unknown_link", await look(ev(`${P}-nothing`)), 404, "unknown_link");
 
   // one market that closed with a winner (a v2 market's own record): Add
@@ -717,12 +724,14 @@ async function links() {
   await gammaFail(false);
   check("links: Polymarket back: the lookup answers", (await look(ev(`${P}-open`))).body?.markets?.[0]?.state === "open");
 
-  // 100 lookups a day per visitor, counted only when Polymarket is asked
+  // 100 lookups a day per visitor
   let n = 0;
   for (let i = 0; i < 100; i++) if ((await look(ev(`${P}-q${i}-nothing`), { visitor: "lq" })).status === 404) n++;
   check("links: 100 lookups fit", n === 100, n);
-  check("links: one asked within a minute spends none", (await look(ev(`${P}-q0-nothing`), { visitor: "lq" })).status === 404);
+  expect("links: ...and a link asked a moment ago counts too", await look(ev(`${P}-q99-nothing`), { visitor: "lq" }), 429, "limit");
   expect("links: the 101st is 429 limit", await look(ev(`${P}-q100-nothing`), { visitor: "lq" }), 429, "limit");
+  expect("links: ...and a watch of a made-up link", await at("/api/watch", { method: "POST", visitor: "lq", body: { story: `link:${P}-q101-nothing`, token: TOKEN } }), 429, "limit");
+  expect("links: ...and an add of one", await at("/api/request", { method: "POST", visitor: "lq", body: { condition_id: cidOf(`${P}-q102-nothing`), market: `${P}-q102-nothing`, token: TOKEN } }), 429, "limit");
 }
 
 // ---------- the queue, the cron and the wake-ups (docs/BACKEND.md) ----------
@@ -730,7 +739,7 @@ async function links() {
 const iso = (s) => Date.parse(s) / 1000;
 const setClock = async (t) => (await call("POST", "/api/dev/clock", { auth: JOB, body: { now: t } })).body?.now;
 const tick = async () => (await call("POST", "/api/dev/tick", { auth: JOB })).body;
-const claim = (lane, left = 270) => call("POST", "/api/job/claim", { auth: JOB, body: { lane, left_s: left, call: "0123456789abcdef", spent: { cpu_ms: 5, wall_ms: 50 } } });
+const claim = (lane, left = 270) => call("POST", "/api/job/claim", { auth: JOB, body: { lane, left_s: left, spent: { cpu_ms: 5, wall_ms: 50 } } });
 const complete = (job, outcome, extra = {}) =>
   call("POST", "/api/job/complete", { auth: JOB, body: { job_id: job?.id, lease_token: job?.lease_token, outcome, usage: { cpu_ms: 100, wall_ms: 1000, units: 1 }, ...extra } });
 const runOf = async (id) => (await call("GET", `/api/job/run?id=${encodeURIComponent(id)}`, { auth: JOB })).body;
@@ -756,8 +765,14 @@ async function queue() {
   const adds = await wakesFor("add");
   check("wake: a visitor's adds wake the add lane at once, then back off", adds.length >= 2 && adds.length <= 3, adds.length);
   check("wake: signed v1,<ts>,<lane>,<nonce>,<sig> with WAKE_SECRET", signed(adds[0], "add"), adds[0]);
+  check("wake: with WAKE_GATE as x-ro-gate, which Vercel's firewall asks for", adds[0]?.gate === "test-wake-gate", adds[0]);
   check("wake: a POST to /api/step with the Worker's user agent and no body", adds[0]?.method === "POST" && adds[0].path === "/api/step" && adds[0].agent === "rigged-outcomes-api" && adds[0].body === "", adds[0]);
   check("lanes: the add lane's wake-ups are unanswered", (await backend())?.lanes?.find((l) => l.lane === "add")?.unanswered >= 2);
+
+  // over a minute after the last one a click wakes it again, however many are unanswered
+  await setClock((await backend())?.now + 90);
+  await call("POST", "/api/request", { visitor: "wk", headers: { "x-test-day": `${DAY_KEY}-wk` }, body: { condition_id: CLOSED[63].condition_id, token: TOKEN } });
+  check("wake: a click over a minute later wakes it again", (await wokeAtLeast("add", adds.length + 1)).length === adds.length + 1);
 
   // 03:59 Toronto (08:59 UTC in winter): no daily run yet; the day before, which no tick made a run for, is missed
   await setClock(iso("2026-12-01T08:59:00Z"));
@@ -788,8 +803,11 @@ async function queue() {
   check("claim: ...and wakes its lane once, for a fresh call with the time", (await wokeAtLeast("main", mainWakes + 2)).length === mainWakes + 1);
   expect("claim: a call's last report (left_s 0) gets nothing (204)", await claim("main", 0), 204);
   expect("claim: left_s below 0 is 400", await claim("main", -1), 400, "bad_request");
-  let c = await claim("main");
+  const ask = () => call("POST", "/api/job/claim", { auth: JOB, body: { lane: "main", left_s: 270, token: hex(32, "c") } });
+  let c = await ask();
   const begin = c.body?.job;
+  const lost = await ask();
+  check("claim: the same ask again (its answer was lost) gets the job it holds", begin?.lease_token === hex(32, "c") && lost.status === 200 && lost.body?.job?.id === begin.id && lost.body.job.lease_until === begin.lease_until, lost);
   check(
     "claim: daily.begin first, under a lease",
     c.status === 200 && begin?.kind === "daily.begin" && begin.id === "daily:2026-12-01|daily.begin|0" && begin.run_kind === "daily" && begin.run_slot === "2026-12-01" && /^[0-9a-f]{32}$/.test(begin.lease_token) && begin.attempt === 0 && Array.isArray(begin.missing),
@@ -806,6 +824,10 @@ async function queue() {
   const cp = (job, body) => call("POST", "/api/job/checkpoint", { auth: JOB, body: { job_id: job?.id, lease_token: job?.lease_token, ...body } });
   const search = `smoke q ${RUN}|7d`; // (test/run.mjs's --prune phase back-dates a search named "smoke q ...")
   expect("checkpoint: results, a search and the cursor (204)", await cp(begin, { cursor: { done: 1 }, results: [{ key: "daily:work", value: { watched: 2 } }], news: [{ key: search, body: [{ title: "Acme agrees deal" }] }] }), 204);
+  await cp(begin, { results: Array.from({ length: 501 }, (_, i) => ({ key: `many:${String(i).padStart(3, "0")}`, value: i })) });
+  const many = (after) => call("GET", `/api/job/results?run=daily:2026-12-01&prefix=many:${after}`, { auth: JOB });
+  const [many1, many2] = [(await many("")).body, (await many("&after=many:499")).body];
+  check("results: 500 a page, then the rest", many1?.results?.length === 500 && many1.next === "many:499" && many2?.results?.length === 1 && many2.results[0].value === 500 && many2.next === null, [many1?.results?.length, many1?.next, many2]);
   expect("checkpoint: another token is 409 lost", await cp({ ...begin, lease_token: hex(32, "0") }, { results: [] }), 409, "lost");
   expect("checkpoint: a value over 200 KB is 413", await cp(begin, { results: [{ key: "big", value: "x".repeat(205_000) }] }), 413, "too_large");
   expect("checkpoint: a search that isn't a list is 400", await cp(begin, { news: [{ key: "k", body: "x" }] }), 400, "bad_request");
@@ -1015,6 +1037,7 @@ async function queue() {
     expect("background: ...and the scoring is not claimed (204)", await claim("add"), 204);
     const hw = (await claim("main")).body?.job;
     check("background: the main lane claims that heavy job", hw?.kind === "open.walk" && hw.run_id === gRun, hw);
+    expect("heavy: one heavy job at a time, whatever its lane (204)", await claim("add"), 204);
     await complete(hw, "done");
     const bg3 = (await claim("add")).body?.job;
     await complete(bg3, "partial", { cursor: { phase: "score" }, gave_way: true });
@@ -1023,6 +1046,43 @@ async function queue() {
     await complete(bg4, "done");
     check("background: then the scoring ends, and its run with it", (await runOf(sRun))?.run?.state === "done", (await runOf(sRun))?.run);
     t += 61;
+  }
+
+  // a watched market whose add stopped part way (here its step died three times) is added again when the next daily
+  // run sends it, for 3 days
+  {
+    const p = { ...CLOSED[66], condition_id: cid(0xabc002), slug: `again-${RUN}` };
+    const send = async () => (await call("POST", "/api/job/requests", { auth: JOB, body: { requests: [p] } })).body?.requests?.[0];
+    const stops = () => call("POST", "/api/job/done", { auth: JOB, body: { requests: [{ condition_id: p.condition_id, status: "failed", name: null, note: "stopped part way while adding it" }] } });
+    const first = await send();
+    // Polymarket down: each wait at least doubles, so one the step asks to end at once is 2 minutes, then 4
+    const down = async () => complete((await claim("add")).body?.job, "later", { reason: "polymarket_down", run_after: t });
+    const later = async (s) => setClock((t += s));
+    await down();
+    await later(125);
+    check("later: an outage's first wait is 2 minutes", (await down()).body?.state === "queued");
+    await later(125);
+    expect("later: ...its second longer (204)", await claim("add"), 204);
+    await later(125);
+    let deaths = 0;
+    for (let i = 0; i < 3; i++) {
+      const j = (await claim("add")).body?.job;
+      if (j?.kind === "add.fetch" && j.run_id === first?.run_id && j.attempt === i) deaths++;
+      await later(400);
+      await tick();
+      await later(200); // past the retry's back-off
+    }
+    check("watchdog: a job whose step dies three times has failed", deaths === 3 && (await runOf(first?.run_id))?.jobs?.find((j) => j.kind === "add.fetch")?.state === "failed", [deaths, await runOf(first?.run_id)]);
+    await stops();
+    await complete((await claim("add")).body?.job, "done");
+    await later(60);
+    const second = await send();
+    check("watched: one that stopped part way is approved again, with a run of its own", second?.status === "approved" && second.note === null && second.run_id !== first?.run_id && second.requested_at === first?.requested_at && (await runOf(second.run_id))?.jobs?.length === 2, second);
+    await stops();
+    await complete((await claim("add")).body?.job, "done", { stop_run: true });
+    await setClock(t + 3 * 86_400);
+    check("watched: ...but not over 3 days after it was first sent", (await send())?.status === "failed");
+    await setClock(t);
   }
 
   // a watched market sent to the main page gets its own add run; one too large reports itself and stops its run
@@ -1034,7 +1094,7 @@ async function queue() {
   const wf = (await claim("add")).body?.job;
   check("claim: the watched market's add.fetch", wf?.run_id === wr?.run_id && wf.kind === "add.fetch", wf);
   await call("POST", "/api/job/done", { auth: JOB, body: { requests: [{ condition_id: wp.condition_id, status: "failed", name: null, note: "too large to add" }] } });
-  const st = await complete(wf, "done", { stop_run: true, usage: { cpu_ms: 12_000_000, wall_ms: 1000, units: 0 } });
+  const st = await complete(wf, "done", { stop_run: true, usage: { cpu_ms: 12_000_000, wall_ms: 50_000_000, units: 0 } });
   const wrun = await runOf(wr?.run_id);
   check("stop_run: the run is cancelled, with its export", st.body?.state === "done" && wrun?.run?.state === "cancelled" && wrun.jobs.find((j) => j.kind === "add.export")?.state === "cancelled", wrun);
 
@@ -1047,6 +1107,7 @@ async function queue() {
   r = await tick();
   const bud = (await backend())?.budget;
   check("budget: a heavy day is stop", bud?.level === "stop" && bud.cpu_ms_today >= 1_200_000 && bud.cpu_ms_30d >= 15_000_000 && bud.invocations_30d > 0, bud);
+  check("budget: a step's memory time counts too, its seconds on the 2 GB instance", bud?.gb_ms_today >= 100_000_000, bud);
   check("budget: at stop nothing is woken", r?.woke?.length === 0, r);
   expect("budget: at stop nothing is claimed (204)", await claim("main"), 204);
   await setClock(iso("2026-12-03T09:00:00Z"));
@@ -1137,8 +1198,9 @@ async function queue() {
   check("low: the budget is low the next day", (await backend())?.budget?.level === "low" && r?.created?.includes("daily:2027-03-16"), [(await backend())?.budget, r]);
   await claim("add", 0); // a call's last report: no back-off, so a wake-up goes out at once
   const lowWakes = (await wakesFor("add")).length;
-  const bRun = await lowAdd(CLOSED[62], "lw2");
-  check("low: a visitor's add, waiting for the budget, wakes the add lane for the scoring", (await wokeAtLeast("add", lowWakes + 1)).length === lowWakes + 1);
+  expect("low: a visitor's new add is turned away (429 busy), not left to fail", await call("POST", "/api/request", { visitor: "lw2", headers: lowDay, body: { condition_id: CLOSED[62].condition_id, token: TOKEN } }), 429, "busy");
+  const bRun = (await call("POST", "/api/job/requests", { auth: JOB, body: { requests: [CLOSED[62]] } })).body?.requests?.[0]?.run_id;
+  check("low: a watched market's add, waiting for the budget, wakes the add lane for the scoring", (await wokeAtLeast("add", lowWakes + 1)).length === lowWakes + 1);
   await notHeld("an add of a kind the budget blocks (add.fetch at low)", "done");
   check("low: ...the scoring ends while the add waits", (await runOf(sRun2))?.run?.state === "done" && (await runOf(bRun))?.jobs?.find((j) => j.kind === "add.fetch")?.state === "queued", [await runOf(sRun2), await runOf(bRun)]);
   const lowRun = Object.fromEntries(((await runOf("daily:2027-03-16"))?.jobs ?? []).map((j) => [j.kind, j]));
@@ -1161,6 +1223,10 @@ async function queue() {
   }
   check("low: open.out is claimed (the current cards re-checked)", lowOut?.kind === "open.out" && lowOut.missing?.some((x) => x.kind === "open.read" && x.error === "budget"), lowOut);
 
+  // a month on, so the adds the checks after this one make are taken again
+  await setClock(iso("2027-04-25T05:00:00Z"));
+  await tick();
+  check("low: a month on it is ok again", (await backend())?.budget?.level === "ok");
   expect("dev: the clock put back", await call("POST", "/api/dev/clock", { auth: JOB, body: { now: null } }), 200);
 }
 
@@ -1371,6 +1437,8 @@ async function blobs() {
   // ...and what --prune checks once test/run.mjs has back-dated every part: a live market and an orphan beside it
   await put(PRUNE_LIVE_VERSION, 0, "TElWRQ==", PRUNE_MARKET);
   await commit(PRUNE_LIVE_VERSION, { parts: 1 }, PRUNE_MARKET);
+  await put(PRUNE_LIVE_VERSION, 0, "TElWRQ==", PRUNE_SCRATCH);
+  await commit(PRUNE_LIVE_VERSION, { parts: 1 }, PRUNE_SCRATCH);
   expect("blobs: the orphan --prune looks for", await put(PRUNE_ORPHAN, 0, "T1JQSEFO", PRUNE_MARKET), 204);
 
   // six saves at once over the same version: one goes live, the others are 409 moved and delete nothing
@@ -1448,7 +1516,16 @@ async function blobs() {
   const pc = await commit(vg, { parts: 1, expect: null }, sitePage);
   check("page: committed under its full name", pc.status === 200 && pc.body?.name === `site:markets/pg-${RUN}.json`, pc);
   check("page: listed under site:markets/", (await get("/api/job/blobs?prefix=site:markets/")).body?.blobs?.some((b) => b.name === `site:markets/pg-${RUN}.json`));
+  const pgDay = { visitor: "pg", headers: { "x-test-day": `${DAY_KEY}-pg` } };
+  const pgCatalog = () => call("PUT", "/api/job/catalog", { auth: JOB, body: { markets: [{ name: `pg-${RUN}`, slug: CLOSED[6].slug }] } });
+  const pgMarkers = async () => (await call("GET", `/api/markers?market=pg-${RUN}`)).body;
+  await pgCatalog();
+  await call("POST", "/api/markers", { ...pgDay, body: { market: `pg-${RUN}`, t: 1.77e9, label: "On the old page", token: TOKEN } });
+  check("page: on the main page with a marker", (await pgMarkers())?.markers?.length === 1);
   expect("page: DELETE is 204", await call("DELETE", `/api/job/blobs/${sitePage}`, { auth: JOB }), 204);
+  check("page: ...it is off the catalog at once", (await pgMarkers())?.listed === false);
+  await pgCatalog();
+  check("page: ...and its markers never show on a later market of that name", JSON.stringify(await pgMarkers()) === '{"listed":true,"markers":[]}');
   check("page: ...and its request reads as removed", (await call("GET", `/api/request?cid=${cPage}`)).body?.request?.status === "removed");
 
   // added markets have a cap, so the database keeps room for the rest: 600 parts in all, records and pages
@@ -1493,6 +1570,10 @@ async function pruneOnly() {
   expect("prune: a two-day-old part of no version is gone", await get(`${at}/${PRUNE_ORPHAN}/0`), 404, "no_part");
   check("prune: a two-day-old live part stays", (await get(`${at}/${PRUNE_LIVE_VERSION}/0`)).body?.data === "TElWRQ==");
   check("prune: the kept versions' parts stay", kept.length === 3 && (await Promise.all(kept.map((k) => get(`/api/job/blobs/site:open.json/${k.version}/0`)))).every((x) => x.status === 200), kept.map((k) => k.version));
+  const files = (await get("/api/job/blobs")).body?.blobs?.map((b) => b.name) ?? [];
+  check("prune: a run's scratch file goes after 3 days, the lists, the index and the markets stay",
+    !files.includes(PRUNE_SCRATCH) && ["site:closed.json", "site:index.json", "site:open.json", PRUNE_MARKET].every((n) => files.includes(n)), files);
+  check("prune: a live marker stays, however old", (await get("/api/job/markers?market=prune-check")).body?.markers?.length === 1);
   const any = (await call("GET", "/api/job/status", { auth: JOB })).body;
   const left = any?.requests?.find((x) => x.condition_id === `0x${"e".repeat(64)}`);
   check("watchdog: an approved add with no run gets one", left?.status === "approved" && left.run_id === `add:0x${"e".repeat(64)}:1`, left);

@@ -1,22 +1,18 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { IconButton, Link } from "@primer/react";
+import { LinkExternalIcon, XIcon } from "@primer/octicons-react";
 import type { RubricDisplay, Trader, TraderSpectrum } from "../../types";
 import { TipRow } from "../../components/ui";
+import { WhoIcon } from "../../components/who";
 import { fmtInt, fmtPct, fmtUSD, polymarketProfile, shortAddr } from "../../lib/format";
 import type { Group } from "./groups";
-import { answerOf, bandColor, bandOf, formatFact, levelSegments, likeliestLevel } from "./spectrum";
+import { answerOf, bandColor, bandOf, formatFact, levelSegments, likeliestLevel, spokenFact } from "./spectrum";
 import { prefersReducedMotion } from "../../lib/useSize";
+import { useExitCopy } from "./TraderCard";
+import "./cards.css";
 
-/* ── Group key (dot; the top tier gets a surface-colored core) ──────── */
-
-export function GroupKey({ group, size = 12 }: { group: Pick<Group, "color" | "core">; size?: number }) {
-  const r = size * 0.38;
-  return (
-    <svg className="tr-key" width={size + 4} height={size} viewBox={`0 0 ${size + 4} ${size}`} aria-hidden>
-      <circle cx={(size + 4) / 2} cy={size / 2} r={r} style={{ fill: group.color }} />
-      {group.core && <circle cx={(size + 4) / 2} cy={size / 2} r={r * 0.36} style={{ fill: "var(--surface)" }} />}
-    </svg>
-  );
-}
+/** A group's key: a whale, or the hat and glasses when it is flagged, in the group's colour. */
+export const GroupKey = ({ group }: { group: Pick<Group, "color" | "flagged"> }) => <WhoIcon who={group.flagged ? "spy" : "whale"} color={group.color} />;
 
 const pctText = (p: number) => `${Math.round(Math.max(0, Math.min(1, p)) * 100)}%`;
 export const scoreText = (s: number) => s.toFixed(Number.isInteger(s) ? 0 : 1);
@@ -33,14 +29,14 @@ export function WalletTipBody({
 }: {
   trader: Trader;
   group: Group;
-  /** The page's rubric: the tooltip reads the trader's answers. */
-  rubric: RubricDisplay;
+  /** The Insider score tab's rubric: the tooltip then reads the trader's answers. */
+  rubric?: RubricDisplay;
   footer?: ReactNode;
   extra?: ReactNode;
   /** Other whale positions held by the same wallet in this market. */
   siblings?: number;
 }) {
-  const s = trader.spectrum;
+  const s = rubric && trader.spectrum;
   return (
     <>
       <div className="tip-title tr-tip-title">
@@ -57,13 +53,13 @@ export function WalletTipBody({
       ) : (
         <>
           <TipRow value={fmtInt(trader.priorBets)} label="Prior bets" />
-          <TipRow value={fmtPct(trader.concentration)} label="Portfolio concentration" />
+          <TipRow value={fmtPct(trader.concentration)} label="Bet vs. earlier trades" />
           <TipRow value={trader.riskScore.toFixed(1)} label="Risk score / 100" />
         </>
       )}
       {siblings > 0 && (
         <div className="tip-sub">
-          + {siblings} other whale position{siblings === 1 ? "" : "s"} from this wallet
+          + {siblings} other whale position{siblings === 1 ? "" : "s"} from this account
         </div>
       )}
       {footer && <div className="tip-sub">{footer}</div>}
@@ -115,8 +111,8 @@ export function PinCard({
 }: {
   trader: Trader;
   group: Group;
-  /** The page's rubric: the card shows the score, every answer and the card factors. */
-  rubric: RubricDisplay;
+  /** The Insider score tab's rubric: the card then shows the score, every answer and the card factors. */
+  rubric?: RubricDisplay;
   totalVolume: number;
   /** Mark position in container px (floating mode). */
   anchor?: { x: number; y: number };
@@ -127,7 +123,8 @@ export function PinCard({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 280, h: 240 });
-  const s = trader.spectrum;
+  const s = rubric && trader.spectrum;
+  useExitCopy(ref);
 
   useLayoutEffect(() => {
     if (!ref.current || docked) return;
@@ -160,10 +157,8 @@ export function PinCard({
     if (left + box.w > container.width - 6) left = anchor.x - gap - box.w;
     left = Math.max(6, Math.min(left, container.width - box.w - 6));
     let top = anchor.y - box.h / 2;
-    top = Math.max(6, Math.min(top, container.height - box.h - 6));
+    top = Math.max(6, Math.min(top, container.height - box.h - 6)); // one taller than the chart runs past its bottom edge
     style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
-    // A tall breakdown scrolls inside the chart rather than spilling past it.
-    style.maxHeight = Math.max(200, container.height - 12);
   }
 
   const share = totalVolume > 0 ? (trader.position / totalVolume) * 100 : 0;
@@ -172,10 +167,10 @@ export function PinCard({
   return (
     <div
       ref={ref}
-      className={`tr-pin${docked ? " docked" : ""}${s ? " wide" : ""}`}
+      className={`tr-pin ro-pop${docked ? " docked" : ""}${s ? " wide" : ""}`}
       style={style}
       role="dialog"
-      aria-label={`Wallet ${trader.id}`}
+      aria-label={`Account ${trader.id}`}
       tabIndex={-1}
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
@@ -185,11 +180,7 @@ export function PinCard({
           <GroupKey group={group} />
           {group.label}
         </span>
-        <button type="button" className="icon-btn sm" onClick={onClose} aria-label="Close details" title="Close (Esc)">
-          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
-            <path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-          </svg>
-        </button>
+        <IconButton variant="invisible" size="small" className="tr-pin-close" icon={XIcon} onClick={onClose} aria-label="Close details" description="Esc" />
       </div>
 
       {/* One click selects the whole address. */}
@@ -202,7 +193,7 @@ export function PinCard({
           <Figure label="Position" value={fmtUSD(trader.position)} />
           <Figure label="Share of whale stake" value={pctLabel(share)} />
           <Figure label="Prior bets" value={fmtInt(trader.priorBets)} />
-          <Figure label="Portfolio concentration" value={fmtPct(trader.concentration)} />
+          <Figure label="Bet vs. earlier trades" value={fmtPct(trader.concentration)} />
           <Figure
             label="Risk score"
             value={
@@ -215,12 +206,11 @@ export function PinCard({
         </div>
       )}
 
-      <div className="tr-pin-actions">
-        <a className="btn btn-ghost btn-sm" href={polymarketProfile(trader.id)} target="_blank" rel="noopener noreferrer">
-          Polymarket <span aria-hidden>↗</span>
-          <span className="visually-hidden"> (opens in a new tab)</span>
-        </a>
-      </div>
+      <Link className="tr-pin-link" href={polymarketProfile(trader.id)} target="_blank" rel="noopener noreferrer">
+        Polymarket
+        <LinkExternalIcon size={12} />
+        <span className="visually-hidden"> (opens in a new tab)</span>
+      </Link>
     </div>
   );
 }
@@ -278,6 +268,13 @@ function SpectrumBreakdown({ rubric, s, trader, share }: { rubric: RubricDisplay
             return (
               <div key={q.id} className="tr-q">
                 <span className="tr-q-label">{q.label}</span>
+                <span className="tr-q-value">
+                  {best ? (
+                    <>
+                      {best.label} <b className="tabular">{pctText(best.p)}</b>
+                    </>
+                  ) : null}
+                </span>
                 <div className="tr-q-bar" role="img" aria-label={`${q.label}: ${spoken}`}>
                   {segs.map((g) =>
                     g.width > 0 ? (
@@ -290,13 +287,6 @@ function SpectrumBreakdown({ rubric, s, trader, share }: { rubric: RubricDisplay
                     ) : null,
                   )}
                 </div>
-                <span className="tr-q-value">
-                  {best ? (
-                    <>
-                      {best.label} <b className="tabular">{pctText(best.p)}</b>
-                    </>
-                  ) : null}
-                </span>
               </div>
             );
           }
@@ -327,7 +317,7 @@ function SpectrumBreakdown({ rubric, s, trader, share }: { rubric: RubricDisplay
           {facts.map((f) => (
             <div key={f.id} className="tr-fact" title={`${f.label}: ${f.description}`}>
               <dt>{f.label}</dt>
-              <dd className="tabular">{formatFact(s.facts[f.id], f.format)}</dd>
+              <dd className="tabular"><span aria-hidden="true">{formatFact(s.facts[f.id], f.format)}</span><span className="visually-hidden">{spokenFact(s.facts[f.id], f.format)}</span></dd>
             </div>
           ))}
         </dl>

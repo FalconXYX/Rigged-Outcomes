@@ -9,7 +9,6 @@ as-is. Everything a list learns is written here so every step is resumable
 Tables (all times are UTC epoch seconds unless the column says _iso/_day):
 
   ai_labels      AI answers per (market_id, sha1 of the rules text).
-  meta           free key/value (resume cursors, run notes).
 
   The open list ("Open now", approved 2026-11-13; vocabulary in watchlist.kinds):
   open_pool      an open event the first time it entered the pool, with the
@@ -68,10 +67,6 @@ CREATE TABLE IF NOT EXISTS closed_checks (
     data         TEXT NOT NULL,              -- the check as JSON
     created_at   INTEGER NOT NULL,
     PRIMARY KEY (condition_id, version)
-);
-CREATE TABLE IF NOT EXISTS meta (
-    key   TEXT PRIMARY KEY,
-    value TEXT
 );
 -- the open list ("Open now"): an event's first entry into the pool, with its one 99c check
 CREATE TABLE IF NOT EXISTS open_pool (
@@ -315,12 +310,12 @@ def save_open_answer(conn, story, headlines_sha1, version, run, data, model=None
 
 
 def open_answered(conn):
-    """The stories an "already out" reading found answered (data "answered": the answer is public), under any
-    version: the open list never shows them again."""
+    """{story: when it was last read} of the stories an "already out" reading found answered (data "answered": the
+    answer is public), under any version: the open list does not show them again (opennow.Run.read_as_out)."""
     with LOCK:
-        rows = conn.execute("SELECT DISTINCT story FROM open_answers WHERE version LIKE 'open-out-%' "
-                            "AND json_extract(data, '$.answered') = 1").fetchall()
-    return {r[0] for r in rows}
+        rows = conn.execute("SELECT story, MAX(created_at) FROM open_answers WHERE version LIKE 'open-out-%' "
+                            "AND json_extract(data, '$.answered') = 1 GROUP BY story").fetchall()
+    return {r[0]: r[1] for r in rows}
 
 
 _CARD_KEYS = ("id", "place", "label", "listed_since")
@@ -446,19 +441,6 @@ def open_listed_since(conn, event_id_or_slug):
         r = conn.execute(f"SELECT MIN(day) AS d FROM open_listed WHERE ident IN ({','.join('?' * len(idents))})",
                          idents).fetchone()
     return r["d"] if r and r["d"] else None
-
-
-# ── meta ─────────────────────────────────────────────────────────────────────
-
-def get_meta(conn, key, default=None):
-    with LOCK:
-        r = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
-    return json.loads(r["value"]) if r else default
-
-
-def set_meta(conn, key, value):
-    with transaction(conn):
-        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?,?)", (key, _json(value)))
 
 
 def stamp(epoch=None):

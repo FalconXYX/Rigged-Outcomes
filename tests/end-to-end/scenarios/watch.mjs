@@ -1,4 +1,4 @@
-// "Watch this market" on the Open now cards, and the daily run adding a watched market once it closes, the way a
+// "Watch" on the Open now cards, and the daily run adding a watched market once it closes, the way a
 // person uses them, through the whole stack with real timing (tests/end-to-end/stack.mjs). Pages are clicked, left
 // open and reloaded; nothing is run by hand after a click: a visitor's add queues its own add run, which the Worker
 // wakes the local Vercel for, and the watched markets wait for the next daily run (watch.check, once a day), made
@@ -35,6 +35,7 @@
 // Prints one line per stage while it goes and a table at the end. Exit 0 all passed, 1 any failed.
 
 import { mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launch } from "../lib/browser.mjs";
 import { addGoesWrong, showsUnless } from "../lib/outcome.mjs";
@@ -45,10 +46,9 @@ import { parseArgs, stackOptions, startStack } from "../stack.mjs";
 
 const args = parseArgs(process.argv.slice(2));
 const BASE = Number(args["port-base"] ?? 9600);
-const SCRATCH = "/private/tmp/claude-501/-Users-parthjain-Documents-Code-CCT416-Rigged-Outcomes/be509dc4-4b5f-41b9-a722-8a1126673a44/scratchpad";
-const SHOTS = args.shots ?? join(SCRATCH, "e2e-shots", "watch");
+const SHOTS = args.shots ?? join(tmpdir(), "e2e-shots", "watch");
 const ONLY = args.only ? new Set(String(args.only).split(",")) : new Set(["main", "bot", "slow"]);
-const STATE = (part) => join(args.state ?? join(SCRATCH, "e2e-state"), `watch-${part}`);
+const STATE = (part) => join(args.state ?? join(tmpdir(), "e2e-state"), `watch-${part}`);
 /** Whether a row from `from` on failed (the part's stack then keeps its state folder). */
 const failedSince = (from) => report.failedSince(from);
 mkdirSync(SHOTS, { recursive: true });
@@ -77,7 +77,10 @@ const byTitle = (page, sel, q) => page.locator(sel).filter({ has: page.locator("
 const openCard = (page, q) => byTitle(page, "article.op-card", q).first();
 const closedCard = (page, q) => byTitle(page, "article.cl-card:not(.op-card)", q).first();
 
-/** The action on a card's face ("Watch this market", "Watching Stop watching", an error after it). */
+/** A card's face offering Watch: "Watch" and the question in hidden text (an error may follow). */
+const WATCH_FACE = /^Watch: /;
+
+/** The action on a card's face ("Watch", "Watching Stop watching", an error after it). */
 async function face(card) {
   const t = await card
     .locator(".cl-card-foot .wl-act, .wl-act")
@@ -372,10 +375,10 @@ async function main(browser) {
     }
     const cardsA = await A.locator("article.op-card").count();
     await row(
-      "setup: the cards show with Watch this market",
-      'yesterday\'s list (at most 3) shows the live cards and the unclear one, each with "Watch this market"',
+      "setup: the cards show with Watch",
+      'yesterday\'s list (at most 3) shows the live cards and the unclear one, each with "Watch"',
       Object.entries(shownA).map(([k, v]) => `${k} ${v ? "shown" : "missing"}`).join(", ") + `; ${cardsA} card(s); live0 face "${await face(openCard(A, live[0].question))}"`,
-      Object.values(shownA).every(Boolean) && cardsA <= 3 && /^Watch this market$/.test(await face(openCard(A, live[0].question))),
+      Object.values(shownA).every(Boolean) && cardsA <= 3 && WATCH_FACE.test(await face(openCard(A, live[0].question))),
       A,
     );
     {
@@ -394,18 +397,18 @@ async function main(browser) {
     {
       const card = openCard(A, live[0].question);
       const t = Date.now();
-      await card.getByRole("button", { name: "Watch this market" }).click();
+      await card.getByRole("button", { name: /^Watch\b/ }).click();
       const busyFace = await face(card);
-      const on = await waitFace(card, /^Watching Stop watching$/);
+      const on = await waitFace(card, /^Watching Stop watching\b/);
       const api1 = await watching(stack, live[0].story);
       const h1 = await hedges(A);
       await card.getByRole("button", { name: "Stop watching" }).click();
-      const off = await waitFace(card, /^Watch this market$/);
+      const off = await waitFace(card, WATCH_FACE);
       const api2 = await watching(stack, live[0].story);
       await row(
         "watch / stop watching (card face)",
-        'click: "Watching · Stop watching" within seconds, the site\'s watchlist has it; stop: back to "Watch this market", off the watchlist',
-        `right after the click "${busyFace}"; "Watching" after ${ms(on)}, API watching=${api1}; stop: "Watch this market" after ${ms(off)}, API watching=${api2}; hedging: ${h1.join(", ") || "none"}; ${secs(t)} s in all`,
+        'click: "Watching · Stop watching" within seconds, the site\'s watchlist has it; stop: back to "Watch", off the watchlist',
+        `right after the click "${busyFace}"; "Watching" after ${ms(on)}, API watching=${api1}; stop: "Watch" after ${ms(off)}, API watching=${api2}; hedging: ${h1.join(", ") || "none"}; ${secs(t)} s in all`,
         on != null && off != null && api1 === true && api2 === false && !h1.length,
         A,
       );
@@ -417,10 +420,10 @@ async function main(browser) {
       await card.locator(".cl-card-foot button").first().click();
       const panel = A.locator(".wl-panel, [role=dialog]").filter({ hasText: "Why this kind is watched" }).last();
       await panel.waitFor({ timeout: 10_000 }).catch(() => {});
-      const btn = A.locator(".op-watch button", { hasText: "Watch this market" }).last();
+      const btn = A.locator(".op-watch").getByRole("button", { name: "Watch", exact: true }).last();
       const t = Date.now();
       await btn.click();
-      const panelOn = await A.locator(".op-watch .cl-add-state", { hasText: "Watching" })
+      const panelOn = await A.locator(".op-watch .wl-act-state", { hasText: "Watching" })
         .last()
         .waitFor({ timeout: 20_000 })
         .then(() => Date.now() - t, () => null);
@@ -473,9 +476,9 @@ async function main(browser) {
       const on = await waitFace(openCard(A, live[0].question), /^Watching/, 20_000);
       await row(
         "reload keeps the watch",
-        'after a reload the card reads "Watching" (no flash of "Watch this market" that a click would act on)',
+        'after a reload the card reads "Watching" (no flash of "Watch" that a click would act on)',
         `first render "${first}"; "Watching" ${ms(on)} after the cards showed (${secs(t)} s after the reload)`,
-        on != null && !/^Watch this market$/.test(first),
+        on != null && !WATCH_FACE.test(first),
         A,
       );
     }
@@ -483,16 +486,16 @@ async function main(browser) {
     // 5. two quick toggles: a double click on "Watch", then stop and watch again as fast as the buttons allow
     {
       const card = openCard(A, live[1].question);
-      await card.getByRole("button", { name: "Watch this market" }).dblclick();
-      const on = await waitFace(card, /^Watching Stop watching$/);
+      await card.getByRole("button", { name: /^Watch\b/ }).dblclick();
+      const on = await waitFace(card, /^Watching Stop watching\b/);
       await sleep(1500);
       const settled1 = await face(card);
       const api1 = await watching(stack, live[1].story);
       await card.getByRole("button", { name: "Stop watching" }).click();
-      await card.getByRole("button", { name: "Watch this market" }).click({ timeout: 20_000 });
-      await waitFace(card, /^Watching Stop watching$/);
+      await card.getByRole("button", { name: /^Watch\b/ }).click({ timeout: 20_000 });
+      await waitFace(card, /^Watching Stop watching\b/);
       await card.getByRole("button", { name: "Stop watching" }).click({ timeout: 20_000 });
-      await waitFace(card, /^Watch this market$/);
+      await waitFace(card, WATCH_FACE);
       await sleep(2000);
       const settled2 = await face(card);
       const api2 = await watching(stack, live[1].story);
@@ -504,7 +507,7 @@ async function main(browser) {
         "two quick toggles",
         "a double click watches once; stop, watch, stop in quick succession ends unwatched; the page and the API agree, also after a reload",
         `double click: "${settled1}" (after ${ms(on)}), API watching=${api1}; stop/watch/stop: "${settled2}", API watching=${api2}; after reload "${reloaded}"`,
-        /^Watching/.test(settled1) && api1 === true && /^Watch this market$/.test(settled2) && api2 === false && /^Watch this market$/.test(reloaded),
+        /^Watching/.test(settled1) && api1 === true && WATCH_FACE.test(settled2) && api2 === false && WATCH_FACE.test(reloaded),
         A,
       );
     }
@@ -513,10 +516,10 @@ async function main(browser) {
     if (!args.fast) await own("Worker down at the click (page loaded while it was up)", async () => {
       const C = await openPage(browser, stack, picks[0].day);
       const card = openCard(C, live[1].question);
-      await waitFace(card, /^Watch this market$/);
+      await waitFace(card, WATCH_FACE);
       const up = await apiDown(C, stack);
       const t = Date.now();
-      await card.getByRole("button", { name: "Watch this market" }).click();
+      await card.getByRole("button", { name: /^Watch\b/ }).click();
       await sleep(5000);
       const during = await face(card);
       const h = await hedges(C);
@@ -550,7 +553,7 @@ async function main(browser) {
       await sleep(5000);
       const loaded = await face(card);
       const apiBefore = await watching(stack, live[1].story);
-      await card.locator("button").filter({ hasText: /Watch this market|Stop watching/ }).first().click();
+      await card.locator("button").filter({ hasText: /^Watch\b|Stop watching/ }).first().click();
       await sleep(3000);
       const during = await face(card);
       const h = await hedges(D);
@@ -563,12 +566,12 @@ async function main(browser) {
       await D.locator("article.op-card").first().waitFor({ timeout: 30_000 });
       await sleep(4000);
       const reloaded = await face(openCard(D, live[1].question));
-      const wanted = /^Watch this market$/.test(loaded) ? true : !apiBefore;
+      const wanted = WATCH_FACE.test(loaded) ? true : !apiBefore;
       await row(
         "Worker down from the page load",
         "the card shows its button with no warning; a click reads as done and reaches the site's watchlist once the API answers, so a reload keeps it",
         `loaded with the API down: "${loaded}" (the API had watching=${apiBefore}); after the click "${during}" (hedging: ${h.join(", ") || "none"}); API back, 150 s left open: "${later}", API watching=${api}; after a reload "${reloaded}"`,
-        !h.length && api === wanted && (wanted ? /^Watching/.test(reloaded) : /^Watch this market$/.test(reloaded)),
+        !h.length && api === wanted && (wanted ? /^Watching/.test(reloaded) : WATCH_FACE.test(reloaded)),
         D,
       );
       await D.context().close();
@@ -578,7 +581,7 @@ async function main(browser) {
     // and the ladder) and the person opens the page again to watch those; W2's closed card also gets "Add to main page"
     const watchOn = async (c) => {
       const card = openCard(A, c.question);
-      await card.getByRole("button", { name: "Watch this market" }).click();
+      await card.getByRole("button", { name: /^Watch\b/ }).click();
       const on = await waitFace(card, /^Watching/);
       log(`watched "${c.question}" (${ms(on)}; API watching=${await watching(stack, c.story)})`);
     };
@@ -593,10 +596,10 @@ async function main(browser) {
       const n = await A.locator("article.op-card").count();
       const faces = await Promise.all([w1, w2, ladder].filter(Boolean).map((c) => face(openCard(A, c.question))));
       await row(
-        "the next day's list shows its cards with Watch this market",
-        'today\'s list (at most 3) shows W1, W2 and the ladder, each with "Watch this market"',
+        "the next day's list shows its cards with Watch",
+        'today\'s list (at most 3) shows W1, W2 and the ladder, each with "Watch"',
         `${Object.entries(shown).map(([k, v]) => `${k} ${v ? "shown" : "missing"}`).join(", ")}; ${n} card(s); faces ${faces.map((f) => `"${f}"`).join(", ")}`,
-        Object.values(shown).every(Boolean) && n <= 3 && faces.every((f) => /^Watch this market$/.test(f)),
+        Object.values(shown).every(Boolean) && n <= 3 && faces.every((f) => WATCH_FACE.test(f)),
         A,
       );
       const got = await polymarketLinks(A, stack);
@@ -618,7 +621,7 @@ async function main(browser) {
       const t = Date.now();
       await card.getByRole("button", { name: /Add to main page/ }).click();
       const adding = await waitFace(card, /Adding to the main page/, 60_000);
-      const got = await showsUnless(card.locator("a.wl-act-btn", { hasText: "On the main page" }), 12 * 60_000, addGoesWrong(stack, card, t, picks[1].condition_id));
+      const got = await showsUnless(card.locator(".wl-act a", { hasText: "On the main page" }), 12 * 60_000, addGoesWrong(stack, card, t, picks[1].condition_id));
       const onMain = got.shown ? Date.now() - t : null;
       w2AddedAt = Date.now();
       const r = await request(stack, picks[1].condition_id);
@@ -635,7 +638,7 @@ async function main(browser) {
 
     // L1: the third pick's market watched from a pasted link, as the home page's "+ Add a market" box watches one
     // (its story link:<market slug>, which no Open now card holds); it closed with a result, so the daily run must
-    // send it to the main page and take it off the watchlist. The market is resolved already, so Watch refuses it
+    // send it to the main page (and the one after take it off the watchlist, its add done). The market is resolved already, so Watch refuses it
     // (409: a resolved market comes in through Add); the watch row stands in for one made while it was open
     const l1 = picks[2] ? { story: `link:${bare(picks[2].slug)}`, pick: picks[2] } : null;
     if (l1) {
@@ -705,9 +708,9 @@ async function main(browser) {
       const reqL1 = await request(stack, l1.pick.condition_id);
       await row(
         "daily run: a market watched from a pasted link",
-        "the next daily run adds the market watched as link:<slug> (it closed with a result) and takes it off the watchlist",
+        "the next daily run adds the market watched as link:<slug> (it closed with a result); it stays on the watchlist until the next daily run finds the add done",
         `${l1.story}: request ${reqL1?.status ?? "none"} (page ${reqL1?.name ?? "-"}); on the Worker's index: ${onIndex(idx1, l1.pick.slug).length}; still on the watchlist: ${stillWatched.has(l1.story)}`,
-        reqL1?.status === "added" && onIndex(idx1, l1.pick.slug).length === 1 && !stillWatched.has(l1.story),
+        reqL1?.status === "added" && onIndex(idx1, l1.pick.slug).length === 1 && stillWatched.has(l1.story),
         A,
       );
     } else report.skip("daily run: a market watched from a pasted link", `the seed found only ${picks.length} closed pick(s)`);
@@ -726,10 +729,10 @@ async function main(browser) {
     const F = await openPage(browser, stack, picks[0].day);
     const fresh = closedCard(F, picks[0].question);
     const freshOn = await fresh
-      .locator("a.wl-act-btn", { hasText: "On the main page" })
+      .locator(".wl-act a", { hasText: "On the main page" })
       .waitFor({ timeout: 30_000 })
       .then(() => true, () => false);
-    const freshHref = freshOn ? await fresh.locator("a.wl-act-btn").getAttribute("href") : null;
+    const freshHref = freshOn ? await fresh.locator(".wl-act a").getAttribute("href") : null;
     const freshOpen = (await openCard(F, w1.question).isVisible()) ? await face(openCard(F, w1.question)) : "(the card has left Open now)";
     await row(
       'W1 Recently closed card after a reload reads "On the main page →"',
@@ -793,7 +796,7 @@ async function main(browser) {
       const runs0 = (await addRunsAll(stack)).length;
       const t = Date.now();
       await w1Closed.getByRole("button", { name: /Add to main page/ }).click();
-      const got = await showsUnless(w1Closed.locator("a.wl-act-btn", { hasText: "On the main page" }), 5 * 60_000, addGoesWrong(stack, w1Closed, t, w1.expect?.cid));
+      const got = await showsUnless(w1Closed.locator(".wl-act a", { hasText: "On the main page" }), 5 * 60_000, addGoesWrong(stack, w1Closed, t, w1.expect?.cid));
       const seen = got.shown ? Date.now() - t : null;
       const shown = await face(w1Closed);
       await addsIdle(stack);
@@ -846,9 +849,9 @@ async function bot(browser) {
     if (!card0) throw new Error("the seed found no open card");
     const P = await openPage(browser, stack, null);
     const card = openCard(P, card0.question);
-    await waitFace(card, /^Watch this market$/);
+    await waitFace(card, WATCH_FACE);
     const t = Date.now();
-    await card.getByRole("button", { name: "Watch this market" }).click();
+    await card.getByRole("button", { name: /^Watch\b/ }).click();
     let shown = null;
     while (Date.now() - t < 90_000) {
       const f = await face(card);
@@ -863,14 +866,14 @@ async function bot(browser) {
     const widget = await P.locator(".ts-slot iframe, body > div iframe").count();
     await row(
       "bot check failing",
-      'the person reads why it didn\'t work ("The bot check didn\'t pass. Try again.") next to the button, which still reads "Watch this market"; nothing is saved',
+      'the person reads why it didn\'t work ("The bot check didn\'t pass. Try again.") next to the button, which still reads "Watch"; nothing is saved',
       `${shown == null ? "no message within 90 s" : `message after ${ms(shown)}`}: "${f1}"; API watching=${api}; Turnstile frames on the page: ${widget}`,
-      shown != null && /bot check didn't pass/i.test(f1) && /Watch this market/.test(f1) && api === false,
+      shown != null && /bot check didn't pass/i.test(f1) && WATCH_FACE.test(f1) && api === false,
       P,
     );
     // the second try reads the same, and the message goes once the person tries again
     const t2 = Date.now();
-    await card.getByRole("button", { name: "Watch this market" }).click();
+    await card.getByRole("button", { name: /^Watch\b/ }).click();
     await sleep(1000);
     const during = await face(card);
     let again = null;
@@ -907,7 +910,7 @@ async function slow(browser) {
     const card0 = stack.seed.cards[0];
     if (!card0) throw new Error("the seed found no open card");
     const P = await openPage(browser, stack, null);
-    await openCard(P, card0.question).getByRole("button", { name: "Watch this market" }).click();
+    await openCard(P, card0.question).getByRole("button", { name: /^Watch\b/ }).click();
     await waitFace(openCard(P, card0.question), /^Watching/);
     // the API's answers to "is it watched?" take 3 s, as a slow mobile connection or a cold Worker can
     await P.context().route(`${stack.urls.api}/api/watch?*`, async (r) => {
@@ -923,9 +926,9 @@ async function slow(browser) {
     while (Date.now() - t < 6000) {
       const f = await face(card);
       if (seen.at(-1)?.f !== f) seen.push({ at: Date.now() - t, f });
-      if (clicked == null && /^Watch this market$/.test(f)) {
+      if (clicked == null && WATCH_FACE.test(f)) {
         clicked = Date.now() - t;
-        await card.getByRole("button", { name: "Watch this market" }).click({ timeout: 1000 }).catch(() => {});
+        await card.getByRole("button", { name: /^Watch\b/ }).click({ timeout: 1000 }).catch(() => {});
       }
       await sleep(150);
     }
@@ -934,8 +937,8 @@ async function slow(browser) {
     const api = await watching(stack, card0.story);
     await row(
       "reload with a slow API (3 s) on a watched market",
-      'the card never offers "Watch this market" for a market already watched; a click while it asks is not lost',
-      `faces after the cards showed: ${seen.map((s) => `${(s.at / 1000).toFixed(1)} s "${s.f}"`).join(" -> ")}; ${clicked == null ? "no click needed" : `clicked "Watch this market" at ${(clicked / 1000).toFixed(1)} s`}; at the end "${end}", API watching=${api}`,
+      'the card never offers "Watch" for a market already watched; a click while it asks is not lost',
+      `faces after the cards showed: ${seen.map((s) => `${(s.at / 1000).toFixed(1)} s "${s.f}"`).join(" -> ")}; ${clicked == null ? "no click needed" : `clicked "Watch" at ${(clicked / 1000).toFixed(1)} s`}; at the end "${end}", API watching=${api}`,
       clicked == null && /^Watching/.test(end) && api === true,
       P,
     );

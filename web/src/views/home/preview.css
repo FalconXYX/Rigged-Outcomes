@@ -1,27 +1,14 @@
 /* ── Mini timeline (card preview) ──────────────────────────────────── */
 
-/* Inset panel: --surface-2 inside one hairline, 2px corners. The card's one
-   flexible part: grows to keep the rows below level with a neighbour whose
-   title wrapped (home.css .mc-item). */
+/* The card's full width in one 5:2 crop, so the charts line up across the grid. Its dots may reach into the padding. */
 .mt {
   position: relative;
-  flex: 1 0 auto;
-  height: auto;
-  min-height: 140px;
+  flex: none;
+  aspect-ratio: 5 / 2;
   min-width: 0;
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  overflow: hidden;
 }
 
-@media (min-width: 560px) {
-  .mt {
-    min-height: 180px;
-  }
-}
-
-/* Unbordered box inside the panel: what useSize measures and the svg fills. */
+/* What useSize measures and the svgs fill. */
 .mt-plot {
   position: absolute;
   inset: 0;
@@ -31,29 +18,20 @@
   position: absolute;
   inset: 0;
   display: block;
+  overflow: visible;
 }
 
 .mt-guide {
-  stroke: var(--grid);
+  stroke: var(--borderColor-muted);
   stroke-width: 1;
   stroke-dasharray: 3 4;
   shape-rendering: crispEdges;
 }
 
 .mt-base {
-  stroke: var(--axis);
+  stroke: var(--borderColor-default);
   stroke-width: 1;
   shape-rendering: crispEdges;
-}
-
-.mt-stop-a {
-  stop-color: var(--c-crowd);
-  stop-opacity: 0.3;
-}
-
-.mt-stop-b {
-  stop-color: var(--c-crowd);
-  stop-opacity: 0.06;
 }
 
 .mt-crowd-edge {
@@ -78,43 +56,28 @@
   stroke-linecap: round;
 }
 
-.mt-dot {
-  fill: var(--c-whale);
-  fill-opacity: 0.88;
-  stroke: var(--surface-2);
-  stroke-width: 1;
-  transform-box: fill-box;
-  transform-origin: center;
-}
-
-.mt-dot.is-hi {
-  fill: var(--c-highlight);
-  fill-opacity: 1;
-  stroke: var(--surface);
-  stroke-width: 1.5;
-}
-
+/* Proportional figures: MiniChart measures these labels on a canvas, which has no tabular-nums. */
 .mt-ticks text {
-  fill: var(--text-3);
-  font-family: var(--font-sans);
-  font-size: var(--fs-xs);
+  fill: var(--fgColor-muted);
+  font-family: var(--fontStack-sansSerif);
+  font-size: var(--ro-chart-text);
   font-weight: 500;
-  font-variant-numeric: tabular-nums;
 }
 
-/* Event name at the top of its hairline (HTML, so it sizes itself). */
+/* Event name at the top of its hairline (HTML, so it sizes itself), a line under the answer to the pointer. */
 .mt-event {
   position: absolute;
-  top: 6px;
+  top: 10px;
   max-width: 60%;
-  padding: 1px 6px;
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  font-size: var(--fs-xs);
+  padding: 0 var(--base-size-4);
+  border-radius: var(--borderRadius-small);
+  border: var(--borderWidth-thin) solid var(--borderColor-emphasis);
+  background: var(--bgColor-default);
+  font-family: var(--fontStack-sansSerif);
+  font-size: var(--ro-chart-text);
   font-weight: 600;
-  line-height: 1.45;
-  color: var(--text-2);
+  line-height: 1.5;
+  color: var(--fgColor-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -123,25 +86,123 @@
 }
 
 .mt-event[data-align="end"] {
-  transform: translateX(calc(-100% + 8px));
+  transform: translateX(-100%);
 }
 
 .mt-event[data-align="start"] {
-  transform: translateX(-8px);
+  transform: none;
+}
+
+/* ── The keys: one pointed at lights its series on every card, a hidden one is gone ── */
+
+.mt :is([data-s], .mt-event, .mt-event-line) {
+  transition: opacity var(--ro-duration-hover) var(--motion-easing-hover);
+}
+
+[data-spot] .mt :is(.mt-event, .mt-event-line),
+[data-spot="whale"] .mt [data-s]:not([data-s="whale"]),
+[data-spot="odds"] .mt [data-s]:not([data-s="odds"]),
+[data-spot="crowd"] .mt [data-s]:not([data-s="crowd"]),
+[data-spot="hi"] .mt [data-s]:not([data-s="hi"]) {
+  opacity: var(--ro-dim-series);
+}
+
+.market-grid[data-hide~="whale"] .mt [data-s="whale"],
+.market-grid[data-hide~="odds"] .mt [data-s="odds"],
+.market-grid[data-hide~="crowd"] .mt [data-s="crowd"],
+.market-grid[data-hide~="hi"] .mt [data-s="hi"] {
+  opacity: 0;
+}
+
+/* ── What the pointer is on: a solid line, since a dashed one is an event, and its words at the line's top ── */
+
+.mt-cross {
+  stroke: var(--fgColor-muted);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.mt-point {
+  fill: var(--c-odds);
+  stroke: var(--bgColor-default);
+  stroke-width: 2;
+}
+
+.mt-said {
+  position: absolute;
+  top: -6px;
+  font-size: var(--ro-chart-text);
+  font-weight: var(--base-text-weight-medium);
+  line-height: 16px;
+  color: var(--fgColor-muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.mt-said b {
+  font-weight: var(--base-text-weight-semibold);
+  color: var(--fgColor-default);
+}
+
+/* ── The first draw: the odds run left to right, and each bet lands as the line reaches its moment (--at) ── */
+
+.mt[data-phase="armed"] .mt-ink {
+  clip-path: inset(-20px 100% -20px -20px);
+}
+
+.mt[data-phase="armed"] :is(.mt-dot, .mt-event, .mt-event-line) {
+  opacity: 0;
+}
+
+.mt[data-phase="play"] .mt-ink {
+  animation: mt-sweep var(--ro-duration-sweep) var(--motion-easing-linear) backwards;
+}
+
+.mt[data-phase="play"] :is(.mt-dot, .mt-event, .mt-event-line) {
+  animation: ro-fade-in var(--ro-duration-open) var(--motion-easing-enter) calc(var(--at) * var(--ro-duration-sweep)) backwards;
+}
+
+.mt[data-phase="play"] .mt-dot {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation-name: mt-land;
+}
+
+@keyframes mt-sweep {
+  from {
+    clip-path: inset(-20px 100% -20px -20px);
+  }
+  to {
+    clip-path: inset(-20px 0 -20px -20px);
+  }
+}
+
+@keyframes mt-land {
+  from {
+    opacity: 0;
+    scale: 2;
+  }
 }
 
 /* ── Flag mix (Flagged-traders preview) ────────────────────────────── */
 
+/* The card's one flexible part: it takes any spare height in a grid row, so the figures below stay level with
+   the neighbouring card's. */
 .fm {
+  flex: 1 0 auto;
   display: grid;
-  gap: 6px;
+  align-content: start;
+  gap: var(--base-size-8);
   min-width: 0;
 }
 
-/* 2px surface gaps between segments, square ends. */
+/* Thin neutral gaps between segments, square ends. */
 .fm-bar {
   display: flex;
-  gap: 2px;
+  gap: var(--borderWidth-thick);
   height: 6px;
 }
 
@@ -156,124 +217,21 @@
   padding: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 14px;
-  font-size: var(--fs-sm);
+  gap: var(--base-size-4) var(--base-size-16);
+  font-size: var(--text-body-size-small);
   font-weight: 500;
-  line-height: 1.4;
-  color: var(--text-2);
+  line-height: var(--base-text-lineHeight-snug);
+  color: var(--fgColor-muted);
 }
 
 .fm-legend li {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--base-size-4);
   white-space: nowrap;
 }
 
 .fm-legend b {
   font-weight: 600;
-  color: var(--text);
-}
-
-/* ── Entrance (once, when the card first scrolls into view) ────────── */
-
-.market-card[data-phase="armed"] :is(.mt-dot, .mt-crowd, .mt-event, .mt-event-line) {
-  opacity: 0;
-}
-
-.market-card[data-phase="armed"] .mt-odds {
-  stroke-dasharray: 1 1;
-  stroke-dashoffset: 1;
-}
-
-.market-card[data-phase="armed"] .fm-bar {
-  clip-path: inset(0 100% 0 0);
-}
-
-.market-card[data-phase="play"] .mt-odds {
-  animation: mt-draw 1150ms cubic-bezier(0.35, 0.15, 0.3, 1) 80ms backwards;
-}
-
-.market-card[data-phase="play"] .mt-crowd {
-  transform-box: fill-box;
-  transform-origin: 50% 100%;
-  animation: mt-rise 700ms var(--ease) backwards;
-}
-
-.market-card[data-phase="play"] .mt-dot {
-  animation: mt-pop 460ms var(--ease) backwards;
-  animation-delay: var(--d, 0ms);
-}
-
-.market-card[data-phase="play"] :is(.mt-event, .mt-event-line) {
-  animation: mt-fade 400ms var(--ease) 950ms backwards;
-}
-
-.market-card[data-phase="play"] .fm-bar {
-  animation: fm-grow 900ms var(--ease) 250ms backwards;
-}
-
-@keyframes mt-draw {
-  from {
-    stroke-dasharray: 1 1;
-    stroke-dashoffset: 1;
-  }
-  to {
-    stroke-dasharray: 1 1;
-    stroke-dashoffset: 0;
-  }
-}
-
-@keyframes mt-rise {
-  from {
-    opacity: 0;
-    transform: scaleY(0.15);
-  }
-}
-
-@keyframes mt-pop {
-  from {
-    opacity: 0;
-    transform: scale(0.2);
-  }
-}
-
-@keyframes mt-fade {
-  from {
-    opacity: 0;
-  }
-}
-
-@keyframes fm-grow {
-  from {
-    clip-path: inset(0 100% 0 0);
-  }
-  to {
-    clip-path: inset(0 0 0 0);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .market-card[data-phase] :is(.mt-odds, .mt-crowd, .mt-dot, .mt-event, .mt-event-line, .fm-bar) {
-    animation: none;
-  }
-}
-
-/* ── Dark: the crowd wash needs a touch more opacity to read ───────── */
-
-@media (prefers-color-scheme: dark) {
-  :root:where(:not([data-theme="light"])) .mt-stop-a {
-    stop-opacity: 0.42;
-  }
-  :root:where(:not([data-theme="light"])) .mt-stop-b {
-    stop-opacity: 0.08;
-  }
-}
-
-:root[data-theme="dark"] .mt-stop-a {
-  stop-opacity: 0.42;
-}
-
-:root[data-theme="dark"] .mt-stop-b {
-  stop-opacity: 0.08;
+  color: var(--fgColor-default);
 }

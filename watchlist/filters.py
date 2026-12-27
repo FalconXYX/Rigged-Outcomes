@@ -1,11 +1,12 @@
 """
 Pure rules over Gamma market/event dicts: which markets the watchlist
-ignores, which outcome a closed market paid out on, and which open markets
-make the pool. No network, no store; everything here is unit-tested offline.
+ignores, which outcome a closed market paid out on, which open markets make
+the pool, and which topic a market has on the main page. No network, no
+store; everything here is unit-tested offline.
 
 Exclusions (exclusion()) remove what insider knowledge cannot explain:
-  game     sports / esports matches: event or market tags sports, games,
-           esports; an event with `sport` or a real `gameId` (Gamma sends
+  game     sports / esports matches: event or market tags sports, esports; an
+           event with `sport` or a real `gameId` (Gamma sends
            gameId -1 on non-game events such as "Blue wave in 2026?", so -1
            and 0 do not count); a market with sportsMarketType; question
            patterns " vs ", "O/U", "Spread:", "win on 20..", "(BO3)".
@@ -26,23 +27,16 @@ market lost for good, while a miss is caught by the AI type later): it
 does not touch valuation ladders ("Will OpenAI's valuation hit $2T"),
 which a funding round, i.e. a company decision, resolves.
 
-The open pool (pool_reason) keeps an open market when it has
-volume >= $100k, ends within 60 days and its highest outcome price is
-below 0.99: a market at 4-5 cents for weeks before a war is exactly what
-the watchlist is for, and only >= 99 cents means "decided, arbitrage left".
-Markets past their endDate that are still open (awaiting resolution) are
-kept; the price rule drops the decided ones.
+The open pool (pool_reason) keeps an open market that has the volume asked
+for, an end date and prices. How soon it must end and how high it may be
+priced are the open list's own rules (opennow.market_reason, under_cap).
 """
 import json
 import re
 
-from watchlist.common import DAY, now_epoch, to_epoch
+from watchlist.common import to_epoch
 
-MIN_VOLUME = 100_000
-HORIZON_DAYS = 60
-DECIDED_PRICE = 0.99
-
-GAME_TAGS = {"sports", "games", "esports"}
+GAME_TAGS = {"sports", "esports"}
 PRICE_TAGS = {"crypto-prices", "up-or-down", "hit-price", "finance-updown", "price-milestone", "price-comparison",
               "hit-first", "daily-close", "fdv", "5m", "15m"}
 
@@ -146,6 +140,25 @@ def tag_slugs(obj):
 
 def _real_game_id(v):
     return v not in (None, "", -1, "-1", 0, "0", False)
+
+
+# ── topics ───────────────────────────────────────────────────────────────────
+
+# The main page's topics by Polymarket's tags. The first that fits wins: a strike is World although it is tagged
+# politics too, and a CEO leaving is Business although it is tagged tech.
+TOPICS = {
+    "world": {"world", "geopolitics"},
+    "business": {"business", "finance", "economy"},
+    "culture": {"pop-culture", "sports"},
+    "politics": {"politics", "elections"},
+    "tech": {"tech", "science", "ai", "crypto"},
+}
+
+
+def topic(m):
+    """The market's topic on the main page, or None when none of TOPICS fits its tags."""
+    tags = tag_slugs(m)
+    return next((name for name, slugs in TOPICS.items() if tags & slugs), None)
 
 
 # ── exclusions ───────────────────────────────────────────────────────────────
@@ -252,28 +265,20 @@ def group_by_event(markets):
 
 # ── open pool ────────────────────────────────────────────────────────────────
 
-def pool_reason(m, event=None, now=None, min_volume=MIN_VOLUME, horizon_days=HORIZON_DAYS,
-                max_price=DECIDED_PRICE):
+def pool_reason(m, event, min_volume):
     """Why an open-event market is NOT in the pool, or None when it is.
-    Reasons: closed, inactive, volume, no_end_date, ends_later, no_prices,
-    decided, game, price, weather."""
-    now = now_epoch() if now is None else int(now)
+    Reasons: closed, inactive, volume, no_end_date, no_prices, game, price,
+    weather."""
     if m.get("closed"):
         return "closed"
     if m.get("active") is False or m.get("archived"):
         return "inactive"
     if volume(m) < min_volume:
         return "volume"
-    end = to_epoch(m.get("endDate"))
-    if end is None:
+    if to_epoch(m.get("endDate")) is None:
         return "no_end_date"
-    if end > now + horizon_days * DAY:
-        return "ends_later"
-    prices = outcome_prices(m)
-    if not prices:
+    if not outcome_prices(m):
         return "no_prices"
-    if max(prices) >= max_price:
-        return "decided"
     ex = exclusion(m, event)
     if ex:
         return ex[0]

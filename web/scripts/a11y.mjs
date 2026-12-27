@@ -16,6 +16,7 @@ const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-prac
 
 /** Loads a route and waits for its data and entry animations to finish. */
 async function open(page, hash, ready) {
+  await page.goto("about:blank"); // the same address again wouldn't reload: a pop-up would still be open
   await page.goto(`${SITE}#${hash}`, { waitUntil: "networkidle" });
   await page.locator(ready).first().waitFor({ timeout: 30_000 });
   await page.waitForTimeout(1200);
@@ -51,9 +52,9 @@ const states = (market) => [
       await p.waitForTimeout(500);
     },
   },
-  { name: "market, Timeline", go: (p) => open(p, market, ".view-tab") },
-  { name: "market, Flagged traders", go: (p) => open(p, `${market}/traders`, ".view-tab") },
-  { name: "market, Insider score", go: (p) => open(p, `${market}/score`, ".view-tab") },
+  { name: "market, Timeline", go: (p) => open(p, market, 'nav[aria-label="Market views"]') },
+  { name: "market, Flagged traders", go: (p) => open(p, `${market}/traders`, 'nav[aria-label="Market views"]') },
+  { name: "market, Insider score", go: (p) => open(p, `${market}/score`, 'nav[aria-label="Market views"]') },
   { name: "watchlist", go: (p) => open(p, "/watchlist", "h1") },
   {
     name: "watchlist, Details open",
@@ -82,6 +83,7 @@ for (const theme of ["light", "dark"]) {
       await state.go(page);
       // from the top of the page: lower down, the sticky header covers part of whatever is under it
       await page.evaluate(() => window.scrollTo(0, 0));
+      await page.waitForTimeout(200); // a button the pointer was on fades back to its resting colours
       await page.evaluate(AXE);
       const { violations } = await page.evaluate((tags) => window.axe.run(document, { runOnly: { type: "tag", values: tags } }), TAGS);
       const where = `${state.name} · ${theme} · ${width}px`;

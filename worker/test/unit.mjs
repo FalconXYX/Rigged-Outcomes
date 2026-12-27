@@ -1,6 +1,6 @@
 // npm run unit: the Worker's pure pieces, in a second and with no Worker running: the wake-up signature (the
 // contract's test vector), the error retry waits, the budget levels, Toronto time across a
-// change of clocks, the daily limits' day, where wake-ups may go, and a pasted Polymarket link read. src/ is bundled with the esbuild that
+// change of clocks, the daily limits' day, the bot check's site and action, a visitor's address hashed, where wake-ups may go, and a pasted Polymarket link read. src/ is bundled with the esbuild that
 // comes with wrangler. Exits 1 on any failed check.
 
 import { build } from "esbuild";
@@ -12,7 +12,7 @@ const entry = `
 export { sign, wakeHeader, stepUrl } from "./src/wake";
 export { levelOf, readBudget, blockedText, capsOf } from "./src/ledger";
 export { retryDelay } from "./src/queue";
-export { limitDay, daysBefore } from "./src/lib";
+export { cleanLabel, limitDay, daysBefore, turnstile, visitorOf } from "./src/lib";
 export { CONTRACT, toronto, torontoAt, hhmm } from "./src/contract";
 export { parseLink, linkSlug, linkStory, winnerOf, stateOf, gammaTime, isoUtc, readMarket } from "./src/polymarket";
 `;
@@ -76,6 +76,31 @@ const req = (h = {}) => new Request("https://x/", { headers: h });
 check("limits: the Toronto day", m.limitDay(req(), { DEV: "off" }, utc("2026-11-20T04:00:00Z")) === "2026-11-19");
 check("limits: X-Test-Day with DEV=on", m.limitDay(req({ "x-test-day": "t-1" }), { DEV: "on" }, 0) === "t-1");
 check("limits: X-Test-Day ignored with DEV off", m.limitDay(req({ "x-test-day": "t-1" }), { DEV: "off" }, utc("2026-11-20T12:00:00Z")) === "2026-11-20");
+
+// the bot check as production runs it: the right site and action pass, another site's or another action's token does not
+const strict = { TURNSTILE_SECRET: "s", TURNSTILE_STRICT: "on", TURNSTILE_HOSTNAMES: "parthjain.ca" };
+const said = async (hostname, action) => {
+  globalThis.fetch = async () => Response.json({ success: true, hostname, action });
+  return m.turnstile(req(), strict, "token", "marker").then(() => "passes", (e) => e.code);
+};
+const bot = [await said("parthjain.ca", "marker"), await said("evil.example", "marker"), await said("parthjain.ca", "watch")];
+check("bot check: this site and this action only", bot.join() === "passes,bot_check,bot_check", bot);
+const who = await m.visitorOf(req({ "cf-connecting-ip": "203.0.113.7" }), { DEV: "off", VISITOR_SALT: "salt" });
+check("visitors: an address is kept as a hash only", /^[0-9a-f]{32}$/.test(who), who);
+
+// a marker's label: words in any language, nothing blank, stacked or wide enough to run over the chart
+const refused = (s) => {
+  try {
+    m.cleanLabel(s);
+    return false;
+  } catch (e) {
+    return e.code === "bad_label";
+  }
+};
+const fine = ["Strikes reported", "Tiếng Việt: không kích", "ضَرَبَاتٌ", "न्यूज़ रिपोर्ट", "ข่าวที่นี่", "שָׁלוֹם", "日本語ニュース", "👨‍👩‍👧 fine", "❤️", "5️⃣", "🇨🇦", "50% off… 3½"];
+check("labels: ordinary words pass", !fine.some(refused), fine.filter(refused));
+const spoil = ["\u3164", "\u2800", "\uFE0F", "\u200D\u200D", "\uFDFD".repeat(40), "\u{12242}", "A" + "\u0335".repeat(39)];
+check("labels: blank, stacked or very wide ones don't", spoil.every(refused), spoil.map(refused));
 
 // where wake-ups go: https in production, only a local address with DEV=on, nowhere without a secret
 const env = (url, dev, secret = "s") => ({ STEP_URL: url, DEV: dev, WAKE_SECRET: secret });

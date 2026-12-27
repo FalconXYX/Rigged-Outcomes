@@ -12,3 +12,7 @@ data/
 .pytest_cache/
 .vercel
 .env*
+.dev.vars*
+!.dev.vars.example
+*.pem
+*.key

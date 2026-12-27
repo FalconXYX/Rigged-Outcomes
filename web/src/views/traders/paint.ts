@@ -5,7 +5,7 @@
 
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { TraderCategory } from "../../types";
-import { FONT_SANS } from "../../components/ui";
+import { fontSans } from "../../components/ui";
 
 export type RGB = [number, number, number];
 
@@ -18,20 +18,16 @@ export const CAT_COLOR: Record<TraderCategory, string> = {
   critical: "var(--c-critical)",
 };
 
-/** A category color mixed into the surface (`mix` 0–1), as the browser paints it. */
-export const catTint = (c: TraderCategory, mix: number) =>
-  `color-mix(in oklab, ${CAT_COLOR[c]} ${Math.round(mix * 100)}%, var(--surface))`;
-
 /** Dark surfaces take stronger tints, or the tile / band sinks into the page. */
 const isDarkSurface = (surface: RGB) => luminance(surface) < 0.2;
 
-/** Remainder tiles ("N more wallets"): a wash of the category under a hatch in the full color. */
+/** Remainder tiles ("N more accounts"): a wash of the category under a hatch in the full color. */
 export const restMix = (surface: RGB) => (isDarkSurface(surface) ? 0.34 : 0.24);
 
 /** Category header bands: a clear tint, light enough to read apart from the solid wallet tiles. */
 export const headerMix = (surface: RGB) => (isDarkSurface(surface) ? 0.3 : 0.2);
 
-/* ── Theme version (data-theme attribute + OS scheme) ─────────────── */
+/* ── Theme version (data-color-mode attribute + OS scheme) ─────────── */
 
 let themeVersion = 0;
 const themeListeners = new Set<() => void>();
@@ -46,7 +42,7 @@ function wireTheme() {
   };
   new MutationObserver(bump).observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ["data-theme", "class", "style"],
+    attributeFilter: ["data-color-mode"],
   });
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", bump);
   window.addEventListener("themechange", bump);
@@ -76,9 +72,9 @@ function parseRGB(s: string): RGB | null {
 /**
  * The sRGB value the browser actually paints for any CSS color — a token,
  * `var(--x)`, or a `color-mix(...)` (whose computed value serializes as
- * oklab()/color() rather than rgb()). Resolved by the style engine on a
+ * oklab()/color() rather than sRGB). Resolved by the style engine on a
  * probe element, then normalized through a 1×1 canvas when the computed
- * string isn't plain rgb().
+ * string isn't plain sRGB.
  */
 export function resolveRGB(cssColor: string): RGB | null {
   if (typeof document === "undefined") return null;
@@ -113,7 +109,7 @@ export interface Palette {
   text2: RGB;
   inverse: RGB;
   /** Live sRGB of any CSS color string in the current theme (cached until the theme changes). */
-  rgb: (cssColor: string) => RGB;
+  color: (cssColor: string) => RGB;
 }
 
 // Only used if a token cannot be resolved (no DOM): neutral greys, not palette copies.
@@ -130,7 +126,7 @@ export function usePalette(): Palette {
   return useMemo(() => {
     void v;
     const cache = new Map<string, RGB>();
-    const rgb = (css: string) => {
+    const color = (css: string) => {
       let hit = cache.get(css);
       if (!hit) {
         hit = resolveRGB(css) ?? GREY;
@@ -140,11 +136,11 @@ export function usePalette(): Palette {
     };
     const get = (token: string, fb: RGB) => resolveRGB(`var(${token})`) ?? fb;
     return {
-      surface: get("--surface", FALLBACK.surface),
-      text: get("--text", FALLBACK.text),
-      text2: get("--text-2", FALLBACK.text),
-      inverse: get("--text-inverse", FALLBACK.inverse),
-      rgb,
+      surface: get("--bgColor-default", FALLBACK.surface),
+      text: get("--fgColor-default", FALLBACK.text),
+      text2: get("--fgColor-muted", FALLBACK.text),
+      inverse: get("--fgColor-onInverse", FALLBACK.inverse),
+      color,
     };
   }, [v]);
 }
@@ -166,34 +162,46 @@ export function contrast(a: RGB, b: RGB) {
 
 /**
  * Ink for text set inside a fill: whichever of the light / dark ink tokens
- * contrasts more with the painted fill. (--text and --text-inverse swap
- * between themes, so this always compares a near-white with a near-black.)
+ * contrasts more with the painted fill. (--fgColor-default and
+ * --fgColor-onInverse swap between themes, so this always compares a
+ * near-white with a near-black.)
  */
 export function inkOn(fill: RGB, pal: Palette): string {
-  return contrast(fill, pal.text) >= contrast(fill, pal.inverse) ? "var(--text)" : "var(--text-inverse)";
+  return contrast(fill, pal.text) >= contrast(fill, pal.inverse) ? "var(--fgColor-default)" : "var(--fgColor-onInverse)";
 }
 
-/** Secondary ink inside a light tint: --text-2 while it clears 4.5:1, else the full ink. */
+/** Secondary ink inside a light tint: --fgColor-muted while it clears 4.5:1, else the full ink. */
 export function subInkOn(fill: RGB, pal: Palette): string {
   const ink = inkOn(fill, pal);
-  return ink === "var(--text)" && contrast(fill, pal.text2) >= 4.5 ? "var(--text-2)" : ink;
+  return ink === "var(--fgColor-default)" && contrast(fill, pal.text2) >= 4.5 ? "var(--fgColor-muted)" : ink;
 }
 
 /* ── Text measurement ─────────────────────────────────────────────── */
 
-/** Canvas font string in the UI face (the same stack as --font-sans), so measured widths match what the SVG draws. */
-export const font = (weight: number, size: number) => `${weight} ${size}px ${FONT_SANS}`;
+let sans = "";
+
+/** Canvas font string in the UI face (--fontStack-sansSerif), so measured widths match what the SVG draws. */
+export const font = (weight: number, size: number) => `${weight} ${size}px ${(sans ||= fontSans())}`;
 
 let ctx: CanvasRenderingContext2D | null = null;
 const widthCache = new Map<string, number>();
 
+let bodyStyle: CSSStyleDeclaration | null = null;
+
+/** Width as drawn, including any letter and word spacing a visitor's own stylesheet adds (WCAG 1.4.12). */
 export function textWidth(text: string, cssFont: string): number {
-  const k = `${cssFont}|${text}`;
+  if (!bodyStyle && typeof document !== "undefined") bodyStyle = getComputedStyle(document.body);
+  const spacing = (v: string | undefined) => (v && v !== "normal" ? v : "0px");
+  const letter = spacing(bodyStyle?.letterSpacing);
+  const word = spacing(bodyStyle?.wordSpacing);
+  const k = `${cssFont}|${letter}|${word}|${text}`;
   const hit = widthCache.get(k);
   if (hit !== undefined) return hit;
   if (!ctx && typeof document !== "undefined") ctx = document.createElement("canvas").getContext("2d");
   if (!ctx) return text.length * 7;
   ctx.font = cssFont;
+  ctx.letterSpacing = letter;
+  ctx.wordSpacing = word;
   const w = ctx.measureText(text).width;
   widthCache.set(k, w);
   return w;
@@ -234,9 +242,6 @@ export function tileName(shown: readonly (string | null | undefined)[], more: re
   const rest = more.filter((m) => !label.includes(typeof m === "string" ? m : m[1])).map((m) => (typeof m === "string" ? m : m[0]));
   return [label, ...rest].filter(Boolean).join(", ");
 }
-
-/** Modifier key that turns a wheel over a chart into a zoom (⌘ on Apple platforms; Ctrl works everywhere). */
-export const ZOOM_MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent) ? "⌘" : "Ctrl";
 
 /** Calls `onEscape` on Escape anywhere on the page. */
 export function useEscape(onEscape: () => void) {

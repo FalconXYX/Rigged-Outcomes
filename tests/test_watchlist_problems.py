@@ -10,7 +10,7 @@ Covers what each error means (outside, the setup's or the code's), a model
 the code names gone (said once), the model busy (the queries fall back to
 the questions, the open list keeps its last cards), Google News errors that
 pass or not, Polymarket answering 429s and timing out or refusing a walk,
-the site's API down or a locked token, a failed add's exception, and the
+the site's API down or a locked token, and the
 open list's day for a run started hours late.
 """
 import contextlib
@@ -26,7 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import requests  # noqa: E402
 
 from pipeline import polymarket_api  # noqa: E402
-from watchlist import ai, judge, net, news, opennow as O, problems as P, store, sync  # noqa: E402
+from watchlist import ai, judge, news, opennow as O, problems as P, store, sync  # noqa: E402
 from watchlist.common import DAY, to_epoch  # noqa: E402
 
 NOW = to_epoch("2026-11-16T04:17:00Z")
@@ -131,19 +131,6 @@ def test_what_each_error_means():
                 raise RuntimeError("prior history of 0xabc could not be fetched") from c
         except RuntimeError as e:
             assert P.classify(e) == kind, (cause, kind)
-    # a walk is not asked again when Polymarket says the request is wrong (waiting will not change that)
-    calls, sleeps = [], []
-
-    def wrong():
-        calls.append(1)
-        raise PE("HTTP 404 from https://gamma-api.polymarket.com/markets/keyset", status=404)
-    with captured():
-        try:
-            net.patiently(wrong, sleep=sleeps.append)
-            raise AssertionError("no error")
-        except PE:
-            pass
-    assert calls == [1] and sleeps == []
 
 
 def test_a_gone_model_is_the_codes_problem_and_said_once():
@@ -256,58 +243,15 @@ def test_polymarket_get_json_waits_out_429s_and_timeouts():
 
 
 def test_a_walk_polymarket_keeps_refusing_leaves_the_list_as_it_was():
-    sleeps, calls = [], []
-
     def refusing():
-        calls.append(1)
         raise polymarket_api.PolymarketAPIError("gave up after 5 attempts: HTTP 429", status=429)
-    with captured():
-        try:
-            net.patiently(refusing, "closed list", waits=(30, 120, 300), sleep=sleeps.append)
-            raise AssertionError("no error")
-        except polymarket_api.PolymarketAPIError:
-            pass
-    assert len(calls) == 4 and sleeps == [30, 120, 300]
-    # it comes back on the third try: the walk goes on
-    answers = [polymarket_api.PolymarketAPIError("timeout"), polymarket_api.PolymarketAPIError("503"), ["ok"]]
-
-    def flaky():
-        a = answers.pop(0)
-        if isinstance(a, Exception):
-            raise a
-        return a
-    sleeps.clear()
-    with captured():
-        assert net.patiently(flaky, sleep=sleeps.append) == ["ok"] and sleeps == list(net.WALK_WAITS[:2])
-    # an endpoint Polymarket retired raises at once (a code change, not an outage)
-    with captured():
-        try:
-            net.patiently(lambda: (_ for _ in ()).throw(polymarket_api.RetiredEndpointError("410")),
-                          sleep=sleeps.append)
-            raise AssertionError("no error")
-        except polymarket_api.RetiredEndpointError:
-            pass
-    # the open list: Run's walk asks again, and a walk that never answers changes nothing
-    events = [{"id": "1"}]
-    tries = [polymarket_api.PolymarketAPIError("HTTP 500"), events]
-
-    def walk(min_volume=None):
-        a = tries.pop(0)
-        if isinstance(a, Exception):
-            raise a
-        return a
-    waited = []
-    with swap((net, "install", lambda: None), (net, "walk_open_events", walk)), captured():
-        assert O.Run(store.connect(":memory:"), NOW, sleep=waited.append)._walk_gamma() == events
-    assert waited == [net.WALK_WAITS[0]]
     conn = store.connect(":memory:")
     with tempfile.TemporaryDirectory() as tmp, captured():
         out = os.path.join(tmp, "open.json")
         with open(out, "w") as f:
             f.write('{"days": ["last good"]}')
         try:
-            O.daily(conn=conn, now=NOW, client=BusyModel(), walk=refusing, out_path=out, news_cache_path=None,
-                    sleep=lambda s: None)
+            O.daily(conn=conn, now=NOW, client=BusyModel(), walk=refusing, out_path=out, sleep=lambda s: None)
             raise AssertionError("no error")
         except polymarket_api.PolymarketAPIError as e:
             assert P.classify(e) == "outside"
@@ -350,22 +294,6 @@ def test_the_api_down_or_a_locked_token():
         c.request("GET", "/api/job/work")
     except sync.ApiError as e:
         assert e.refused and not e.outage and c.session.calls == 1
-
-
-# ── a failed add ─────────────────────────────────────────────────────────────
-
-def test_a_failed_add_hands_over_its_exception():
-    from pipeline import add_market
-    down = polymarket_api.PolymarketAPIError("gave up on https://data-api.polymarket.com/v2/trades after 5 "
-                                             "attempts: HTTP 503", status=503)
-    # add_market.add itself hands its catch-all failures over with their exception and traceback
-    with tempfile.TemporaryDirectory() as tmp:
-        with open(os.path.join(tmp, "markets.json"), "w") as f:
-            f.write("[]")
-        got = add_market.add("0x" + "1" * 64, "s", "gemini-carbon", "Yes", root=tmp,
-                             steps={"gamma": lambda slug: (_ for _ in ()).throw(down)})
-        assert got["status"] == "failed" and got["error"] is down and "Traceback" in got["traceback"]
-        assert P.classify(got["error"]) == "outside"
 
 
 # ── a run started hours late ─────────────────────────────────────────────────

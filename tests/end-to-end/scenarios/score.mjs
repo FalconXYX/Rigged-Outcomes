@@ -127,37 +127,38 @@ const setHidden = (page, hidden) =>
     document.dispatchEvent(new Event("visibilitychange"));
   }, hidden);
 
-/** The market page's view tabs in one line ("Timeline | Flagged traders 3 | Insider score 2"). */
+const TABS = 'nav[aria-label="Market views"] a';
+const COUNT = '[data-component="CounterLabel"]';
+/** The market page's view tabs in one line ("Timeline | Flagged traders 3 | Insider score"). */
 const tabsOf = (page) =>
-  page.locator("nav.view-tabs a.view-tab").evaluateAll((as) =>
-    as
-      .map((a) => {
-        const label = [...a.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
-        const count = a.querySelector(".tab-count")?.textContent.trim();
-        return count ? `${label} ${count}` : label;
-      })
-      .join(" | "),
+  page.locator(TABS).evaluateAll(
+    (as, count) =>
+      as
+        .map((a) => {
+          const label = a.querySelector('[data-component="text"]')?.textContent.trim() ?? "";
+          const n = a.querySelector(count)?.textContent.trim();
+          return n ? `${label} ${n}` : label;
+        })
+        .join(" | "),
+    COUNT,
   );
-const scoreTab = (page, label) => page.locator("nav.view-tabs a.view-tab", { hasText: label });
+const scoreTab = (page, label) => page.locator(TABS, { hasText: label });
 /** A legend's items as "<label> <count>" (the label's own text, then its count). */
 const legendOf = (page, sel) =>
   page.locator(sel).evaluateAll((bs) =>
-    bs.map((b) => {
-      const label = [...b.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
-      return `${label} ${b.querySelector(".tr-legend-count")?.textContent.trim() ?? ""}`.trim();
-    }),
+    bs.map((b) => `${b.querySelector(".ro-key-name")?.textContent.trim()} ${b.querySelector(".ro-key-count")?.firstChild.textContent.trim()}`),
   );
-const tradersTab = (page) => page.locator("nav.view-tabs a.view-tab", { hasText: "Flagged traders" });
+const tradersTab = (page) => page.locator(TABS, { hasText: "Flagged traders" });
 const twoTabs = (t, label) => /^Timeline \| Flagged traders( [\d,]+)?$/.test(t) && !t.includes(label);
 
 /** What the Flagged traders tab shows: its four categories with counts, its stat tiles and its tab. */
 async function flaggedView(page) {
-  const sel = "ul.tr-legend[aria-label^='Risk categories'] button.legend-item";
+  const sel = "ul[aria-label='Whales by category'] button.ro-key-btn";
   await page.locator(sel).first().waitFor({ timeout: 30_000 });
   await sleep(500);
   return {
     legend: await legendOf(page, sel),
-    tiles: (await page.locator(".traders .stat-strip .stat").allInnerTexts()).map(norm),
+    tiles: (await page.locator(".traders .ro-finding").allInnerTexts()).map(norm),
     tab: norm(await tabsOf(page)).split(" | ").find((t) => t.startsWith("Flagged traders")) ?? "(none)",
   };
 }
@@ -610,7 +611,7 @@ await group("main", 0, { picks: 1, big: 1, days: 14, floors: [600_000, 400_000, 
     const c = reloaded ? await scoreChecks(page, data, label, errorsFrom) : { ok: false, notes: ["the tab is not there"], scored: scoredOf(data).scored.length };
     report.row(
       "the Insider score tab",
-      "#/m/<name>/score; band legend and counts as the published page's scores give them; the tab's count = whales in flagged bands; one strip dot per scored whale; the constellation and treemap drawn; a pinned wallet's card with a row per answered question and its score; the rubric's paragraph as the last section, as the page data has it, every placeholder filled, no disclaimer; no hedging words; no page errors",
+      "#/m/<name>/score; band legend and counts as the published page's scores give them; no counter on the tab; one strip dot per scored whale; the constellation and treemap drawn; a pinned wallet's card with a row per answered question and its score; the rubric's paragraph as the last section, as the page data has it, every placeholder filled, no disclaimer; no hedging words; no page errors",
       c.notes.join("; "),
       c.ok,
     );
@@ -641,7 +642,7 @@ await group("main", 0, { picks: 1, big: 1, days: 14, floors: [600_000, 400_000, 
       const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true });
       const pp = await newPage(phone);
       await pp.goto(`${stack.urls.site}#/m/${encodeURIComponent(name)}/score`);
-      const legendShown = await shows(pp.locator("ul.tr-legend[aria-label^='Bands'] button.legend-item").first(), 30_000);
+      const legendShown = await shows(pp.locator("ul[aria-label='Whales by band'] button.ro-key-btn").first(), 30_000);
       await sleep(1500);
       const m = await pp.evaluate(() => ({
         sw: document.documentElement.scrollWidth,
@@ -705,11 +706,11 @@ async function pinFirst(page, { tap = false } = {}) {
 /** The Insider score tab against the published page `data` (the page is on the market, any view). */
 async function scoreChecks(page, data, label, errorsFrom = 0, { unanswered = false } = {}) {
   const notes = [];
-  const { rubric, scored, bands, flagged } = scoredOf(data);
+  const { rubric, scored, bands } = scoredOf(data);
   if (!rubric || !scored.length) return { ok: false, notes: [`the published page has ${rubric ? "no scored whale" : "no traders.rubric"}`], scored: scored.length };
   await scoreTab(page, label).click();
   await page.waitForURL(/#\/m\/[^/]+\/score$/, { timeout: 10_000 }).catch(() => {});
-  const legendSel = "ul.tr-legend[aria-label^='Bands'] button.legend-item";
+  const legendSel = "ul[aria-label='Whales by band'] button.ro-key-btn";
   const legendShown = await shows(page.locator(legendSel).first(), 30_000);
   await sleep(1500);
   let ok = legendShown && /#\/m\/[^/]+\/score$/.test(page.url());
@@ -720,9 +721,10 @@ async function scoreChecks(page, data, label, errorsFrom = 0, { unanswered = fal
   ok &&= JSON.stringify(legend) === JSON.stringify(want);
   notes.push(`legend "${legend.join(", ")}" (page data: "${want.join(", ")}")`);
 
-  const count = norm(await scoreTab(page, label).locator(".tab-count").innerText().catch(() => ""));
-  ok &&= count.replace(/[^\d]/g, "") === String(flagged);
-  notes.push(`tab count ${count || "-"} (flagged bands: ${flagged})`);
+  // the Insider score tab carries no counter (its number named nothing)
+  const count = await scoreTab(page, label).locator(COUNT).count();
+  ok &&= count === 0;
+  notes.push(`tab counters ${count}`);
 
   const dots = await page.locator("svg.tr-sp g.sp-dots circle.dot").count();
   const constellation = await page.locator("section[aria-labelledby='tr-constellation-title'] svg.tr-svg circle.dot").count();
@@ -743,14 +745,17 @@ async function scoreChecks(page, data, label, errorsFrom = 0, { unanswered = fal
   if (about?.text) {
     const shown = await shows(box, 5000);
     const h = shown && about.heading ? straight(await box.locator("h2").textContent()) : null;
-    const para = shown ? straight(await box.locator("p").textContent()) : null;
+    if (shown) await box.locator("h2 button").click(); // the row is closed at first
+    const opened = shown && (await shows(box.locator(".tr-weight-name").first(), 5000));
+    const asked = opened ? (await box.locator(".tr-weight-name").allInnerTexts()).map(norm) : [];
+    const weighed = rubric.questions.filter((q) => q.weight > 0).sort((a, b) => b.weight - a.weight).map((q) => q.label);
     const atFoot = shown ? await page.locator(".market-view .traders").evaluate((t) => t.lastElementChild?.matches("section.tr-about") ?? false).catch(() => false) : false;
     const holes = `${about.heading ?? ""} ${about.text}`.match(/[{}]/g)?.length ?? 0;
     const disclaims = [...new Set((`${about.heading ?? ""} ${about.text}`.match(DISCLAIM) ?? []).map((x) => x.toLowerCase()))];
-    const good = shown && para === straight(about.text) && (!about.heading || h === straight(about.heading)) && atFoot && !holes && !disclaims.length;
+    const good = opened && JSON.stringify(asked) === JSON.stringify(weighed) && (!about.heading || h === straight(about.heading)) && atFoot && !holes && !disclaims.length;
     ok &&= good;
     notes.push(
-      `paragraph ${shown ? `"${h ?? ""}: ${para.slice(0, 90)}…" ${para === straight(about.text) ? "as the page data has it" : "differs from the page data"}; ${atFoot ? "the tab's last section" : "not the tab's last section"}; unfilled placeholders ${holes}; disclaimers: ${disclaims.join(", ") || "none"}` : "missing"}`,
+      `explainer ${opened ? `"${h ?? ""}", its questions ${asked.join(", ")} ${JSON.stringify(asked) === JSON.stringify(weighed) ? "as the page data weighs them" : `(page data: ${weighed.join(", ")})`}; ${atFoot ? "the tab's last section" : "not the tab's last section"}; unfilled placeholders ${holes}; disclaimers: ${disclaims.join(", ") || "none"}` : "missing"}`,
     );
   } else {
     const none = (await box.count()) === 0;
@@ -943,7 +948,7 @@ await group("quota", 8, { picks: 2, min: MID }, "quota", async (stack, browser, 
     await ownTab.evaluate((n) => (window.location.hash = `#/m/${n}/score`), tr.t.name);
     await sleep(3000);
     const swapped = ownTab.url().split("#")[1];
-    const legendShown = await shows(ownTab.locator("ul.tr-legend[aria-label^='Risk categories'] button.legend-item").first(), 15_000);
+    const legendShown = await shows(ownTab.locator("ul[aria-label='Whales by category'] button.ro-key-btn").first(), 15_000);
     const alerts = [...openAlerts, ...(await alertsOn(ownTab))];
     const shownOk = twoTabs(openTabs, label) && twoTabs(reloadTabs, label) && page.loads === loads && /\/traders$/.test(swapped) && legendShown && !alerts.length && !errorsOf(page, errorsFrom).length && !ownTab.errors.length;
     report.row(
@@ -1302,8 +1307,8 @@ await group("daily", 24, { picks: 2, min: MID }, "answer", async (stack, browser
   A.page = await newPage(A.context);
   await A.page.goto(`${stack.urls.site}#/watchlist?day=${wp.day}`);
   const openCard = A.page.locator("article.op-card").filter({ has: A.page.locator("h3.cl-card-title", { hasText: w1.question.slice(0, 80) }) }).first();
-  await openCard.getByRole("button", { name: "Watch this market" }).waitFor({ timeout: 60_000 });
-  await openCard.getByRole("button", { name: "Watch this market" }).click();
+  await openCard.getByRole("button", { name: /^Watch\b/ }).waitFor({ timeout: 60_000 });
+  await openCard.getByRole("button", { name: /^Watch\b/ }).click();
   const watching = await shows(openCard.locator(".wl-act", { hasText: "Watching" }).first(), 20_000);
   const tw = track(stack, w1.cid ?? wp.condition_id);
   const tv = track(stack, vp.condition_id);

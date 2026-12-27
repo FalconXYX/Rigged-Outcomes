@@ -1,0 +1,100 @@
+/* ── Treemap ───────────────────────────────────────────────────────── */
+
+/* One finger scrolls the page, two pinch it: the treemap has no zoom gesture of its own. */
+.tr-tm {
+  touch-action: pan-y pinch-zoom;
+}
+
+/* A category shown or hidden fades; zoom frames set opacity themselves, so the fade is off while one runs. */
+.tr-tm .tile {
+  cursor: pointer;
+  transition: opacity var(--ro-duration-chart) var(--motion-easing-move);
+}
+
+.tr-tm.animating .tile {
+  pointer-events: none;
+  transition: none;
+}
+
+.tr-tm .tile:focus {
+  outline: none;
+}
+
+/* Hover highlights the tile, focus dims the rest. */
+.tr-tm .tile > * {
+  transition:
+    opacity var(--ro-duration-hover) var(--motion-easing-hover),
+    filter var(--ro-duration-hover) var(--motion-easing-hover);
+}
+
+.tr-tm .tile.dim > * {
+  opacity: var(--ro-dim-series);
+}
+
+.tr-tm .tile:hover:not(.tile-header) > rect {
+  filter: var(--look-tile-over);
+}
+
+/* Category bands: the icon names the category, the text stays ink. No figure in the treemap is tabular, since the
+   canvas that measures its words can't measure those. */
+.tr-tm .hdr-l {
+  font-weight: 600;
+}
+
+.tr-tm .hdr-p,
+.tr-tm .hdr-r {
+  font-weight: 500;
+}
+
+/* Remainder tiles ("N more accounts"): hatch lines over a light wash. */
+.tr-tm .hatch-line {
+  stroke-width: 1.6;
+  stroke-opacity: 0.34;
+}
+
+/* Label halo in the wash color keeps text clean over the hatch. */
+.tr-tm .leaf-text.on-hatch {
+  paint-order: stroke;
+  stroke-width: 3.5px;
+  stroke-linejoin: round;
+}
+
+.tr-tm .leaf-text,
+.tr-tm .hdr-label {
+  pointer-events: none;
+}
+
+.tr-tm .leaf-text .l1 {
+  font-weight: 600;
+}
+
+/* Full-strength ink: weight alone sets the $ line apart (a fade drops it under 4.5:1 on light tiles). */
+.tr-tm .leaf-text .l2 {
+  font-weight: 500;
+}
+
+/* Labels fade in only as a zoom settles (Treemap toggles .labels-fade), never on a resize or font swap. */
+.tr-tm.labels-fade .leaf-text,
+.tr-tm.labels-fade .hdr-label {
+  animation: tr-fade-in var(--ro-duration-chart) var(--motion-easing-enter);
+}
+
+@keyframes tr-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The one you point at or pin: the blue ring every chart gives it. */
+.tile-outline,
+.tile-gap {
+  fill: none;
+  stroke: var(--fgColor-accent);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.tile-gap {
+  stroke: var(--bgColor-default);
+  stroke-width: 1;
+}

@@ -12,8 +12,8 @@ counted, or (shares minted, then sold) a bet on the OTHER outcome. Those rows
 were scored as winning whales until November 2026 (about a third of every
 market's whale set).
 
-Prior history comes from Data API v2 (/v2/activity?user=…&type=TRADE&end=<first
-trade>) through polymarket_api.history_totals; the v1 endpoint this
+Prior history comes from Data API v2 (/v2/activity?user=…&type=TRADE&end=<a
+second before the first trade>) through polymarket_api.history_totals; the v1 endpoint this
 script used until November 2026 was retired (HTTP 410). The v1 fetcher also
 returned whatever it had on a rate limit or an error, which scored busy
 wallets as "0 prior trades / 100 % concentrated / suspicious"; the v2 fetcher
@@ -22,20 +22,11 @@ new account.
 
 Each history is added up page by page as it arrives (polymarket_api.
 history_totals), so ten wallets at once take a few MB, not the hundreds that
-holding every row took. score_frame scores a clean frame in memory, whales in
-the clean file's order (the order once depended on which history came back
-first). add_market's steps call
-select_whales, whale_cutoff and score_whale on their own, a batch of whales
-per step.
+holding every row took. The add's steps fetch them a batch of whales at a
+time, and add_market.score puts the frame together from select_whales,
+whale_cutoff and score_whale, whales in the clean file's order.
 """
-from concurrent.futures import ThreadPoolExecutor, as_completed
-
 import pandas as pd
-
-from pipeline import polymarket_api
-from backend import outcomes
-
-WORKERS = 10
 
 # Configuration Constants
 FIRST_X_TRADES = 10
@@ -106,11 +97,6 @@ INSIDER_COLS = [
     "target_trade_time", "market_title",
 ]
 
-def history_totals(user_address, cutoff_ts):
-    """What a whale's score needs of its history, added up page by page:
-    {"stake", "txs", "trades", "capped"} (polymarket_api.history_totals)."""
-    return polymarket_api.history_totals(user_address, cutoff_ts)
-
 def wallet_for(row):
     """The address whose history is scored: the clean row's eoa_address when
     it holds one, else the proxy wallet (user_id). cleandata.py writes an
@@ -123,8 +109,8 @@ def wallet_for(row):
     return str(row["user_id"]).strip().lower()
 
 def whale_cutoff(row):
-    """The epoch second of a clean row's first trade: its history is read up to and including it."""
-    return int(pd.to_datetime(row["first_trade"]).timestamp())
+    """The last epoch second of a clean row's prior history: the one before its first trade."""
+    return int(pd.to_datetime(row["first_trade"]).timestamp()) - 1
 
 
 def score_whale(row, totals):
@@ -160,7 +146,7 @@ def score_whale(row, totals):
     }
 
 
-def select_whales(m, df, quiet=False):
+def select_whales(m, df):
     """(whales, market_title): the clean frame's rows to score for market entry `m`, in the frame's order, and
     the market's title. Adds is_winner to df. Raises ValueError when correct_outcome contradicts win_status."""
     market_title = df["market_title"].iloc[0] if "market_title" in df.columns else m["name"]
@@ -172,21 +158,9 @@ def select_whales(m, df, quiet=False):
     correct_outcome = m.get("correct_outcome")
     check_correct_outcome(df, correct_outcome, m["name"])
     df["is_winner"] = winner_mask(df, correct_outcome)
-    mask, sweeps, exits = whale_set(df, threshold, highlighted)
+    mask, _, _ = whale_set(df, threshold, highlighted)
 
-    whales = df[mask].copy()
-
-    if not quiet:
-        if sweeps.any():
-            print(f"  left out {int(sweeps.sum())} near-certain position(s) (average price >= {NEAR_CERTAIN_ODDS:.2f}, "
-                  f"${df.loc[sweeps, 'dollar_amount'].sum():,.0f}): resolution sweeps, not informed bets")
-        if exits.any():
-            print(f"  left out {int(exits.sum())} SELL row(s) of the winning outcome "
-                  f"(${df.loc[exits, 'dollar_amount'].sum():,.0f}): exits or bets on the other side, not winning bets")
-        if whales.empty:
-            print(f"  ! no whale met the ${threshold:,.0f} threshold on the {correct_outcome or 'winning'} side "
-                  f"(below {NEAR_CERTAIN_ODDS:.2f}); writing the header only")
-    return whales, market_title
+    return df[mask].copy(), market_title
 
 
 def insiders_frame(results, market_title):
@@ -199,37 +173,6 @@ def insiders_frame(results, market_title):
     else:
         out_df = pd.DataFrame(columns=INSIDER_COLS)
     return out_df[INSIDER_COLS]
-
-
-def score_frame(m, df, totals_for=None, workers=WORKERS):
-    """The _insiders.csv frame of market entry `m` from its clean frame (not changed). totals_for(wallet,
-    cutoff) -> history_totals' dict (default: fetched, `workers` at a time). Whales in the frame's order. A
-    history that cannot be fetched raises: a whale is never scored without it."""
-    df = df.copy()
-    whales, market_title = select_whales(m, df)
-    print(f"Found {len(whales)} whales matching criteria. Fetching historical API data...")
-    totals_for = totals_for or history_totals
-    rows = [row for _, row in whales.iterrows()]
-    found = [None] * len(rows)
-    done = 0
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        futures = {outcomes.submit(pool, totals_for, wallet_for(row), whale_cutoff(row)): i
-                   for i, row in enumerate(rows)}
-        for future in as_completed(futures):
-            i = futures[future]
-            try:
-                found[i] = score_whale(rows[i], future.result())
-            except Exception as e:
-                # Never score a whale whose history could not be fetched (that
-                # is how the v1 run manufactured "new account" rows); abort
-                # the market and say which wallet failed.
-                pool.shutdown(wait=False, cancel_futures=True)
-                raise RuntimeError(f"prior history of {wallet_for(rows[i])} (first trade {rows[i]['first_trade']}) "
-                                   f"could not be fetched; no _insiders.csv written for {m['name']}: "
-                                   f"{type(e).__name__}: {e}") from e
-            done += 1
-            print(f"Processed {done}/{len(rows)} whales", end="\r", flush=True)
-    return insiders_frame(found, market_title)
 
 
 def check_correct_outcome(df, correct_outcome, name):

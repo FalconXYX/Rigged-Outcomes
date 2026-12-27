@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -21,8 +20,9 @@ export default defineConfig({
     {
       name: "content-security-policy",
       apply: "build",
-      transformIndexHtml(html) {
-        const own = [...html.matchAll(/<script>([^]*?)<\/script>/g)].map((m) => `'sha256-${createHash("sha256").update(m[1]).digest("base64")}'`);
+      async transformIndexHtml(html) {
+        const sha256 = async (s: string) => btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))));
+        const own = await Promise.all([...html.matchAll(/<script>([^]*?)<\/script>/g)].map(async (m) => `'sha256-${await sha256(m[1])}'`));
         const content = `script-src 'self' ${own.join(" ")} https://challenges.cloudflare.com; object-src 'none'; base-uri 'none'`;
         return [{ tag: "meta", attrs: { "http-equiv": "Content-Security-Policy", content }, injectTo: "head-prepend" }];
       },

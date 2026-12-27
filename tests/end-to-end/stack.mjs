@@ -21,7 +21,7 @@
 // environment, the Worker wakes only the local step server, and Python stubs Gemini and refuses production hosts
 // (py/sitecustomize.py). With --scores the step function also gets WALLET_SCORES=on (an add goes on to the wallet
 // rubric's wallets.score) and the Decisions API stand-in's mode file, <state>/gemini-mode, starting at the mode
-// given (answer, quota, busy or fallback, then any of the switches polymarket and refuse; a scenario changes it
+// given (answer, quota or busy, then any of the switches polymarket and refuse; a scenario changes it
 // with stack.gemini("answer refuse")). Every stack's Python also gets the Gemini stand-in's models file,
 // <state>/models.txt, empty at start (every model request gets today's 429 "per day"): a scenario has a model answer
 // Open now's check and prompts in a mode of its own with stack.models({"gemma-4-31b-it": "busy",
@@ -31,7 +31,7 @@
 //
 //   node tests/end-to-end/stack.mjs --port-base 9500 [--state DIR] [--bot-fail] [--daily] [--no-cron]
 //                                   [--picks N] [--cards N] [--big N] [--crowd N] [--min DOLLARS] [--days N] [--max-s S]
-//                                   [--open-days-ago N] [--unlikely] [--named] [--scores answer|quota|busy|fallback]
+//                                   [--open-days-ago N] [--unlikely] [--named] [--scores answer|quota|busy]
 //                                   [--quiet] [--keep]
 //
 // stays up until Ctrl-C. Scenarios import startStack() instead.
@@ -53,7 +53,7 @@ export const REPO = join(HERE, "..", "..");
 export const TERMINAL = ["done", "partial", "failed", "cancelled", "missed", "skipped"];
 
 /** The Decisions API stand-in's modes, and the switches that may follow one (py/sitecustomize.py). */
-export const GEMINI_MODES = ["answer", "quota", "busy", "fallback"];
+export const GEMINI_MODES = ["answer", "quota", "busy"];
 export const GEMINI_SWITCHES = ["polymarket", "refuse"];
 
 /** A stand-in mode line ("answer", "answer refuse polymarket"), or an error naming what is wrong with it. */
@@ -271,7 +271,7 @@ export async function startStack(opts) {
     // what every Python process of the stack sees: the Gemini stand-in (and its models file), bytecode and /tmp in
     // the state folder
     const pyEnv = {
-      PYTHONPATH: [opts.pyPath, join(HERE, "py")].filter(Boolean).join(":"),
+      PYTHONPATH: join(HERE, "py"),
       PYTHONPYCACHEPREFIX: join(state, "pycache"),
       E2E_STUB: "1",
       E2E_LOG_DIR: dirs.logs,

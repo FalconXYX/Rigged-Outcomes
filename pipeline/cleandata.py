@@ -9,8 +9,6 @@ import csv
 import io
 from dataclasses import dataclass
 
-COLUMNS = ["user_id", "eoa_address", "market_id", "market_title", "outcome", "side", "avg_odds", "contracts",
-           "dollar_amount", "win_status", "first_trade", "last_trade", "num_trades"]
 
 @dataclass
 class Group:
@@ -24,9 +22,9 @@ class Group:
 
 
 def clean_rows(rows):
-    """The positions (dicts with COLUMNS) of raw trade rows: an iterable of dicts with the raw CSV's columns, the
-    numbers as numbers or as their text, consumed once and never held (a market's fills can be hundreds of
-    thousands). Returns (positions, number of raw rows)."""
+    """The positions (dicts, the clean CSV's columns) of raw trade rows: an iterable of dicts with the raw CSV's
+    columns, the numbers as numbers or as their text, consumed once and never held (a market's fills can be hundreds
+    of thousands). Returns (positions, number of raw rows)."""
     all_outcomes: set[str] = set()
     groups: dict[tuple[str, str, str], Group] = {}
     n = 0

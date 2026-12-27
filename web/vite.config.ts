@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -14,6 +15,16 @@ export default defineConfig({
       transform(code, id) {
         const i = code.indexOf("@media (prefers-color-scheme");
         return /primitives\/dist\/css\/functional\/themes\/(light|dark)\.css$/.test(id) && i > 0 ? code.slice(0, i) : null;
+      },
+    },
+    // scripts run only from the site's own files, index.html's theme script and Turnstile (a meta tag: GitHub Pages sends no headers)
+    {
+      name: "content-security-policy",
+      apply: "build",
+      transformIndexHtml(html) {
+        const own = [...html.matchAll(/<script>([^]*?)<\/script>/g)].map((m) => `'sha256-${createHash("sha256").update(m[1]).digest("base64")}'`);
+        const content = `script-src 'self' ${own.join(" ")} https://challenges.cloudflare.com; object-src 'none'; base-uri 'none'`;
+        return [{ tag: "meta", attrs: { "http-equiv": "Content-Security-Policy", content }, injectTo: "head-prepend" }];
       },
     },
   ],

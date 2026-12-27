@@ -45,7 +45,10 @@
 /* on a phone the links are icons: 16 or 28 px to the eye, 44 to the finger */
 @media (max-width: 767.98px) {
   .market-facts {
+    flex-wrap: wrap; /* a visitor's own larger text or spacing */
     gap: var(--base-size-12);
+    height: auto;
+    min-height: var(--control-small-size);
   }
 
   .market-facts > a::after,
@@ -174,7 +177,7 @@
   margin-bottom: var(--base-size-16);
 }
 
-@media (min-width: 640px) and (max-width: 1279.98px) {
+@media (min-width: 768px) and (max-width: 1279.98px) {
   .market-sk-figures {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--base-size-24);

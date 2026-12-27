@@ -19,11 +19,12 @@
 //   node tests/end-to-end/scenarios/markers.mjs [--port-base 9640] [--market fired] [--state DIR] [--bot-fail]
 //                                               [--headed] [--wait-open SECONDS] [--verbose] [--keep]
 //
-// Screenshots of failures go to --shots (default <scratchpad>/e2e-shots/markers). The stack's state folder is
+// Screenshots of failures go to --shots (default <tmp>/e2e-shots/markers). The stack's state folder is
 // removed when every scenario passed (--keep keeps the stack running and its folder). The table is written there
 // as JSON too (results-all.json; results-botfail.json with --bot-fail). Exit 0 passed, 1 failed.
 
 import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launch } from "../lib/browser.mjs";
 import { secs, sleep } from "../lib/proc.mjs";
@@ -34,9 +35,7 @@ const args = parseArgs(process.argv.slice(2));
 const opts = stackOptions({ "port-base": 9640, picks: 1, cards: 1, ...args, quiet: !args.verbose });
 const MARKET = String(args.market ?? "fired");
 const WAIT_OPEN_MS = Number(args["wait-open"] ?? 180) * 1000;
-const SHOTS = String(
-  args.shots ?? "/private/tmp/claude-501/-Users-parthjain-Documents-Code-CCT416-Rigged-Outcomes/be509dc4-4b5f-41b9-a722-8a1126673a44/scratchpad/e2e-shots/markers",
-);
+const SHOTS = String(args.shots ?? join(tmpdir(), "e2e-shots", "markers"));
 mkdirSync(SHOTS, { recursive: true });
 
 /** Words that hedge or say something doesn't work; none of them may show on the market page. */
@@ -109,7 +108,7 @@ const panelText = async (page) =>
     : "";
 
 /**
- * Type a label and press "Add marker". Resolves when the add has ended (the button reads "Add marker" again), then
+ * Type a label and press "Add marker". Resolves when the add has ended (the field is empty again, or an error shows), then
  * reads the row or the error: { ok, ms, error, status } (status: the POST /api/markers answer, or "none" when it
  * never got one).
  */
@@ -129,13 +128,13 @@ async function addMarker(page, label) {
   page.on("requestfailed", onFail);
   const at = Date.now();
   await page.locator('.tl-ev-form button[type="submit"]').click();
-  // the row shows at once, before the bot check and the save: decide only once the button reads "Add marker" again
+  // the row shows at once, before the bot check and the save: decide only once the label field is empty again, or an error shows
   const ended = await page
-    .waitForFunction(() => document.querySelector('.tl-ev-form button[type="submit"]')?.textContent === "Add marker", null, { timeout: 60_000 })
+    .waitForFunction(() => document.querySelector("#tl-ev-error") || document.querySelector('.tl-ev-form input:not([type="datetime-local"])')?.value === "", null, { timeout: 60_000 })
     .then(() => true, () => false);
   const ms = Date.now() - at;
   const row = page.locator(".tl-ev-list li .tl-ev-label", { hasText: label });
-  const err = page.locator(".tl-ev-error");
+  const err = page.locator("#tl-ev-error");
   const which = !ended ? "timeout" : (await err.count()) ? "error" : (await row.count()) ? "row" : "none";
   await sleep(300); // let the response listener settle
   page.off("response", onRes);
@@ -256,7 +255,7 @@ try {
       check(await apiHas("E2E first marker"), "the API lists it");
       const text = await panelText(A);
       check(!HEDGE.test(text), `no hedging text in the panel${HEDGE.test(text) ? `: "${text.match(HEDGE)[0]}"` : ""}`);
-      check(!(await A.locator(".tl-ev-error").count()), "no error shows");
+      check(!(await A.locator("#tl-ev-error").count()), "no error shows");
     });
 
     await scenario("second", "It shows for a second browser context", 'a person opening the page after the add sees it at once, tagged "added", with no Remove', async (note, check) => {
@@ -309,7 +308,7 @@ try {
       const gone = await A.locator(".tl-ev-list li", { hasText: "E2E second marker" }).waitFor({ state: "detached", timeout: 30_000 }).then(() => Date.now() - at, () => null);
       check(gone !== null, `gone from A's list ${gone !== null ? `${s(gone)} after the click` : "never (30 s)"}`);
       check((await chartLines(A)) === linesBefore - 1, `A's chart lost its line (${linesBefore} -> ${await chartLines(A)})`);
-      check(!(await A.locator(".tl-ev-error").count()), "no error shows");
+      check(!(await A.locator("#tl-ev-error").count()), "no error shows");
       const removed = !(await apiHas("E2E second marker"));
       if (removed) removedHere++;
       check(removed, "the API no longer lists it");

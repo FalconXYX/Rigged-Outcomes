@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { HOUR, zoomDomain } from "../src/views/timeline/domain.ts";
-import { placeNames } from "../src/views/timeline/names.ts";
+import { EVENT_ROWS, placeEvents, placeNames } from "../src/views/timeline/names.ts";
 
 const full = [0, 1000 * HOUR];
 
@@ -11,8 +11,8 @@ test("zoomDomain: two fingers keep the moment between them, down to an hour and 
   const [a, b] = zoomDomain([200 * HOUR, 400 * HOUR], full, 0.5, 0.25, 0.5); // opened to twice as wide, moved right
   assert.equal(b - a, 100 * HOUR);
   assert.equal(a + 0.5 * (b - a), 250 * HOUR); // what was a quarter in stands in the middle now
-  const near = zoomDomain([200 * HOUR, 210 * HOUR], full, 0.001, 0.5);
-  assert.deepEqual(near, [204.5 * HOUR, 205.5 * HOUR]);
+  const near = zoomDomain([200 * HOUR, 210 * HOUR], full, 0.001, 0.25);
+  assert.deepEqual(near, [202.25 * HOUR, 203.25 * HOUR]);
   assert.deepEqual(zoomDomain([200 * HOUR, 400 * HOUR], full, 99, 0.1), full);
   assert.deepEqual(zoomDomain([0, 100 * HOUR], full, 0.5, 0, 0.5), [0, 50 * HOUR]); // never past the market's ends
 });
@@ -36,4 +36,14 @@ test("placeNames: no name touches another, the odds line, an event's label or th
       for (const o of [...labels, ...boxes.slice(0, i)]) assert.ok(b.x0 >= o.x1 || o.x0 >= b.x1 || b.y0 >= o.y1 || o.y0 >= b.y1, `at ${at}: name ${i} touches another or the label`);
     });
   }
+});
+
+test("placeEvents: a crowd of visitors' markers fills three rows at most, and the market's own keeps its place", () => {
+  const crowd = Array.from({ length: 20 }, (_, i) => ({ x: 300 + i * 0.1, w: 140, added: true }));
+  const placed = placeEvents([...crowd, { x: 302, w: 90 }], 800);
+  assert.equal(placed.find((e) => !e.added).row, 0);
+  assert.equal(placed.filter((e) => e.row >= 0).length, EVENT_ROWS);
+  assert.deepEqual(placed.map((e) => e.x), placed.map((e) => e.x).sort((a, b) => a - b));
+  const apart = placeEvents([{ x: 0, w: 100 }, { x: 400, w: 100, added: true }, { x: 800, w: 100 }], 800);
+  assert.deepEqual(apart.map((e) => [e.cx, e.row]), [[50, 0], [400, 0], [750, 0]]); // inside the plot, all in the first row
 });

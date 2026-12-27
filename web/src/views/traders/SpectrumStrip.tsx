@@ -159,16 +159,31 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
     const rows = restRows.get(cat);
     return (d) => d.g.id === cat && !!rows?.has(d.row);
   }, [focus, restRows]);
+  const one = focus?.kind === "wallet";
+  const lights = one ? null : isOn;
+  const dotsEl = useMemo(
+    () =>
+      dots.map((d) => (
+        <g key={d.row} data-g={d.g.id} className={hidden.has(d.g.id) ? "off" : lights && !lights(d) ? "dim" : undefined} style={{ fill: d.g.color }}>
+          <circle className="dot" data-w={keys[d.row]} cx={d.x} cy={d.sy} r={d.r} />
+        </g>
+      )),
+    [dots, hidden, lights, keys],
+  );
   const litBand = focus && focus.kind !== "wallet" ? focus.category : focus?.kind === "wallet" ? byRow.get(focus.row)?.g.id : undefined;
 
   const focusDot = focus?.kind === "wallet" ? byRow.get(focus.row) : undefined;
   const pinDot = pin ? byRow.get(pin.row) : undefined;
   const showTip = !!focusDot && focus?.source === "spectrum" && !hidden.has(focusDot.g.id);
   // The tooltip stays mounted (its live region must exist before the first arrow step) and keeps the last
-  // wallet while it fades out.
-  const lastTip = useRef(focusDot);
-  if (showTip) lastTip.current = focusDot;
-  const tipDot = lastTip.current;
+  // wallet and footer while it fades out: other words there would be read out again.
+  const lastTip = useRef<{ dot: NonNullable<typeof focusDot>; footer: string } | null>(null);
+  if (showTip)
+    lastTip.current = {
+      dot: focusDot,
+      footer: pin?.row === focusDot.row ? "Pinned · click again to unpin" : svgFocused ? "Enter to pin details" : "Click to pin details",
+    };
+  const tipDot = lastTip.current?.dot;
 
   const cuts = useMemo(() => {
     const s = new Set<number>([lo, hi]);
@@ -211,17 +226,7 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
                 })}
               </g>
 
-              <g className="sp-dots">
-                {dots.map((d) => {
-                  const off = hidden.has(d.g.id);
-                  const dim = !off && isOn && !isOn(d);
-                  return (
-                    <g key={d.row} data-g={d.g.id} className={off ? "off" : dim ? "dim" : undefined} style={{ fill: d.g.color }}>
-                      <circle className="dot" data-w={keys[d.row]} cx={d.x} cy={d.sy} r={d.r} />
-                    </g>
-                  );
-                })}
-              </g>
+              <g className={one ? "sp-dots dim" : "sp-dots"}>{dotsEl}</g>
 
               {/* The bands as one rail, 2px surface gaps at the cut-offs. */}
               <g className="sp-rail">
@@ -267,7 +272,7 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
                   group={tipDot.g}
                   rubric={rubric}
                   siblings={(walletRows.get(data.traders[tipDot.row].id)?.length ?? 1) - 1}
-                  footer={pin?.row === tipDot.row ? "Pinned · click again to unpin" : svgFocused ? "Enter to pin details" : "Click to pin details"}
+                  footer={lastTip.current?.footer}
                 />
               )}
             </Tooltip>

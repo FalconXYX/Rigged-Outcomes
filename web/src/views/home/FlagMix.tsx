@@ -11,6 +11,7 @@ export const FLAG_CATS: { key: TraderCategory; label: string; color: string }[] 
 
 function shareLabel(s: number) {
   if (s < 0.005) return "<1%";
+  if (s >= 0.995 && s < 1) return ">99%";
   return `${Math.round(s * 100)}%`;
 }
 

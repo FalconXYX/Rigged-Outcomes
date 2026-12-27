@@ -5,7 +5,9 @@
   margin-bottom: var(--base-size-24);
 }
 
+/* never shorter than the screen, so a filter that leaves few cards can't scroll the page under the pop-up */
 .markets {
+  min-height: calc(100svh - var(--ro-header-h));
   padding-block: var(--base-size-8) var(--base-size-48);
   scroll-margin-top: calc(-1 * var(--base-size-8));
 }
@@ -162,6 +164,11 @@
   padding-block: 0 var(--base-size-8);
 }
 
+/* inside the row: the pop-up's sticky heading covers what stands over the first one */
+.markets .mk-pop-sort [role="option"]:focus-visible {
+  outline-offset: -2px;
+}
+
 .mk-pop-sort li {
   margin-inline: var(--base-size-8);
 }
@@ -313,7 +320,8 @@
 }
 
 /* Stretched link: the title's ::after covers the card, so the whole card opens the timeline. The link is the
-   clamped block itself, so it stays one box for the title glide. Two lines on phones, one with an ellipsis from 768. */
+   clamped block itself, so it stays one box for the title glide. One line with an ellipsis where a card is wide enough,
+   else two. */
 a.mc-link {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -328,7 +336,14 @@ a.mc-link {
   scroll-margin-top: var(--base-size-48);
 }
 
-@media (min-width: 768px) {
+/* two lines' room for a short title too, so the charts in a row stay level */
+@media (min-width: 1012px) and (max-width: 1279.98px) {
+  .mc-title {
+    min-height: 2lh;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1011.98px), (min-width: 1280px) {
   a.mc-link {
     display: block;
     white-space: nowrap;
@@ -344,8 +359,14 @@ a.mc-link::after {
   border-radius: var(--borderRadius-medium);
 }
 
-a.mc-link:is(:hover, :focus-visible) {
+a.mc-link:focus-visible {
   text-decoration-line: underline;
+}
+
+@media (hover: hover) {
+  a.mc-link:hover {
+    text-decoration-line: underline;
+  }
 }
 
 a.mc-link:focus-visible {
@@ -415,7 +436,7 @@ a.mc-link:focus-visible::after {
   height: calc(2 * var(--text-title-size-small) * var(--text-title-lineHeight-small));
 }
 
-@media (min-width: 768px) {
+@media (min-width: 768px) and (max-width: 1011.98px), (min-width: 1280px) {
   .mc-bone-title {
     height: calc(var(--text-title-size-small) * var(--text-title-lineHeight-small));
   }

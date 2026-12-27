@@ -46,7 +46,6 @@ import contextlib
 import io
 import json
 import os
-import re
 import sys
 import tempfile
 import threading
@@ -56,20 +55,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import requests  # noqa: E402
 
-import fake_api  # noqa: E402
 from fake_api import FakeApi  # noqa: E402
 from backend import contract as C  # noqa: E402
 from backend import outcomes  # noqa: E402
 from backend.outcomes import Later  # noqa: E402
-from watchlist import ai, blobs, judge, kinds as K, news, opennow as O, state, steps, store, upsets  # noqa: E402
+from watchlist import ai, blobs, judge, kinds as K, news, opennow as O, state, steps, store, sync, upsets  # noqa: E402
 import test_watchlist_opennow as TO  # noqa: E402
 from watchlist.common import day_shift, days_from, local_bounds, local_day, to_epoch  # noqa: E402
-
-# the fake API takes the backend's blob names (site:*, scratch:*) as the Worker does (CONTRACT.blob_names)
-fake_api.BLOB_NAME = re.compile("|".join(f"(?:{p})" for p in C.CONTRACT["blob_names"].values()) +
-                                r"|^(cache:news|list:(closed|open))$")
-fake_api.HISTORY = re.compile(r"^(state|site:(index|closed|open)\.json)$")
-fake_api.PREFIX = re.compile(r"^[a-z0-9:._/-]{0,40}$")
 
 _TMP = tempfile.TemporaryDirectory(prefix="ro-steps-")      # every step's folder, removed at exit
 NOW = to_epoch("2026-11-19T09:05:00Z")          # 04:05 in Toronto: the daily run's start
@@ -259,9 +251,12 @@ def _fake_ask(client, prompt, items, schema, key):
                        "reason": "a surprise"} for x in items}, "fake")
 
 
-def _closed_run(api, w, now, run, closed, search, judged=None):
-    """The closed list's steps of one daily run, start to end, with the fakes; judged: the model's batches. Returns
-    the closed.publish step's context (the run's report lines in its meta_sent)."""
+CLOSED_KINDS = ("closed.scan", "closed.label", "closed.query", "closed.news", "closed.judge", "closed.publish")
+
+
+def _closed_run(api, w, now, run, closed, search, judged=None, kinds=CLOSED_KINDS):
+    """The closed list's steps of one daily run, start to end (or kinds of them), with the fakes; judged: the
+    model's batches. Returns the last step's context (the run's report lines in its meta_sent)."""
     from watchlist import net
 
     def ask(client, prompt, items, schema, key):
@@ -274,8 +269,8 @@ def _closed_run(api, w, now, run, closed, search, judged=None):
                                                                          for m in ms}),
                (news, "search", search)):
         w.results[run] = {"daily:work": {"now": now, "work": {"watched": [], "requests": [], "added": []}}}
-        for kind in ("closed.scan", "closed.label", "closed.query", "closed.news", "closed.judge", "closed.publish"):
-            ctx = Ctx(api, w, kind, run=run, now=now)
+        for kind in kinds:
+            ctx = Ctx(api, w, kind, run=run, now=now, laters=3)      # its waits for a failed search are used up
             getattr(steps, kind.replace(".", "_"))(ctx)
     return ctx
 
@@ -511,6 +506,37 @@ def test_a_closed_search_that_blips_is_asked_again_and_a_bad_answer_is_asked_at_
                 cursor = ctx.cursor
         assert [o and o[0] for o in outs] == ["partial"] * steps.BAD_ANSWER_RETRIES + [None], (e, outs)
         assert cursor["refused"] == [m["conditionId"]], (e, cursor)
+    # a market the model leaves out of a good answer is asked again the same way, the others' verdicts kept
+    api, w = _fresh()
+    other = _closed_market(1, "2026-11-18T21:00:00Z", 50_000)
+
+    def leaves_one_out(client, prompt, items, schema, key):
+        got, model = _fake_ask(client, prompt, items, schema, key)
+        return {k: v for k, v in got.items() if k != judge.short_id(m)}, model
+    _closed_run(api, w, NOW, "daily:2026-11-19", [m, other], _found, kinds=CLOSED_KINDS[:4])
+    cursor, outs = None, []
+    with Patch((judge, "_ask", leaves_one_out)):
+        for _ in range(steps.BAD_ANSWER_RETRIES + 1):
+            ctx = Ctx(api, w, "closed.judge", run="daily:2026-11-19", now=NOW, cursor=cursor)
+            outs.append(steps.closed_judge(ctx))
+            cursor = outs[-1][1] if outs[-1] else None
+    assert [o and o[0] for o in outs] == ["partial"] * steps.BAD_ANSWER_RETRIES + [None], outs
+    assert [k for k in w.results["daily:2026-11-19"] if k.startswith("closed.judge:")] == \
+        [f"closed.judge:{other['conditionId']}"]
+
+
+def test_a_failed_closed_search_brings_the_step_back():
+    api, w = _fresh()
+    QUIET.clear()
+    ms = [_closed_market(i, "2026-11-18T20:00:00Z", 50_000 + i) for i in range(2)]
+    run, bad = "daily:2026-11-19", _news_down_for("Project0")
+    _closed_run(api, w, NOW, run, ms, bad, kinds=CLOSED_KINDS[:4])
+    found = f"closed.news:{ms[1]['conditionId']}"
+    del w.results[run][found]
+    with Patch((news, "search", bad)):
+        assert raises(lambda: steps.closed_news(Ctx(api, w, "closed.news")), outcomes.Later).reason == "news_limited"
+        assert found in w.results[run]                                      # the others are searched all the same
+        assert steps.closed_news(Ctx(api, w, "closed.news", laters=3)) is None
 
 
 def test_the_runs_report_counts_every_market_it_could_not_check():
@@ -649,19 +675,27 @@ def test_the_gta_vi_market_leaves_the_list_once_the_game_is_out():
                                            {"title": "GTA 6 delayed again"}]) is None
     out = {"title": "GTA 6 is out now and players are already finding Lucia's fate", "source": "IGN",
            "published": "2026-11-18T15:00:00Z", "url": "u"}
-    assert K.released_headline("GTA VI", [out]) is out
+    too = {"title": "GTA 6 review: a triumph", "source": "The Guardian", "published": "2026-11-18T14:00:00Z",
+           "url": "u2"}
+    # one outlet is not enough, however many headlines it has; nor are two about a film's tickets or embargo
+    assert K.released_headline("GTA VI", [out, too]) is out
+    assert K.released_headline("GTA VI", [out, dict(too, source="IGN")]) is None
+    assert K.released_headline("Avengers: Doomsday", [
+        {"title": "Avengers: Doomsday ticket sales break records", "source": "Variety"},
+        {"title": "Avengers: Doomsday tickets sold out in hours", "source": "Deadline"},
+        {"title": "Avengers: Doomsday review embargo date revealed", "source": "The Direct"}]) is None
     assert K.released_work("Will Trump appear in New York?") is None
     # the full name for the initials (either way), and the signs of a work out: a review, sales, a patch, players
     for title in ("Grand Theft Auto 6 review: Vice City is a triumph", "GTA 6 review: the best Rockstar game, but not "
                   "without flaws", "GTA 6 sales top 50 million in first week", "GTA 6 patch 1.02 fixes crashes",
                   "GTA 6 players are finding Easter eggs", "GTA 6 ending explained"):
-        assert K.released_headline("GTA VI", [{"title": title}]), title
-    assert K.released_headline("Grand Theft Auto VI", [{"title": "GTA 6 review: stunning"}])
+        assert K.released_headline("GTA VI", [{"title": title, "source": "Kotaku"}, out]), title
+    assert K.released_headline("Grand Theft Auto VI", [{"title": "GTA 6 review: stunning", "source": "IGN"}, too])
     # still to come: anywhere in the headline, or "will", "expected", "could" next to the name
     for title in ("Will GTA 6 be delayed again?", "GTA 6 release date: everything we know", "What players want from "
                   "GTA 6 before launch", "GTA 6 expected to break sales records", "GTA 6 could top GTA 5 sales",
                   "GTA 5 review ten years on"):
-        assert K.released_headline("GTA VI", [{"title": title}]) is None, title
+        assert K.released_headline("GTA VI", [{"title": title, "source": x} for x in ("IGN", "Kotaku")]) is None, title
     conn = store.connect(":memory:")
     # yesterday's list had the GTA VI card
     store.save_open_day(conn, "2026-11-18", "updated", NOW - 86400, [{"id": gta, "place": "stays", "label": "listed",
@@ -671,7 +705,7 @@ def test_the_gta_vi_market_leaves_the_list_once_the_game_is_out():
     story = {"key": gta, "group": 2, "kind": "personnel_pick", "names": {"subject": "GTA VI"}, "place": "any_day",
              "head": {"title": "Will Jason or Lucia die in GTA VI?", "rules": "Rockstar's game Grand Theft Auto VI",
                       "markets": [{"question": "Will Jason or Lucia die in GTA VI?"}]},
-             "headlines": [dict(out, ts=to_epoch(out["published"]))]}
+             "headlines": [dict(h, ts=to_epoch(h["published"])) for h in (out, too)]}
     r.stories = {gta: story}
     with Patch((O, "sentences", lambda s, now=None: {"settles": "the game is out"})):
         assert r.released_works([gta]) == [gta]
@@ -730,7 +764,8 @@ def test_a_person_filed_dated_card_is_searched_and_dropped_once_the_game_is_out(
     conn = store.connect(":memory:")
     store.save_open_day(conn, "2026-11-18", "updated", NOW - 86400, [{"id": gta, "place": "stays", "label": "listed",
                                                                    "listed_since": "2026-11-10",
-                                                                   "headlines": [review]}])
+                                                                   "headlines": [review, dict(
+                                                                       review, source="IGN", url="u2")]}])
     q = "Will Jason or Lucia die in GTA VI?"
     ev = {"id": "gta", "event_id": "gta", "title": q, "rules": "",
           "markets": [{"id": "m-gta", "question": q, "end_ts": NOW + 60 * 86400, "until": "2027-01-17"}]}
@@ -763,7 +798,12 @@ def test_a_model_reading_of_out_is_recorded_for_good():
     with Patch((O, "sentences", lambda s, now=None: {"settles": "it"}),
                (O, "check_out", lambda a, given, names: {"out": h, "out_status": "out", "unmatched": None})):
         r.read([{"key": "a", "sha": "x", "given": [h], "run": 1}])
-    assert store.open_answered(conn) == {"a"} and "a" in r.answered
+    assert store.open_answered(conn) == {"a": NOW} and "a" in r.answered
+    # a market that entered the pool after that reading is another story under the same name ("Next Claude Opus
+    # (5.7+) released by...?" after 5.6 came out); one that was already in it stays blocked
+    for entered, blocked in ((NOW - 86400, {"a"}), (NOW, {"a"}), (NOW + 40 * 86400, set())):
+        r.stories = {"a": dict(_story("a"), entered_ts=entered)}
+        assert r.read_as_out() == blocked, entered
 
 
 # ── Open now in steps, against one run of the same day ──────────────────────
@@ -792,7 +832,7 @@ def test_open_now_in_steps_makes_the_list_one_run_makes():
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "open.json")
         O.daily(conn=store.connect(":memory:"), now=TO.NOW, client=TO.FakeClient(), walk=lambda: TO.EVENTS,
-                search=TO.fake_search, out_path=out, news_cache_path=None, sleep=lambda s: None, workers=1)
+                search=TO.fake_search, out_path=out, sleep=lambda s: None, workers=1)
         with open(out) as f:
             single = [(c["id"], c["place"]) for c in json.load(f)["days"][0]["cards"]]
     assert stepped == single and stepped, (stepped, single)
@@ -977,6 +1017,75 @@ def _fresh():
     return api, w
 
 
+def test_a_news_feed_that_refuses_keeps_the_last_cards():
+    api, w = _fresh()
+    client, kinds = TO.FakeClient(), ("open.read", "open.out", "open.publish")
+    _open_day(api, w, client, kinds=("open.walk", "open.name", "open.news") + kinds)
+    cards = [c["id"] for c in blobs.get_json(api, "site:open.json")[1]["days"][0]["cards"]]
+    day2 = TO.NOW + 86400
+    run = _open_day(api, w, client, kinds=("open.walk", "open.name"), now=day2)
+    asked = []
+
+    def refused(q, **kw):
+        asked.append(q)
+        raise news.NewsError("news search: HTTP 429", transient=True)
+    with _gated(client, search=refused), Patch((steps, "_sleep", lambda ctx, s: None)):
+        assert raises(lambda: steps.open_news(_octx(api, w, "open.news", run, day2)),
+                      outcomes.Later).reason == "news_limited"
+        assert len(asked) == O.NEWS_DOWN_AFTER * O.NEWS_TRIES
+        assert steps.open_news(_octx(api, w, "open.news", run, day2, laters=3)) is None
+        for kind in kinds:
+            assert getattr(steps, kind.replace(".", "_"))(_octx(api, w, kind, run, day2)) is None
+    day = blobs.get_json(api, "site:open.json")[1]["days"][0]
+    assert day["day"] == local_day(day2) and day["status"] == O.STATUS_STALE
+    assert cards and [c["id"] for c in day["cards"]] == cards
+
+
+def test_one_failed_open_search_and_an_empty_walk_are_asked_again():
+    from watchlist import net
+    api, w = _fresh()
+    client = TO.FakeClient()
+    run, failed = _open_day(api, w, client, kinds=("open.walk", "open.name")), []
+
+    def one_fails(q, **kw):
+        if not failed or q == failed[0]:
+            failed.append(q)
+            raise news.NewsError("news search: HTTP 503", transient=True)
+        return TO.fake_search(q, **kw)
+    with _gated(client, search=one_fails), Patch((steps, "_sleep", lambda ctx, s: None)):
+        assert raises(lambda: steps.open_news(_octx(api, w, "open.news", run)), outcomes.Later).reason == "news_limited"
+        stored = len(w.news)
+        assert stored and steps.open_news(_octx(api, w, "open.news", run, laters=3)) is None and len(w.news) == stored
+    with Patch((net, "walk_open_events", lambda min_volume=0: [])):
+        assert raises(lambda: steps.open_walk(_octx(api, w, "open.walk", run)),
+                      outcomes.Later).reason == "polymarket_down"
+
+
+def test_the_watchlist_look_comes_back_when_polymarket_is_down():
+    from pipeline import polymarket_api
+    api, w = _fresh()
+    looked = []
+
+    def down(conn, story):
+        looked.append(story)
+        raise polymarket_api.PolymarketAPIError("gave up after 4 attempts", status=503)
+    run = "daily:2026-11-19"
+    w.results[run] = {"daily:work": {"now": NOW, "work": {"watched": [{"story": s} for s in "abc"]}}}
+    with Patch((sync, "story_markets", down)):
+        assert raises(lambda: steps.watch_check(Ctx(api, w, "watch.check")), outcomes.Later).reason == "polymarket_down"
+        assert looked == ["a"]
+        assert steps.watch_check(Ctx(api, w, "watch.check", laters=3)) is None       # then on without them
+    assert looked == ["a", "a", "b", "c"] and w.results[run]["watch:done"] == {"finished": []}
+
+
+def test_the_readings_found_add_up_over_a_jobs_claims():
+    r = O.Run(store.connect(":memory:"), NOW)
+    r.found = 3
+    first = steps._left_of(r, steps.READ_LEFT)
+    r.found = 0
+    assert first["found"] == 3 and steps._left_of(r, steps.READ_LEFT, first)["found"] == 3
+
+
 def test_a_gated_step_probes_only_when_it_has_work():
     # no story has a headline to read: open.read asks nothing, so it never checks its model (no record) and ends
     # done; open.name, which has stories to name, checked its own once
@@ -1066,7 +1175,7 @@ def test_busy_part_way_keeps_the_readings():
     with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
         out = os.path.join(tmp, "open.json")
         O.daily(conn=store.connect(":memory:"), now=TO.NOW, client=TO.FakeClient(), walk=lambda: TO.EVENTS,
-                search=TO.fake_search, out_path=out, news_cache_path=None, sleep=lambda s: None, workers=1)
+                search=TO.fake_search, out_path=out, sleep=lambda s: None, workers=1)
         with open(out) as f:
             single = [(c["id"], c["place"]) for c in json.load(f)["days"][0]["cards"]]
     assert stepped == single and len(stepped) == 3 and doc["days"][0]["status"] == "updated", (stepped, single)

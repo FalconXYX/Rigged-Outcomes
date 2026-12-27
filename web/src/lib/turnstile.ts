@@ -69,6 +69,7 @@ function once(ts: Turnstile, sitekey: string, action: BotAction, slot: HTMLEleme
       if (done) return;
       done = true;
       window.clearTimeout(timer);
+      window.clearInterval(gone);
       try {
         if (id) ts.remove(id);
       } catch {
@@ -78,6 +79,8 @@ function once(ts: Turnstile, sitekey: string, action: BotAction, slot: HTMLEleme
       if (token) resolve(token);
       else reject(new BotError("bot_check"));
     };
+    // Cloudflare says nothing once its box has left the page (the pop-up it stood in was closed)
+    const gone = window.setInterval(() => !box.isConnected && finish(null), 250);
     const wait = (msec: number) => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => finish(null), msec);
@@ -109,24 +112,22 @@ function once(ts: Turnstile, sitekey: string, action: BotAction, slot: HTMLEleme
 
 /**
  * A fresh token for `action`, shown (if Cloudflare asks for a click) in
- * `slot`, or in a small corner box when the control has none. Tries twice.
+ * `slot`, or in a small corner box when the control has none, or its slot has left the page. Tries twice.
  */
 export async function botToken(sitekey: string, action: BotAction, slot?: HTMLElement | null): Promise<string> {
   const ts = await load();
-  let host = slot;
-  let temp: HTMLElement | null = null;
-  if (!host || !host.isConnected) {
-    temp = document.createElement("div");
-    temp.className = "ts-corner";
-    document.body.appendChild(temp);
-    host = temp;
-  }
-  try {
-    try {
-      return await once(ts, sitekey, action, host);
-    } catch {
-      return await once(ts, sitekey, action, host);
+  let temp: HTMLElement | undefined;
+  const run = () => {
+    if (slot?.isConnected) return once(ts, sitekey, action, slot);
+    if (!temp) {
+      temp = document.createElement("div");
+      temp.className = "ts-corner";
+      document.body.appendChild(temp);
     }
+    return once(ts, sitekey, action, temp);
+  };
+  try {
+    return await run().catch(run);
   } finally {
     temp?.remove();
   }

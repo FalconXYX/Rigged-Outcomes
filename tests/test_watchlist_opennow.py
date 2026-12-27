@@ -71,15 +71,12 @@ last cards that can still take a place stay, none added, "not updated
 today"); one story's reading failing; a re-run on the same news asking
 nothing; a re-run while the model is down keeping the day's list; every
 step reading refused stopping only the step readings; a rebuild reading no
-new step; naming down; a changed event read again; a dry run asking
-nothing.
+new step; naming down; a changed event read again.
 
 The run's time budget on a fake clock (no step reading starts in the time
 kept for "already out", which stops when the budget is spent; what was
 read is kept and the list is made from it; a killed run keeps its
-readings; news past the budget, or down, keeps the last list); a busy
-model's long pause (after three busy answers, reset by an answer, never
-past the budget); the step readers stopping once the model is down; the
+readings; news past the budget, or down, keeps the last list); the step readers stopping once the model is down; the
 catch-up run (what it can read; only what the day's run left is read,
 with no search, naming or new pool entry; a reading that changes nothing
 leaves the list byte for byte). And a gated run (a daily-run step's, watchlist.steps.Gate): its
@@ -865,7 +862,7 @@ def test_the_day_record_notes_the_stories_searched():
     conn = store.connect(":memory:")
     with tempfile.TemporaryDirectory() as tmp:
         s = O.daily(conn=conn, now=NOW, client=FakeClient(), walk=lambda: EVENTS, search=fake_search,
-                    out_path=os.path.join(tmp, "open.json"), news_cache_path=None, sleep=lambda s: None, workers=1,
+                    out_path=os.path.join(tmp, "open.json"), sleep=lambda s: None, workers=1,
                     news_limit=2)
     # the dated answer due in two days takes one of the two searches (it is searched every day), the rotation the other
     info = store.get_open_day(conn, "2026-11-13")["info"]
@@ -882,14 +879,14 @@ def test_a_dated_answer_due_soon_is_searched_every_day_and_needs_it():
     conn = store.connect(":memory:")
     with contextlib.redirect_stdout(io.StringIO()):
         s = O.daily(conn=conn, now=NOW, client=FakeClient(), walk=lambda: EVENTS, search=fake_search, out_path=None,
-                    news_cache_path=None, sleep=lambda x: None, workers=1, news_limit=3)
+                    sleep=lambda x: None, workers=1, news_limit=3)
     day = store.get_open_day(conn, "2026-11-13")
     assert TURNER_K in day["info"]["searched"] and RUR_K not in day["info"]["searched"], day["info"]["searched"]
     assert ("dated" in [c["place"] for c in day["cards"]]) and s["status"] == "updated"
     # a story the day's searches did not cover takes no place, whatever its "already out" reading read: Turner's
     # reading made today read no headline, which must never stand for a search
     with contextlib.redirect_stdout(io.StringIO()):
-        r = O.make_run(conn, NOW, client=FakeClient(), walk=lambda: EVENTS, search=fake_search, news_cache_path=None,
+        r = O.make_run(conn, NOW, client=FakeClient(), walk=lambda: EVENTS, search=fake_search,
                        sleep=lambda x: None, workers=1)
     r.searched.discard(TURNER_K)
     with contextlib.redirect_stdout(io.StringIO()):
@@ -912,7 +909,7 @@ def test_step_readings_take_the_likeliest_steps_first():
     c = FakeClient()
     with contextlib.redirect_stdout(io.StringIO()):
         O.daily(conn=conn, now=NOW, client=c, walk=lambda: EVENTS, search=search, out_path=None,
-                news_cache_path=None, sleep=lambda s: None, workers=1, reads_left=1)
+                sleep=lambda s: None, workers=1, reads_left=1)
     assert _asked(c.steps_asked()) == [ACME_Q, ACME_Q], _asked(c.steps_asked())
     # the order itself: the latest list's cards, then the stories that would take the places (their evidence), then
     # the horizon's nearest ring, then the most signals, the core kinds, the newest
@@ -1473,7 +1470,6 @@ def test_a_card_shows_a_step_only_when_one_moved_it_up_and_its_timing():
                               "ends_at": "2027-01-01T04:59:00Z", "ends_local": "2026-12-31T23:59:00-05:00",
                               "reveal_at": None, "left_s": 32 * DAY + 3 * 3600 + 59 * 60,
                               "written_at": "2026-11-29T20:00:00-05:00"}
-    assert O.left_text(card["timing"]["left_s"]) == "32 days 3 hours"
     # written hours after the run (a busy day's publish): the time left counts from when the list is written
     late = O.build_card(story, {"place": "deadline"}, "new", "2026-11-29", TESLA_STEPS, None, now,
                         written_at=now + 18 * 3600)
@@ -1495,16 +1491,13 @@ def test_a_card_shows_a_step_only_when_one_moved_it_up_and_its_timing():
     turner = O.card_timing({"place": "dated"}, {"until": "2027-03-31", "end_ts": to_epoch("2027-04-01T03:59:00Z")},
                            "2026-12-10", now, written_at=now + 3600)
     assert (turner["reveal_at"], turner["ends_local"]) == ("2026-12-10T00:00:00-05:00", "2027-03-31T23:59:00-04:00")
-    assert turner["left_s"] == to_epoch("2026-12-10T05:00:00Z") - (now + 3600) and \
-        O.left_text(turner["left_s"]) == "10 days 3 hours"
+    assert turner["left_s"] == to_epoch("2026-12-10T05:00:00Z") - (now + 3600)
     assert turner["written_at"] == "2026-11-29T21:00:00-05:00"
     # on its reveal day (a dated answer is a candidate then while its market is open) nothing is left
     assert O.card_timing({"place": "dated"}, {"until": "2026-12-10", "end_ts": to_epoch("2026-12-10T23:59:00Z")},
                          "2026-12-10", to_epoch("2026-12-10T09:00:00Z"))["left_s"] == 0
     assert O.card_timing({"place": "any_day"}, {"until": None, "end_ts": None}, None, now)["left_s"] is None
     assert O.card_timing({"place": "dated"}, {"until": None, "end_ts": now + DAY}, None, now)["left_s"] is None
-    assert [O.left_text(s) for s in (DAY + 4 * 3600, 20 * 3600, 45 * 60, DAY, 0)] == [
-        "1 day 4 hours", "20 hours", "45 minutes", "1 day", "0 minutes"]
 
 
 def test_what_makes_a_headline_a_repeat():
@@ -2139,7 +2132,7 @@ class FakeClient:
 
 def _run(conn, now, client, out, search=fake_search):
     return O.daily(conn=conn, now=now, client=client, walk=lambda: EVENTS, search=search, out_path=out,
-                   news_cache_path=None, sleep=lambda s: None, workers=1)
+                   sleep=lambda s: None, workers=1)
 
 
 # a card as open.json publishes it; the stored card also keeps event_ids and slugs (O.INTERNAL_CARD_KEYS)
@@ -2173,12 +2166,6 @@ def test_whole_runs():
         assert [c["place"] for c in day["cards"]] == ["dated", "new step", "new step"]
         assert day["new_today"] == 3 and day["held_back"] == 1 and s1["new_today"] == 3
         assert RUR_K not in [p["id"] for p in s1["picks"]] and [h["id"] for h in s1["held_back"]] == [RUR_K]
-        assert [p["steps_from"] for p in s1["picks"]] == ["none needed (dated)", {"model": 1}, {"model": 1}]
-        # the time left: to the market's end, or to the start of a dated answer's reveal day in Toronto
-        assert [(p["due"], p["ends_at"], p["left"]) for p in s1["picks"]] == [
-            ("2026-11-15", "2026-11-16T00:00:00Z", "1 day 20 hours"), ("2026-12-31", "2027-01-01T00:00:00Z",
-                                                                        "48 days 15 hours"),
-            ("2026-12-31", "2027-01-01T00:00:00Z", "48 days 15 hours")]
         # one step prompt per any-day story with a new headline, then the second reading of each that marked a
         # step, in reverse order; the dated story is not read for steps
         steps = client.steps_asked()
@@ -2341,7 +2328,7 @@ def test_the_second_reading_is_only_for_the_places():
     c = MergerNames()
     with contextlib.redirect_stdout(io.StringIO()):
         s = O.daily(conn=conn, now=NOW, client=c, walk=lambda: _merger_events(8), search=merger_news, out_path=None,
-                    news_cache_path=None, sleep=lambda x: None, workers=1)
+                    sleep=lambda x: None, workers=1)
     assert s["requests"]["steps 1"] == 8 and s["requests"]["steps 2"] == K.PER_DAY + O.CONFIRM_SPARE == 5, s["requests"]
     key = {i: O.story_key(f"Firm{i} and Rival{i} merger announced by...?") for i in range(8)}
     runs = {i: [r["run"] for r in store.open_answer_history(conn, key[i], O.PROMPT_VERSION)] for i in range(8)}
@@ -2351,7 +2338,7 @@ def test_the_second_reading_is_only_for_the_places():
     again = MergerNames()
     with contextlib.redirect_stdout(io.StringIO()):
         O.daily(conn=conn, now=NOW + 600, client=again, walk=lambda: _merger_events(8), search=merger_news,
-                out_path=None, news_cache_path=None, sleep=lambda x: None, workers=1)
+                out_path=None, sleep=lambda x: None, workers=1)
     assert not again.steps_asked() and not again.outs_asked()
 
 
@@ -2370,12 +2357,12 @@ def test_one_second_reading_a_story_whatever_its_days():
         O.SECOND_READINGS, O.CONFIRM_SPARE = 0, 0
         with contextlib.redirect_stdout(io.StringIO()):
             O.daily(conn=conn, now=NOW, client=MergerNames(), walk=lambda: _merger_events(4), search=merger_news,
-                    out_path=None, news_cache_path=None, sleep=lambda x: None, workers=1)
+                    out_path=None, sleep=lambda x: None, workers=1)
         O.SECOND_READINGS = 3
         c = MergerNames()
         with contextlib.redirect_stdout(io.StringIO()):
             s = O.daily(conn=conn, now=NOW + DAY, client=c, walk=lambda: _merger_events(4), search=news2,
-                        out_path=None, news_cache_path=None, sleep=lambda x: None, workers=1)
+                        out_path=None, sleep=lambda x: None, workers=1)
     finally:
         O.SECOND_READINGS, O.CONFIRM_SPARE = saved
     assert s["requests"]["steps 1"] == 4 and s["requests"]["steps 2"] == 3, s["requests"]
@@ -2420,7 +2407,7 @@ def test_a_failed_second_reading_costs_only_its_story():
     c = SecondGoesWrong({"Firm5"})
     with contextlib.redirect_stdout(io.StringIO()):
         s = O.daily(conn=conn, now=NOW, client=c, walk=lambda: _merger_events(8), search=merger_news, out_path=None,
-                    news_cache_path=None, sleep=lambda x: None, workers=1)
+                    sleep=lambda x: None, workers=1)
     assert s["status"] == "updated" and not s["model_down"], s["model_down"]
     assert [p["id"] for p in s["picks"]] == [key[0], key[1], key[3]], s["picks"]
     assert s["step_failed"] == [key[5]] and c.calls["Firm6"] == 2 and s["requests"]["steps 2"] == 7, s["requests"]
@@ -2428,15 +2415,14 @@ def test_a_failed_second_reading_costs_only_its_story():
     conn = store.connect(":memory:")
     with contextlib.redirect_stdout(io.StringIO()):
         s = O.daily(conn=conn, now=NOW, client=SecondGoesWrong({"Firm1"}), walk=lambda: _merger_events(8),
-                    search=merger_news, out_path=None, news_cache_path=None, sleep=lambda x: None, workers=1)
+                    search=merger_news, out_path=None, sleep=lambda x: None, workers=1)
     assert s["status"] == "updated" and [p["id"] for p in s["picks"]] == [key[0], key[3], key[4]], s["picks"]
     # busy every try for three stories in a row, over the rounds, is the step model being down: its readings stop,
     # and the list is made from what was read (a step only ranks): still updated
     conn = store.connect(":memory:")
     with contextlib.redirect_stdout(io.StringIO()):
         s = O.daily(conn=conn, now=NOW, client=SecondGoesWrong({"Firm5", "Firm6", "Firm7"}, busy=True),
-                    walk=lambda: _merger_events(8), search=merger_news, out_path=None, news_cache_path=None,
-                    sleep=lambda x: None, workers=1)
+                    walk=lambda: _merger_events(8), search=merger_news, out_path=None, sleep=lambda x: None, workers=1)
     assert s["status"] == "updated" and not s["model_down"], s["model_down"]
     assert s["steps_down"].startswith("step reading: the model was busy"), s["steps_down"]
     assert [p["id"] for p in s["picks"]] == [key[0], key[1], key[3]], s["picks"]
@@ -2450,7 +2436,7 @@ def test_a_failed_second_reading_costs_only_its_story():
     conn = store.connect(":memory:")
     with contextlib.redirect_stdout(io.StringIO()):
         s = O.daily(conn=conn, now=NOW, client=RefuseSteps(), walk=lambda: _merger_events(8), search=merger_news,
-                    out_path=None, news_cache_path=None, sleep=lambda x: None, workers=1)
+                    out_path=None, sleep=lambda x: None, workers=1)
     assert s["status"] == "updated" and not s["model_down"] and s["steps_down"] == \
         "step reading: the request was refused (all 8 readings failed)", s["steps_down"]
     assert [(p["id"], p["place"]) for p in s["picks"]] == [(key[i], "deadline") for i in range(3)], s["picks"]
@@ -2483,7 +2469,7 @@ def test_a_story_not_searched_today_takes_no_reading_for_a_place():
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             s1 = O.daily(conn=conn, now=NOW, client=MergerNames(), walk=lambda: _merger_events(8), search=merger_news,
-                         out_path=None, news_cache_path=None, sleep=lambda x: None, workers=1)
+                         out_path=None, sleep=lambda x: None, workers=1)
     finally:
         O.CONFIRM_SPARE = spare
     assert [p["id"] for p in s1["picks"]] == [key[0], key[1], key[2]]
@@ -2492,7 +2478,7 @@ def test_a_story_not_searched_today_takes_no_reading_for_a_place():
     c = MergerNames()
     with contextlib.redirect_stdout(io.StringIO()):
         s2 = O.daily(conn=conn, now=NOW + DAY, client=c, walk=lambda: events, search=merger_news, out_path=None,
-                     news_cache_path=None, news_cache=StoredNews({"Firm1", "Firm2", "Firm6", "Firm7"}),
+                     news_cache=StoredNews({"Firm1", "Firm2", "Firm6", "Firm7"}),
                      cached_news=True, sleep=lambda x: None, workers=1)
     asked = sorted({p.split("Market question: ")[1].split()[0] for p in c.steps_asked()})
     assert asked == ["Firm6", "Firm7"], asked
@@ -2511,7 +2497,7 @@ def test_a_story_with_a_live_step_is_searched_every_day():
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             O.daily(conn=conn, now=NOW, client=MergerNames(), walk=lambda: _merger_events(8), search=merger_news,
-                    out_path=None, news_cache_path=None, sleep=lambda x: None, workers=1)
+                    out_path=None, sleep=lambda x: None, workers=1)
     finally:
         O.CONFIRM_SPARE = spare
     # three more merger stories, named, that no day searched yet
@@ -2542,7 +2528,7 @@ def test_no_step_still_three_cards():
         cards = json.load(open(out))["days"][0]["cards"]
         assert [(c["id"], c["place"]) for c in cards] == [(TURNER_K, "dated"), (ROE_K, "deadline"), (ACME_K, "deadline")]
         assert all(c["headline"] is None and not any(h["step"] for h in c["headlines"]) for c in cards)
-        assert s["status"] == "updated" and [p["steps_from"] for p in s["picks"][1:]] == [{"model": 0}] * 2
+        assert s["status"] == "updated"
 
 
 def test_every_card_is_checked_each_day_with_its_own_steps():
@@ -2571,7 +2557,7 @@ def test_every_card_is_checked_each_day_with_its_own_steps():
         c = FakeClient()
         with contextlib.redirect_stdout(io.StringIO()):
             s = O.daily(conn=conn, now=NOW + DAY, client=c, walk=lambda: EVENTS, search=quiet_acme, out_path=out,
-                        news_cache_path=None, sleep=lambda x: None, workers=1, out_left=0)
+                        sleep=lambda x: None, workers=1, out_left=0)
         assert not c.outs_asked() and s["status"] == "updated" and s["picks"] == [], s["picks"]
         assert store.get_open_day(conn, "2026-11-14")["cards"] == []
     # a week on, no headline of the last 7 days names Roe, Acme or Ruritania and their steps are past LIVE_DAYS: an
@@ -2687,7 +2673,7 @@ def _list_day(conn, now, out, step_client, events):
     (summary, the day as open.json has it)."""
     with contextlib.redirect_stdout(io.StringIO()):
         s = O.daily(conn=conn, now=now, client=FakeClient(), step_client=step_client, walk=lambda: events,
-                    search=fake_search, out_path=out, news_cache_path=None, sleep=lambda s: None, workers=1)
+                    search=fake_search, out_path=out, sleep=lambda s: None, workers=1)
     return s, json.load(open(out))["days"][0]
 
 
@@ -2911,7 +2897,7 @@ def test_a_rebuild_reads_no_new_step():
         made = store.get_open_day(conn, "2026-11-13")
         c = FakeClient()
         s2 = O.daily(conn=conn, now=made["run_at"], client=c, walk=lambda: EVENTS, search=plus_search,
-                     out_path=out, news_cache_path=None, sleep=lambda s: None, workers=1, read_steps=False)
+                     out_path=out, sleep=lambda s: None, workers=1, read_steps=False)
         assert not c.steps_asked() and s2["status"] == "updated", s2["step_reading"]
         day = json.load(open(out))["days"][0]
         assert [x["id"] for x in day["cards"]] == [TURNER_K, ROE_K, ACME_K] and day["run_at"] == "2026-11-13T09:00:00Z"
@@ -2932,7 +2918,7 @@ def test_naming_down_does_not_cost_the_day():
         s = _run(conn, NOW, busy, out)
         assert s["names_down"] and not s["model_down"] and s["status"] == "updated", s
         assert len([p for p in busy.prompts if p.startswith("You fill in names")]) == O.MODEL_TRIES
-        assert s["stories"]["named"] == 0 and s["picks"] == []
+        assert s["picks"] == []
         # the same day's re-run names them, reads them and lists them
         s2 = _run(conn, NOW, FakeClient(), out)
         assert not s2["names_down"] and s2["status"] == "updated" and len(s2["picks"]) == 3, s2["picks"]
@@ -2971,21 +2957,6 @@ def test_a_changed_event_is_read_again():
         assert all(h["data"]["settles"].startswith("This market will resolve to Yes if Jane Roe") for h in hist + sh)
 
 
-def test_dry_run_asks_nothing():
-    conn = store.connect(":memory:")
-
-    class NoModel:
-        def generate(self, *a, **k):
-            raise AssertionError("a dry run asked the model")
-
-    s = O.daily(conn=conn, now=NOW, client=NoModel(), walk=lambda: EVENTS, search=fake_search, out_path=None,
-                dry_run=True, news_cache_path=None, sleep=lambda s: None)
-    assert s["would_ask"]["names (stories)"] == 4 and s["would_ask"]["reveal dates (markets)"] == 1
-    assert store.pool_entries(conn) == {} and store.open_days(conn) == []          # nothing stored
-    # nothing named (a dry run asks nothing): no story can take a place, so none is searched or shortlisted
-    assert s["shortlist"] == [] and s["counts"]["news searches to make"] == 0
-
-
 # ── the run's time budget (a fake clock: minutes pass only when the fake model or feed answers) ──
 
 class Clock:
@@ -3019,7 +2990,7 @@ def _timed_run(conn, now, client, out, budget, search=fake_search):
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         s = O.daily(conn=conn, now=now, client=client, walk=lambda: EVENTS, search=search, out_path=out,
-                    news_cache_path=None, sleep=lambda s: None, workers=1, budget=budget)
+                    sleep=lambda s: None, workers=1, budget=budget)
     return s, buf.getvalue().splitlines()
 
 
@@ -3072,28 +3043,6 @@ class BusyFor(FakeClient):
         return super().generate(prompt, schema)
 
 
-def test_a_busy_model_gets_a_long_pause_and_an_answer_resets_it():
-    # three busy answers in a row (30-45 s apart), then the wait before the next try is a pause of 5-10 minutes;
-    # the answer starts the count again
-    c, slept = BusyFor(3), []
-    assert O.ask(c, O.OUT_PROMPT, None, sleep=slept.append) == ({"answers": []}, "fake-lite")
-    assert len(slept) == 3 and all(30 <= s <= 45 for s in slept[:2]) and 300 <= slept[2] <= 600, slept
-    assert c.busy.streak == 0
-    c.busy_left, slept = 1, []
-    O.ask(c, O.OUT_PROMPT, None, sleep=slept.append)
-    assert len(slept) == 1 and 30 <= slept[0] <= 45, slept
-    # the count is the client's, over its requests: two busy answers here, two more in the next request, whose
-    # first wait stays short (one 503 to three readers at once is no rush) and whose second is the long pause
-    c.busy_left, slept = 4, []
-    try:
-        O.ask(c, O.OUT_PROMPT, None, sleep=slept.append, tries=2)
-        raise AssertionError("a busy model answered")
-    except O.ModelDown:
-        pass
-    O.ask(c, O.OUT_PROMPT, None, sleep=slept.append)
-    assert len(slept) == 3 and all(30 <= s <= 45 for s in slept[:2]) and 300 <= slept[2] <= 600, slept
-
-
 def test_step_readers_stop_once_the_model_is_down():
     # two readers at once (Roe's and Acme's): Acme's reading is busy at once, and Roe's key is refused a moment
     # later. Once the step model is called down, Acme's reader asks no more (it does not wait out its other tries)
@@ -3114,48 +3063,12 @@ def test_step_readers_stop_once_the_model_is_down():
     c = AcmeBusy()
     with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
         s = O.daily(conn=conn, now=NOW, client=c, walk=lambda: EVENTS, search=fake_search,
-                    out_path=os.path.join(tmp, "open.json"), news_cache_path=None, sleep=lambda x: time.sleep(0.2),
+                    out_path=os.path.join(tmp, "open.json"), sleep=lambda x: time.sleep(0.2),
                     workers=2)
     assert s["status"] == O.STATUS_UPDATED and not s["model_down"]
     assert s["steps_down"].startswith("step reading: the key was refused"), s["steps_down"]
     assert len([p for p in c.steps_asked() if ACME_Q in p]) <= 1 and s["out_of_time"] is None, s["out_of_time"]
     assert len(s["picks"]) == 3
-
-
-def test_a_long_pause_never_runs_past_the_budget():
-    # on a fake clock with 4 minutes left: two short waits, then the long pause ends when the time is spent and
-    # the request is left for the next run (OutOfTime), not failed
-    clock = Clock()
-    b = Budget(4 * 60, clock=clock)
-    c = FakeClient(down=True)
-
-    def sleep(s):
-        clock.t += s
-    try:
-        O.ask(c, O.OUT_PROMPT, None, sleep=sleep, stop=b.expired, left=b.left)
-        raise AssertionError("the request was not left for the next run")
-    except O.OutOfTime:
-        pass
-    assert len(c.prompts) == 3 and abs(clock.t - 240) < 1e-6, clock.t
-    # in a run: a step model busy all along pauses only inside the time for step readings (the budget less the
-    # 20 minutes kept for "already out"); what it could not read waits for the next run, and the day is updated
-    conn = store.connect(":memory:")
-    with tempfile.TemporaryDirectory() as tmp:
-        out = os.path.join(tmp, "open.json")
-        clock, ends = Clock(), []
-
-        def run_sleep(s):
-            clock.t += s
-            ends.append(clock.t)
-        busy = FakeClient(fail_steps="Market question:")
-        with contextlib.redirect_stdout(io.StringIO()):
-            s = O.daily(conn=conn, now=NOW, client=busy, walk=lambda: EVENTS, search=fake_search, out_path=out,
-                        news_cache_path=None, sleep=run_sleep, workers=1, budget=Budget(30 * 60, clock=clock))
-        window = (30 - O.OUT_RESERVE_MINUTES) * 60
-        assert max(ends) <= window + 1e-6 and abs(max(ends) - window) < 1e-6, ends       # one pause cut at its end
-        assert any(b - a > max(K.STEP_BUSY_WAIT) for a, b in zip([0.0] + ends, ends)), ends    # a long one
-        assert s["status"] == "updated" and not s["model_down"], s["model_down"]
-        assert s["out_of_time"]["left_for_next_run"]["steps 1"], s["out_of_time"]
 
 
 @two_readings
@@ -3294,53 +3207,48 @@ def test_news_past_the_budget_keeps_the_last_list():
 def test_news_down_keeps_the_last_list():
     # NEWS_DOWN_AFTER searches failing in a row: the feed is given up on, no model is asked after it, the last
     # list's live cards stay (with the headlines they had) and the day is "not updated today"
-    old = O.NEWS_DOWN_AFTER
-    O.NEWS_DOWN_AFTER = 3                    # the fixture makes fewer than 20 searches
-    try:
-        conn = store.connect(":memory:")
-        with tempfile.TemporaryDirectory() as tmp:
-            out = os.path.join(tmp, "open.json")
-            _run(conn, NOW, FakeClient(), out)
-            day1 = json.load(open(out))["days"][0]
-            calls = []
+    conn = store.connect(":memory:")
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "open.json")
+        _run(conn, NOW, FakeClient(), out)
+        day1 = json.load(open(out))["days"][0]
+        calls = []
 
-            class Logged(FakeClient):
-                def generate(self, prompt, schema=None):
-                    calls.append("model")
-                    return super().generate(prompt, schema)
+        class Logged(FakeClient):
+            def generate(self, prompt, schema=None):
+                calls.append("model")
+                return super().generate(prompt, schema)
 
-            def blocked(query, after=None, before=None, limit=None):
-                calls.append("search")
+        def blocked(query, after=None, before=None, limit=None):
+            calls.append("search")
+            raise O.news.NewsError("news search: HTTP 503")
+
+        c = Logged()
+        s = _run(conn, NOW + DAY, c, out, blocked)
+        assert s["news_down"] and s["model_down"] == O.NEWS_DOWN and s["status"] == "not updated today", s
+        assert calls.count("search") == O.NEWS_DOWN_AFTER * O.NEWS_TRIES          # it stopped there
+        last = max(i for i, x in enumerate(calls) if x == "search")
+        assert "model" not in calls[last:] and not c.steps_asked() and not c.outs_asked()
+        d2 = json.load(open(out))["days"][0]
+        assert d2["day"] == "2026-11-14" and d2["status"] == "not updated today" and d2["new_today"] == 0
+        assert [x["id"] for x in d2["cards"]] == [x["id"] for x in day1["cards"]]
+        roe = next(x for x in d2["cards"] if x["id"] == ROE_K)
+        assert [h["title"] for h in roe["headlines"]] == ["White House weighs Jane Roe's future, officials say",
+                                                         "Jane Roe should go"]           # kept from day 1
+        assert roe["headline"]["title"] == "White House weighs Jane Roe's future, officials say"
+
+    # failures that a success interrupts are not the feed being down
+    conn = store.connect(":memory:")
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "open.json")
+
+        def roe_blocked(query, after=None, before=None, limit=None):
+            if query.startswith("Jane Roe"):
                 raise O.news.NewsError("news search: HTTP 503")
+            return fake_search(query, after, before, limit)
 
-            c = Logged()
-            s = _run(conn, NOW + DAY, c, out, blocked)
-            assert s["news_down"] and s["model_down"] == O.NEWS_DOWN and s["status"] == "not updated today", s
-            assert calls.count("search") == O.NEWS_DOWN_AFTER * O.NEWS_TRIES          # it stopped there
-            last = max(i for i, x in enumerate(calls) if x == "search")
-            assert "model" not in calls[last:] and not c.steps_asked() and not c.outs_asked()
-            d2 = json.load(open(out))["days"][0]
-            assert d2["day"] == "2026-11-14" and d2["status"] == "not updated today" and d2["new_today"] == 0
-            assert [x["id"] for x in d2["cards"]] == [x["id"] for x in day1["cards"]]
-            roe = next(x for x in d2["cards"] if x["id"] == ROE_K)
-            assert [h["title"] for h in roe["headlines"]] == ["White House weighs Jane Roe's future, officials say",
-                                                             "Jane Roe should go"]           # kept from day 1
-            assert roe["headline"]["title"] == "White House weighs Jane Roe's future, officials say"
-
-        # failures that a success interrupts are not the feed being down
-        conn = store.connect(":memory:")
-        with tempfile.TemporaryDirectory() as tmp:
-            out = os.path.join(tmp, "open.json")
-
-            def roe_blocked(query, after=None, before=None, limit=None):
-                if query.startswith("Jane Roe"):
-                    raise O.news.NewsError("news search: HTTP 503")
-                return fake_search(query, after, before, limit)
-
-            s = _run(conn, NOW, FakeClient(), out, roe_blocked)
-            assert not s["news_down"] and s["status"] == "updated" and s["counts"]["news searches failed"] == 2
-    finally:
-        O.NEWS_DOWN_AFTER = old
+        s = _run(conn, NOW, FakeClient(), out, roe_blocked)
+        assert not s["news_down"] and s["status"] == "updated" and s["counts"]["news searches failed"] == 2
 
 
 # ── the catch-up run (the daily run's catch-up) ──────────────────────────────
@@ -3358,8 +3266,8 @@ def _catch_up(conn, client, out, cache, walk=lambda: EVENTS):
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             return O.daily(conn=conn, now=int(O.latest_day(conn)["run_at"]), client=client, walk=walk,
-                           search=_no_search, out_path=out, news_cache_path=cache,
-                           news_max_age_hours=O.STORED_NEWS_HOURS, catch_up=True, sleep=lambda s: None, workers=1)
+                           search=_no_search, out_path=out, news_cache=cache, catch_up=True,
+                           sleep=lambda s: None, workers=1)
     except O.NotStored:
         return None
 
@@ -3382,8 +3290,7 @@ def test_what_a_catch_up_can_read():
         clock = Clock()
         with contextlib.redirect_stdout(io.StringIO()):
             O.daily(conn=conn, now=NOW, client=SlowClient(clock, step_minutes=20), walk=lambda: EVENTS,
-                    search=fake_search, out_path=os.path.join(tmp, "open.json"),
-                    news_cache_path=os.path.join(tmp, "news.json"), sleep=lambda s: None, workers=1,
+                    search=fake_search, out_path=os.path.join(tmp, "open.json"), sleep=lambda s: None, workers=1,
                     budget=Budget(60 * 60, clock=clock))
     assert O.left_unread(store.get_open_day(conn, "2026-11-13")) == 3
     # a day the news was down for: no search is made again, so there is nothing a catch-up can read; nor does it
@@ -3412,11 +3319,11 @@ def test_a_catch_up_reads_only_what_the_days_run_left():
     # with no news search and no new event in the pool, and rebuilds the day's list at its own run time
     conn = store.connect(":memory:")
     with tempfile.TemporaryDirectory() as tmp:
-        out, cache = os.path.join(tmp, "open.json"), os.path.join(tmp, "news.json")
+        out, cache = os.path.join(tmp, "open.json"), O.NewsCache(O.STORED_NEWS_HOURS)
         clock = Clock()
         with contextlib.redirect_stdout(io.StringIO()):
             O.daily(conn=conn, now=NOW, client=SlowClient(clock, step_minutes=20), walk=lambda: EVENTS,
-                    search=fake_search, out_path=out, news_cache_path=cache, sleep=lambda s: None, workers=1,
+                    search=fake_search, out_path=out, news_cache=cache, sleep=lambda s: None, workers=1,
                     budget=Budget(60 * 60, clock=clock))
         before, day = _read(out), store.get_open_day(conn, "2026-11-13")
         assert [(c["id"], c["place"]) for c in json.loads(before)["days"][0]["cards"]] == [
@@ -3449,19 +3356,16 @@ def test_a_catch_up_that_changes_nothing_leaves_the_list_as_it_was():
                               (FakeClient(), "Jane Roe", False)):
         conn = store.connect(":memory:")
         with tempfile.TemporaryDirectory() as tmp:
-            out, cache = os.path.join(tmp, "open.json"), os.path.join(tmp, "news.json")
+            out, cache = os.path.join(tmp, "open.json"), O.NewsCache(O.STORED_NEWS_HOURS)
             with contextlib.redirect_stdout(io.StringIO()):
                 s = O.daily(conn=conn, now=NOW, client=FakeClient(fail_steps="Ruritania x Freedonia"),
-                            walk=lambda: EVENTS, search=fake_search, out_path=out, news_cache_path=cache,
+                            walk=lambda: EVENTS, search=fake_search, out_path=out, news_cache=cache,
                             sleep=lambda s: None, workers=1)
             assert s["status"] == "updated" and s["step_failed"] == [RUR_K]
             before, day = _read(out), store.get_open_day(conn, "2026-11-13")
             assert ACME_K in [c["id"] for c in day["cards"]] and O.left_unread(day) == 1
             if cut:
-                with open(cache) as f:
-                    kept = {k: v for k, v in json.load(f).items() if not k.startswith(cut)}
-                with open(cache, "w") as f:
-                    json.dump(kept, f)
+                cache.data = {k: v for k, v in cache.data.items() if not k.startswith(cut)}
             assert _catch_up(conn, client, out, cache, walk=lambda: drift) is None or not cut
             assert _read(out) == before and store.get_open_day(conn, "2026-11-13") == day, cut
             assert set(_asked(client.steps_asked())) == (set() if cut else {RUR_Q}) and not client.outs_asked()
@@ -3521,7 +3425,7 @@ def _merger_run(conn, client, gate=None, now=NOW, n=8):
     """make_run on the merger stories, then the shortlist and the step readings (what open.read does)."""
     def run():
         r = O.make_run(conn, now, client=client, walk=lambda: _merger_events(n), search=merger_news,
-                       news_cache_path=None, sleep=lambda s: None, workers=1, gate=gate)
+                       sleep=lambda s: None, workers=1, gate=gate)
         r.shortlist(None)
         r.read_all_steps()
         return r
@@ -3538,7 +3442,7 @@ def test_a_gated_run_gets_the_short_retry_clients():
     # ungated run keeps today's clients
     def built(gate):
         return _quiet(lambda: O.make_run(store.connect(":memory:"), NOW, walk=lambda: EVENTS, search=fake_search,
-                                         news_cache_path=None, sleep=lambda s: None, workers=1, gate=gate,
+                                         sleep=lambda s: None, workers=1, gate=gate,
                                          naming=False, label_cache_only=True))
 
     def no_network(*a, **k):
@@ -3642,9 +3546,9 @@ def test_a_gated_run_asks_nothing_while_the_probe_says_busy():
     # left under its reading, and the run waits for the reason the check gave, from one check
     conn = store.connect(":memory:")
     _quiet(lambda: O.make_run(conn, NOW, client=FakeClient(), walk=lambda: EVENTS, search=fake_search,
-                              news_cache_path=None, sleep=lambda s: None, workers=1))    # names and labels stored
+                              sleep=lambda s: None, workers=1))    # names and labels stored
     c, gate = FakeClient(), FakeGate(free=False)
-    r = _quiet(lambda: O.make_run(conn, NOW, client=c, walk=lambda: EVENTS, search=fake_search, news_cache_path=None,
+    r = _quiet(lambda: O.make_run(conn, NOW, client=c, walk=lambda: EVENTS, search=fake_search,
                                   sleep=lambda s: None, workers=1, gate=gate))
     assert c.prompts == [] and gate.calls == 0                            # nothing to name: no check yet
     picks, held, readings = _quiet(lambda: r.build(None))
@@ -3659,7 +3563,7 @@ def test_a_gated_run_asks_nothing_while_the_probe_says_busy():
     # "already out" first, on a run of its own: one check, nothing asked, every job left
     c, gate = FakeClient(), FakeGate(free=False)
     r2 = _quiet(lambda: O.make_run(conn, NOW, client=c, walk=lambda: EVENTS, search=fake_search,
-                                   news_cache_path=None, sleep=lambda s: None, workers=1, gate=gate))
+                                   sleep=lambda s: None, workers=1, gate=gate))
     r2.read(jobs)
     assert c.prompts == [] and r2.left["already out"] == {ROE_K, ACME_K, TURNER_K} and r2.wait == gate.why
     assert gate.calls == 1
@@ -3686,7 +3590,7 @@ def test_a_gated_run_with_nothing_to_ask_never_probes():
     _run(conn, NOW, FakeClient(), None)
     c, gate = FakeClient(), FakeGate(free=False)
     r = _quiet(lambda: O.make_run(conn, NOW + 600, client=c, walk=lambda: EVENTS, search=fake_search,
-                                  news_cache_path=None, sleep=lambda s: None, workers=1, gate=gate))
+                                  sleep=lambda s: None, workers=1, gate=gate))
     _quiet(lambda: r.build(None))
     assert gate.calls == 0 and c.prompts == [] and r.wait is None, c.prompts[:1]
     r.read_steps([])
@@ -3695,7 +3599,7 @@ def test_a_gated_run_with_nothing_to_ask_never_probes():
     # the day's cap leaves no "already out" reading: nothing is asked, so nothing is checked
     c, gate = FakeClient(), FakeGate(free=False)
     r = _quiet(lambda: O.make_run(store.connect(":memory:"), NOW, client=c, walk=lambda: EVENTS, search=fake_search,
-                                  news_cache_path=None, sleep=lambda s: None, workers=1, gate=gate, out_left=0,
+                                  sleep=lambda s: None, workers=1, gate=gate, out_left=0,
                                   naming=False, label_cache_only=True))
     r.stories = {k: dict(s, names=s["names"] or {"subject": "x"}) for k, s in r.stories.items()}
     r.read([{"key": k, "sha": "x", "given": [], "run": 1} for k in r.stories])
@@ -3717,14 +3621,14 @@ def test_gated_readings_after_a_wait_ask_only_what_is_missing():
     assert b.answered[:6] == [f"Firm{i}" for i in range(2, 8)], b.answered      # A's first readings not asked again
     final = MergerNames()
     s = _quiet(lambda: O.daily(conn=conn, now=NOW, client=final, walk=lambda: _merger_events(8), search=merger_news,
-                               out_path=None, news_cache_path=None, sleep=lambda x: None, workers=1))
+                               out_path=None, sleep=lambda x: None, workers=1))
     assert not final.steps_asked(), final.steps_asked()[:1]                # every reading was made by A or B
     # every reading made once in all: one first reading a firm, a second for the five that would take the places,
     # as in a run with no wait (test_the_second_reading_is_only_for_the_places)
     once = MergerNames()
     fresh = _quiet(lambda: O.daily(conn=store.connect(":memory:"), now=NOW, client=once,
                                    walk=lambda: _merger_events(8), search=merger_news, out_path=None,
-                                   news_cache_path=None, sleep=lambda x: None, workers=1))
+                                   sleep=lambda x: None, workers=1))
     each = Counter(re.search(r"Market question: (Firm\d+)", p).group(1) for p in once.steps_asked())
     assert Counter(a.answered + b.answered) == each, (Counter(a.answered + b.answered), each)
     for i in range(8):
@@ -3756,11 +3660,11 @@ def test_names_and_already_out_wait_when_gated():
     # "already out": a named store, then a busy model
     conn = store.connect(":memory:")
     _quiet(lambda: O.make_run(conn, NOW, client=FakeClient(), walk=lambda: EVENTS, search=fake_search,
-                              news_cache_path=None, sleep=lambda s: None, workers=1))
+                              sleep=lambda s: None, workers=1))
     for gated in (True, False):
         c = FakeClient(down=True)
         r = _quiet(lambda: O.make_run(conn, NOW, client=c, walk=lambda: EVENTS, search=fake_search,
-                                      news_cache_path=None, sleep=lambda s: None, workers=1,
+                                      sleep=lambda s: None, workers=1,
                                       gate=FakeGate() if gated else None))
         readings = {k: r.history(k) for k, s in r.stories.items() if s["names"]}
         jobs = r.reading_jobs([ROE_K, ACME_K, TURNER_K], readings, 1)

@@ -6,7 +6,8 @@ import { useRoom } from "../../lib/useSize";
 import { whaleKeys } from "../travel";
 import { categoryNames, fmtThreshold } from "./model";
 import { categoryGrouping, categoryGuide, computeGroupSummary, type ChartCard } from "./groups";
-import { CategoryKey, PinCard, WalletTipBody } from "./TraderCard";
+import { PinCard, WalletTipBody } from "./ScoreCard";
+import { CategoryKey } from "./TraderCard";
 import { CARDS_CHROME, Charts, GroupsKey, useLinkedCharts } from "./Charts";
 import "./traders.css";
 
@@ -30,18 +31,13 @@ export function TradersView({ market }: { market: MarketData }) {
   return <TradersBody key={market.name} data={market.traders} />;
 }
 
+const CARD: ChartCard = { TipBody: WalletTipBody, PinCard };
+
 /** The Flagged traders tab: what it found and the key both charts share, then the charts. */
 function TradersBody({ data }: { data: TradersData }) {
   const names = useMemo(() => categoryNames(data.thresholds), [data]);
   const grouping = useMemo(() => categoryGrouping(names, data.traders), [names, data]);
   const summary = useMemo(() => computeGroupSummary(data, grouping), [data, grouping]);
-  const card = useMemo<ChartCard>(
-    () => ({
-      TipBody: (p) => <WalletTipBody {...p} names={names} />,
-      PinCard: (p) => <PinCard {...p} names={names} />,
-    }),
-    [names],
-  );
   const linked = useLinkedCharts(data, grouping);
   const keys = useMemo(() => whaleKeys(data.traders, (t) => t.position), [data]);
   const charts = useRef<HTMLDivElement>(null);
@@ -67,7 +63,7 @@ function TradersBody({ data }: { data: TradersData }) {
     return (
       <DataTable
         caption={`Whale accounts, largest position first (${fmtInt(rows.length)})`}
-        columns={["Account", "Category", "Position", "Share of whale stake", "Prior bets", "Portfolio concentration", "Risk score out of 100"]}
+        columns={["Account", "Category", "Position", "Share of whale stake", "Prior bets", "Bet vs. earlier trades", "Risk score out of 100"]}
         rows={rows}
       />
     );
@@ -94,7 +90,7 @@ function TradersBody({ data }: { data: TradersData }) {
                 <CategoryKey category="concentration" />
                 Concentration
               </dt>
-              <dd>{fmtThreshold(data.thresholds.percentVolume)}% or more of lifetime volume in this market</dd>
+              <dd>A bet at least {fmtThreshold(data.thresholds.percentVolume)}% as big as everything it traded before</dd>
               <dt>
                 <CategoryKey category="critical" />
                 Critical
@@ -110,7 +106,7 @@ function TradersBody({ data }: { data: TradersData }) {
         data={data}
         grouping={grouping}
         guide={categoryGuide}
-        card={card}
+        card={CARD}
         linked={linked}
         totalVolume={summary.totalVolume}
         constellation={["Threat constellation", "Nearer the core is riskier"]}

@@ -14,7 +14,7 @@ bad_request), a live or kept version's parts never rewritten (409 live), a
 commit needing every part (409 incomplete), `expect` checked against the live
 version (409 moved), a commit of the live version again answered with its
 head when the sha256 matches (409 live otherwise), the old version's parts
-dropped when the pointer moves, except for state and the lists, whose last
+dropped when the pointer moves, except for state, the index and the lists, whose last
 KEPT versions are kept (GET .../versions; committing one again restores it),
 a new market refused past MAX_MARKETS or MARKET_PARTS (409 full), state and
 the lists never deleted (400), 404 no_blob and no_part.
@@ -29,20 +29,21 @@ from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from backend.contract import CONTRACT  # noqa: E402
 from watchlist import sync  # noqa: E402
 
-BLOB_NAME = re.compile(r"^(state|cache:news|list:(closed|open)|market:[a-z0-9][a-z0-9-]{1,31})$")
+BLOB_NAME = re.compile("|".join(CONTRACT["blob_names"].values()))
 VERSION = re.compile(r"^[0-9a-f]{32}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 BASE64 = re.compile(r"^[A-Za-z0-9+/]+={0,2}$")
-PREFIX = re.compile(r"^[a-z:-]{0,40}$")
-HISTORY = re.compile(r"^(state|list:(closed|open))$")
+PREFIX = re.compile(r"^[a-z0-9:./_-]{0,60}$")
+HISTORY = re.compile("|".join(f"^{re.escape(n)}$" for n in CONTRACT["history_blobs"]))
 PART_CHARS = 1_000_000
 MAX_PARTS = 400
 META_CHARS = 16_384
 KEPT = 3
 MAX_MARKETS = 200
-MARKET_PARTS = 300
+MARKET_PARTS = 600
 
 
 def _bad(message):
@@ -55,7 +56,7 @@ class FakeApi:
         self.now = now
         self.blobs = {}                 # name -> row {name, version, parts, bytes, sha256, meta (JSON text), updated_at}
         self.parts = {}                 # (name, version, part) -> base64 text
-        self.kept = {}                  # name -> [row + replaced_at], newest first (state and the lists)
+        self.kept = {}                  # name -> [row + replaced_at], newest first (HISTORY)
         self.calls = Counter()          # by method
         self.log = []                   # (method, path, body)
         self.other = []                 # calls to anything but the blob endpoints: (method, path, body)

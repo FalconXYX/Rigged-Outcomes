@@ -77,7 +77,7 @@ CONTRACT = {
       { "kind": "open.read",      "after": ["open.walk", "open.name", "open.news"] },
       { "kind": "open.out",       "after": ["open.walk", "open.name", "open.news", "open.read"] },
       { "kind": "open.publish",   "after": ["open.walk", "open.name", "open.news", "open.read", "open.out"] },
-      { "kind": "daily.end",      "after": ["daily.begin", "watch.check", "closed.publish", "open.publish"] }
+      { "kind": "daily.end",      "after": ["daily.begin", "watch.check", "closed.scan", "closed.label", "closed.query", "closed.news", "closed.judge", "closed.publish", "open.walk", "open.name", "open.news", "open.read", "open.out", "open.publish"] }
     ],
     "catchup": [
       { "kind": "open.read",      "after": [] },
@@ -114,7 +114,6 @@ CONTRACT = {
     "killed_cpu_s": 150,
     "worker_call_timeout_s": 15,
     "tmp_root": "/tmp/ro",
-    "tmp_max_mb": 150,
     "instance_gb": 2,
     "state_save_tries": 3
   },
@@ -176,7 +175,6 @@ CONTRACT = {
   "lists": {
     "closed_per_day": 3,
     "closed_at_least": 3,
-    "closed_days": 2,
     "open_searches_per_story": 1,
     "open_step_readings": 1,
     "open_out_readings": 1,
@@ -212,7 +210,6 @@ CONTRACT = {
     "news_days": 3,
     "usage_days": 60,
     "scratch_days": 3,
-    "orphan_parts_days": 1,
     "quota_days": 3
   }
 }
@@ -222,13 +219,6 @@ CONTRACT = {
 TIME_ZONE = CONTRACT["time_zone"]
 TZ = ZoneInfo(TIME_ZONE)
 QUOTA_TZ = ZoneInfo(CONTRACT["quota_reset_time_zone"])
-RUN_KINDS = tuple(CONTRACT["run_kinds"])
-RUN_STATES = tuple(CONTRACT["run_states"])
-LANES = tuple(CONTRACT["lanes"])
-JOB_STATES = tuple(CONTRACT["job_states"])
-JOB_TERMINAL = frozenset(CONTRACT["job_terminal"])
-OUTCOMES = tuple(CONTRACT["outcomes"])
-LATER_REASONS = tuple(CONTRACT["later_reasons"])
 JOB_KINDS = CONTRACT["job_kinds"]
 BACKGROUND_KINDS = frozenset(CONTRACT["background_kinds"])
 RUN_GRAPHS = CONTRACT["run_graphs"]
@@ -238,7 +228,6 @@ LIMITS = CONTRACT["limits"]
 WAKE = CONTRACT["wake"]
 BUDGET = CONTRACT["budget"]
 LISTS = CONTRACT["lists"]
-DATA = CONTRACT["data"]
 
 
 def handler_path(kind):

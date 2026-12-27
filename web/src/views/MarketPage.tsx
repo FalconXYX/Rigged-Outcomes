@@ -3,7 +3,7 @@ import { Button, IconButton, Link, SkeletonBox, UnderlineNav } from "@primer/rea
 import { ArrowLeftIcon, CheckIcon, LinkExternalIcon, LinkIcon } from "@primer/octicons-react";
 import type { MarketData, MarketIndex, MarketIndexEntry } from "../types";
 import { announce } from "../lib/announce";
-import { loadIndex, loadMarket, useAsync, type Async } from "../lib/data";
+import { Missing, loadMarket, useAsync, type Async } from "../lib/data";
 import { duration } from "../lib/motion";
 import { trackLoad } from "../lib/progress";
 import { fmtDay, fmtInt, fmtSpan, polymarketMarket, smartQuotes, spanTitle, toDate } from "../lib/format";
@@ -27,22 +27,11 @@ class MarketNotFound extends Error {}
 /** Resolved market payloads, so revisiting a market renders without a loading frame. */
 const resolved = new Map<string, MarketData>();
 
-async function fetchMarket(name: string): Promise<MarketData> {
-  // loadMarket asks for the page only once the index is in (it holds the
-  // page's version), and the index decides: a missing JSON file can come back
-  // as an HTML fallback page.
-  const [idx, data] = await Promise.all([
-    loadIndex().catch(() => null),
-    loadMarket(name).then(
-      (d) => ({ ok: true as const, d }),
-      (e: unknown) => ({ ok: false as const, e }),
-    ),
-  ]);
-  if (idx && !idx.markets.some((m) => m.name === name))
-    throw new MarketNotFound(name);
-  if (!data.ok) throw data.e;
-  return data.d;
-}
+/** The page itself decides whether there is such a market: a 404 is the Worker's answer, no answer is not. */
+const fetchMarket = (name: string): Promise<MarketData> =>
+  loadMarket(name).catch((e: unknown) => {
+    throw e instanceof Missing ? new MarketNotFound(name) : e;
+  });
 
 interface HeaderInfo {
   name: string;
@@ -128,7 +117,7 @@ function Facts({ info, wide }: { info: HeaderInfo | null; wide: boolean }) {
   const words = wide ? undefined : "visually-hidden";
   return (
     <div className="market-facts">
-      {/* Home restores its own scroll position, so this lands back where the visitor left the list. */}
+      {/* App brings back how far down the visitor left this list; one left inside a topic has a place of its own. */}
       <Link muted href={href.home()}>
         <ArrowLeftIcon size={16} />
         <span className={words}>All markets</span>

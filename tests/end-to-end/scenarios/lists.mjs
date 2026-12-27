@@ -135,7 +135,7 @@ try {
     // the page as a person opens it: the newest list, its window in the header, each card's close date
     await page.goto(`${stack.urls.site}#/watchlist`);
     await page.reload(); // a fresh load, so the page reads the lists the run published
-    await page.locator(".wl-closed article.cl-card, .wl-closed .cl-empty").first().waitFor({ timeout: 60_000 });
+    await page.locator(".wl-closed article.cl-card").first().waitFor({ timeout: 60_000 });
     await sleep(1500);
     const picker = await page.locator(".wl-closed .cl-daypick select").inputValue().catch(() => null);
     const header = norm(await page.locator(".wl-closed .cl-meta").innerText().catch(() => ""));
@@ -181,7 +181,7 @@ try {
     for (const [what, hash] of [["the page as it opens", "#/watchlist"], ...(crowdDay ? [[crowdDay, `#/watchlist?day=${crowdDay}`]] : [])]) {
       await page.goto(`${stack.urls.site}${hash}`);
       await page.reload();
-      await page.locator(".wl-closed article.cl-card, .wl-closed .cl-empty").first().waitFor({ timeout: 60_000 });
+      await page.locator(".wl-closed article.cl-card").first().waitFor({ timeout: 60_000 });
       await sleep(1500);
       const got = await polymarketLinks(page, stack);
       closedCards += got.closed;

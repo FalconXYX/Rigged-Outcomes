@@ -60,11 +60,12 @@ const ROUTES: [string, RegExp, "visitor" | "job" | "dev", Handler][] = [
 const METHODS = "GET, HEAD, POST, PUT, DELETE, OPTIONS";
 const HEADERS = "content-type, authorization, x-undo";
 
-/** CORS headers for this request: the origin is echoed only when ALLOWED_ORIGINS lists it. */
+/** Every answer's headers: nosniff, and CORS, where the origin is echoed only when ALLOWED_ORIGINS lists it. */
 function cors(req: Request, env: Env): Record<string, string> {
   const origin = req.headers.get("origin");
   const allowed = (env.ALLOWED_ORIGINS ?? "").split(",").map((s) => s.trim());
-  return origin && allowed.includes(origin) ? { "access-control-allow-origin": origin, vary: "Origin" } : { vary: "Origin" };
+  const every = { vary: "Origin", "x-content-type-options": "nosniff" };
+  return origin && allowed.includes(origin) ? { "access-control-allow-origin": origin, ...every } : every;
 }
 
 function decode(segment: string): string {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Button, IconButton, Link } from "@primer/react";
 import { ChevronDownIcon, ChevronUpIcon, LinkExternalIcon, XIcon } from "@primer/octicons-react";
 import { calDate, fmtDayAt, fmtInt, httpsOnly, torontoDay } from "../../lib/format";
@@ -63,8 +64,9 @@ export const panelId = (key: string) => `wl-panel-${key}`;
 export function openPanel(key: string) {
   const at = window.history.state?.roSheet;
   const shown = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("open");
-  if (typeof at === "string" && at !== key && shown === at) {
-    window.history.replaceState({ ...window.history.state, roSheet: key }, "");
+  if (shown && shown !== key) {
+    // a card that came open from a link has no step of its own (no `at`), and neither has the next one then
+    if (at) window.history.replaceState({ ...window.history.state, roSheet: key }, "");
     setQuery({ open: key });
   } else openSheet(key);
 }
@@ -408,9 +410,13 @@ export function NewsList<T extends Story>({
           trailingVisual={all ? ChevronUpIcon : ChevronDownIcon}
           aria-expanded={all}
           aria-controls={id}
-          onClick={() => {
+          onClick={(e) => {
             folded.current = all;
-            setAll(!all);
+            const byKey = !all && e.currentTarget.matches(":focus-visible");
+            const first = [...list.keys()].find((i) => !shown.has(i));
+            flushSync(() => setAll(!all));
+            // Tab goes on from the first headline that came, as home's Show all does
+            if (byKey && first !== undefined) document.getElementById(id)?.children[first]?.querySelector("a")?.focus();
           }}
         >
           {all ? "Show fewer" : `Show all ${fmtInt(list.length)} headlines`}

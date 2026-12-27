@@ -49,6 +49,19 @@ export function RingMark({ size = 16 }: { size?: number }) {
   );
 }
 
+/** A bet's mark in its dot's colour: a whale, or the hat and glasses when its account has a flag or two. */
+export const BetMark = ({ flags }: { flags: number }) => <WhoIcon who={flags ? "spy" : "whale"} color={flags === 1 ? "var(--look-flag)" : undefined} />;
+
+/** The order a chart draws its bets in. The more flags the later, so red is never under yellow; within a colour big underneath, small on top. Highlighted users over all. */
+export const byLayer = <D extends { hi: boolean; r: number }>(flags: (d: D) => number) => {
+  const layer = (d: D) => (d.hi ? 3 : flags(d));
+  return (a: D, b: D) => layer(a) - layer(b) || b.r - a.r;
+};
+
+/** px between two of the crowd's dots: on a laptop's charts, and on a phone's and in the Timeline's strip. */
+export const CROWD_PITCH = 6;
+export const CROWD_PITCH_SMALL = 4;
+
 /** The crowd as dots under its own line, one path: whole dots on a grid of `pitch` px, the top one of a column scaled to
  *  what is left under the line. `height` is the line's height above `base` at x. */
 export function crowdDots(height: (x: number) => number, width: number, base: number, pitch: number): string {

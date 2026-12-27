@@ -13,6 +13,7 @@ Covers:
     one add_market.build makes with that page part;
   - no WALLET_SCORES=on and key where the step runs (or score_on_add off): no wallets.score, the page as before;
   - the scorer busy part way: the step comes back later and asks only the whales not answered yet;
+  - whales the model refuses: each asked once in a run, and the step goes on to the others;
   - a visitor's add made while the step walks the fills, reads the histories and asks its questions: each time the
     step gives way (partial from that phase's cursor), the add's fetch goes next, and the step resumes from what it
     saved: no Polymarket request made twice and no whale asked twice; one made while the busy scorer waits to try
@@ -227,6 +228,28 @@ def test_busy_comes_back_for_the_rest():
     inputs = [b["input"] for b in fk.bodies]
     assert len(inputs) == n - 3 and not set(inputs) & set(answered)
     assert all(t.get("spectrum") for t in page(w, name)[1]["traders"]["traders"])
+
+
+def test_refused_whales_are_not_asked_again():
+    fx, w = P.fixture(), F.FakeWorker()
+    with world(fx, key=None):
+        rid = add_run(w)
+        drive(w, rid)
+    name = w.runs[rid]["meta"]["name"]
+    saved = steps.PUBLISH_NEED_S
+    steps.PUBLISH_NEED_S = 270 - 3.5                          # a call has time for 3 requests
+    try:
+        with world(fx) as fake:
+            fake.script += [(400, {"error": {"message": "refused by policy"}})] * 3
+            rid = score_run(w, name, 2)
+            drive(w, rid)
+    finally:
+        steps.PUBLISH_NEED_S = saved
+    traders = page(w, name)[1]["traders"]["traders"]
+    assert w.job("wallets.score", run=rid)["state"] == "done"
+    assert (len(fake.bodies), sum(1 for t in traders if t.get("spectrum"))) == (10, 7), len(fake.bodies)
+    doc = store.read(w.blobs, name)[1]
+    assert doc["stats"]["refused"] == 3 and not [k for k in doc["answers"] if "|refused|" in k]    # asked in a later run
 
 
 def test_a_scoring_gives_way_to_an_add():

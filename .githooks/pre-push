@@ -1,0 +1,8 @@
+#!/usr/bin/arch -arm64 /bin/sh
+# git runs this before each push: the tests of the parts that changed, and a failing one stops the push (once: git config core.hooksPath .githooks)
+set -e
+PATH="/usr/local/bin:/opt/homebrew/bin:$PATH"; command -v npm >/dev/null || PATH="$(ls -d "$HOME"/.nvm/versions/node/*/bin | tail -1):$PATH" # an app that pushes may not know where npm is
+changed() { git diff --name-only origin/main...HEAD | grep -qE "$1"; }
+if changed '^(api|backend|pipeline|watchlist|rubric|tests)/|^markets.json'; then ls tests/test_*.py | xargs -P 6 -I{} sh -c 'python3 {} >/dev/null || { echo "failed: {}"; exit 1; }'; fi
+if changed '^worker/'; then npm --prefix worker run typecheck; npm --prefix worker run unit; fi
+if changed '^web/'; then npm --prefix web test; fi

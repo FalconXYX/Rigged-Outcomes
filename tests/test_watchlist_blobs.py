@@ -35,6 +35,8 @@ class small_parts:
     def __exit__(self, *exc):
         blobs.PART_CHARS = self.old
 
+SCRATCH = "scratch:0123456789abcdef:news"          # a run's own blob: any version, none kept
+
 
 def raises(fn, exc):
     try:
@@ -58,8 +60,8 @@ def test_round_trips_in_many_parts():
             data = os.urandom(n)
             packed = len(blobs.base64.b64encode(blobs.gzip.compress(data, 6, mtime=0)))
             if packed % 8 == 0:
-                h = blobs.put(api, "list:open", data, {})
-                assert h["parts"] == packed // 8 and blobs.get(api, "list:open")[1] == data
+                h = blobs.put(api, "site:open.json", data, {})
+                assert h["parts"] == packed // 8 and blobs.get(api, "site:open.json")[1] == data
                 break
         else:
             raise AssertionError("no exact multiple found")
@@ -67,9 +69,9 @@ def test_round_trips_in_many_parts():
     # json, and no blob at all
     h = blobs.put_json(api, "market:abc", {"a": [1, "é"]}, {"entry": {"name": "abc"}})
     assert blobs.get_json(api, "market:abc") == (h, {"a": [1, "é"]})
-    assert blobs.get(api, "cache:news") == (None, None) and blobs.get_json(api, "cache:news") == (None, None)
-    assert blobs.head(api, "cache:news") is None
-    assert [x["name"] for x in blobs.heads(api)] == ["list:open", "market:abc", "state"]
+    assert blobs.get(api, SCRATCH) == blobs.get_json(api, SCRATCH) == (None, None)
+    assert blobs.head(api, SCRATCH) is None
+    assert [x["name"] for x in blobs.heads(api)] == ["market:abc", "site:open.json", "state"]
     assert [x["name"] for x in blobs.heads(api, "market:")] == ["market:abc"]
     # a json document refuses NaN (the site's JSON.parse would)
     raises(lambda: blobs.put_json(api, "market:abc", {"x": float("nan")}, {}), ValueError)
@@ -92,17 +94,17 @@ def test_a_bad_document_is_refused():
 def test_saved_again_mid_download_starts_again_once():
     api = FakeApi()
     with small_parts(8):
-        old = blobs.put(api, "cache:news", b"the first version, in several parts", {})
+        old = blobs.put(api, SCRATCH, b"the first version, in several parts", {})
         new_data = b"the second version, saved while the first was read"
         real = api.request
         swapped = []
 
         def request(method, path, body=None):
             if method == "GET" and path.endswith(f"/{old['version']}/1") and not swapped:
-                swapped.append(blobs.put(api, "cache:news", new_data, {}))    # another run saves meanwhile
+                swapped.append(blobs.put(api, SCRATCH, new_data, {}))    # another run saves meanwhile
             return real(method, path, body)
         api.request = request
-        h, data = blobs.get(api, "cache:news", head=old)
+        h, data = blobs.get(api, SCRATCH, head=old)
         assert data == new_data and h["version"] == swapped[0]["version"] != old["version"]
 
         # the state's replaced version is kept, so a download that began on it ends on it, whole
@@ -119,11 +121,11 @@ def test_saved_again_mid_download_starts_again_once():
 
         # it starts again only once: a second swap mid-download is an error
         def always(method, path, body=None):
-            if method == "GET" and "/cache:news/" in path and path.rsplit("/", 1)[1] == "1":
+            if method == "GET" and "/scratch:0123456789abcdef:news/" in path and path.rsplit("/", 1)[1] == "1":
                 raise sync.ApiError(404, "no_part")
             return real(method, path, body)
         api.request = always
-        e = raises(lambda: blobs.get(api, "cache:news"), sync.ApiError)
+        e = raises(lambda: blobs.get(api, SCRATCH), sync.ApiError)
         assert e.code == "no_part"
 
 
@@ -149,12 +151,12 @@ def test_expect():
 def test_too_big_is_refused_before_anything_is_sent():
     api = FakeApi()
     with small_parts(4):
-        e = raises(lambda: blobs.put(api, "cache:news", os.urandom(blobs.MAX_PARTS * 3), {}), blobs.BlobError)
+        e = raises(lambda: blobs.put(api, SCRATCH, os.urandom(blobs.MAX_PARTS * 3), {}), blobs.BlobError)
     assert "parts" in str(e) and api.calls["PUT"] == 0 and api.calls["POST"] == 0
     # a part size that is not a multiple of 4 could leave a last part of only "=" padding, which the Worker refuses
     assert blobs.PART_CHARS % 4 == 0
     with small_parts(90_001):
-        raises(lambda: blobs.put(api, "cache:news", b"x", {}), ValueError)
+        raises(lambda: blobs.put(api, SCRATCH, b"x", {}), ValueError)
     assert api.calls["PUT"] == 0
 
 
@@ -204,10 +206,10 @@ def test_kept_versions():
     assert e.code == "moved" and blobs.get(api, "state")[1] == b"meanwhile"
     e = raises(lambda: blobs.delete(api, "state"), sync.ApiError)
     assert e.status == 400 and blobs.head(api, "state") is not None
-    # the cache and the markets keep nothing
-    blobs.put(api, "cache:news", b"a", {})
-    blobs.put(api, "cache:news", b"b", {})
-    assert blobs.versions(api, "cache:news") == []
+    # a scratch blob and the markets keep nothing
+    blobs.put(api, SCRATCH, b"a", {})
+    blobs.put(api, SCRATCH, b"b", {})
+    assert blobs.versions(api, SCRATCH) == []
 
 
 def test_retries_are_harmless():

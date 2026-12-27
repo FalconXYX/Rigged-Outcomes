@@ -143,23 +143,28 @@ def test_polymarkets_tags_give_each_market_its_topic():
         {name: topic for name, (topic, _) in TAGS.items()}
     for unknown in ({"tags": tags("weather recurring")}, {"tags": []}, {"tags": None}, {}):
         assert filters.topic(unknown) is None, unknown
+    for name, slugs in (("world", "world geopolitics"), ("business", "business finance economy"),
+                        ("culture", "pop-culture sports"), ("politics", "politics elections"),
+                        ("tech", "tech science ai crypto")):
+        assert {filters.topic({"tags": tags(s)}) for s in slugs.split()} == {name}, name
+    assert [filters.topic({"tags": tags(s)}) for s in ("tech politics sports", "ai elections")] == ["culture", "politics"]
 
 
 # ── a card's bets and its odds line ──────────────────────────────────────────
 
 def test_a_cards_bets_and_line_are_its_pages():
     new, big = W.WHALES[0], W.WHALES[1]                         # one flag each: a new account; most of its money
-    both, named = W.WHALES[2], W.EARLY                           # two flags; two flags, then none on a later bet
+    both, named = W.WHALES[2], W.EARLY                           # two flags; two flags, then one on a later bet
     later = W.T0 + 5 * W.DAY
 
     def totals_for(wallet, cutoff):
         i = int(wallet, 16)
-        few = i in (new, both) or (i == named and cutoff < later)
+        few = i in (new, both, named)
         small = i in (big, both) or (i == named and cutoff < later)
         return {"stake": 100.0 if small else 1_000_000.0, "txs": 2 if few else 400, "trades": 1, "capped": False}
 
     rows = W.fixture_clean().to_dict("records") + [W.position(named, "No", "BUY", 0.6, 50.0, later)]
-    rows += [W.position(90 + i, "Yes", "BUY", 0.7 + i / 10, 20.0, W.T0 + 9 * W.DAY + 120 * i) for i in range(1, 4)]
+    rows += [W.position(90 + i, "Yes", "BUY", 0.7 + i / 10, 20.3, W.T0 + 9 * W.DAY + 120 * i) for i in range(1, 4)]
     next(r for r in rows if r["user_id"] == W.wallet(both))["user_id"] = W.wallet(both).upper().replace("0X", "0x")
     clean = A.frame(pd.DataFrame(sorted(rows, key=lambda r: r["first_trade"])).to_csv(index=False))
     entry = dict(W.ENTRY, highlightedUsers={W.wallet(named): "Early"})
@@ -179,6 +184,8 @@ def test_a_cards_bets_and_line_are_its_pages():
     assert line[0] == [t[0], pct[0]] and line[-1] == [t[-1], pct[-1]], (line[0], line[-1])
     assert pct[0] != pct[1] and pct[-1] != pct[-2] and 2 < len(line) < len(t)     # both end bins hold several odds
     assert line == sorted(line)
+    crowd = sum(v for _, v in index["preview"]["crowd"])
+    assert round(crowd, 2) == round(sum(timeline["crowdRows"]["d"]), 2), crowd     # to the cent: whole-dollar bins add up wrong
     one = dict(timeline, odds={"t": [t[0]], "pct": [40.1512]})
     assert export.build_preview(one, page["traders"])["odds"] == [[t[0], 40.1512]]
 
@@ -229,8 +236,9 @@ def test_scores_saved_with_the_old_words_show_todays():
 
     # scored when a question had four answers: they keep their own names (its bars have four parts)
     then["questions"][0].update(levels=["a", "b", "c", "d"])
+    then["questions"].insert(0, then["questions"].pop(1))                         # in another order than today's file
     store.write(c, "alpha", {"market": "alpha", "condition_id": cid, "version": then["version"], "page": part})
-    first, second = store.page_part(c, "alpha")["rubric"]["questions"][:2]
+    second, first = store.page_part(c, "alpha")["rubric"]["questions"][:2]
     assert (first["label"], first["levels"]) == ("Timing", ["a", "b", "c", "d"]) and \
         (second["label"], second["levels"]) == WORDS["conviction"]
     real = spec.load_rubric
@@ -331,6 +339,18 @@ def test_a_polymarket_that_says_wait_does_not_hold_the_repair():
         api.SESSION.get, time.sleep = real
     assert waits == [] and len(asked) == 1 and asked[0] <= site.TOPIC_S, (waits, asked)
     assert "topic" not in saved_entry(c, "alpha") and outcomes.left() is None          # and no deadline is left behind
+
+
+def test_an_answer_in_another_shape_is_no_market_gone():
+    c, real = F.FakeWorker().blobs, api.get_json
+    M.put_old(c, *untold("alpha", "a1"), 1)
+    api.get_json = lambda *a, **k: {}
+    try:
+        with M.quiet():
+            assert site.repair(c, now=M.NOW + 60)["rebuilt"] == ["alpha"]
+    finally:
+        api.get_json = real
+    assert "topic" not in saved_entry(c, "alpha")                               # the next run asks again
 
 
 if __name__ == "__main__":

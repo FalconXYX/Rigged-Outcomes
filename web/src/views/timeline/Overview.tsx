@@ -1,12 +1,10 @@
 import { useId, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import * as d3 from "d3";
 import type { TimelineData } from "../../types";
-import { crowdDots } from "../../components/who";
+import { CROWD_PITCH_SMALL, crowdDots } from "../../components/who";
 import { HOUR, clampDomain, heightUnder, linePath, type Domain } from "./model";
 
 const OVERVIEW_H = 40;
-/** px between two of the crowd's dots, as on a phone. */
-const CROWD_PITCH = 4;
 /** Smallest move target for the window, px (a pointer/touch hit target). */
 const MIN_GRAB = 24;
 /** Movement before a press counts as a drag rather than a click, px. */
@@ -45,7 +43,7 @@ export function Overview({ tl, full, domain, left, width, showOdds, onDomain }: 
     const cy = (v: number) => H - 3 - (v / maxA) * (H - 10);
     const oy = (v: number) => H - 3 - (v / 100) * (H - 10);
     return {
-      crowdDots: crowdDots(heightUnder(h.t, h.avg, full[0], full[1], ox, cy, width, H - 2), width, H - 2, CROWD_PITCH),
+      crowdDots: crowdDots(heightUnder(h.t, h.avg, full[0], full[1], ox, cy, width, H - 2), width, H - 2, CROWD_PITCH_SMALL),
       crowdLine: linePath(h.t, h.avg, full[0], full[1], ox, cy, width),
       odds: linePath(tl.odds.t, tl.odds.pct, full[0], full[1], ox, oy, width),
     };

@@ -35,6 +35,7 @@
 // Prints one line per stage while it goes and a table at the end. Exit 0 all passed, 1 any failed.
 
 import { mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launch } from "../lib/browser.mjs";
 import { addGoesWrong, showsUnless } from "../lib/outcome.mjs";
@@ -45,10 +46,9 @@ import { parseArgs, stackOptions, startStack } from "../stack.mjs";
 
 const args = parseArgs(process.argv.slice(2));
 const BASE = Number(args["port-base"] ?? 9600);
-const SCRATCH = "/private/tmp/claude-501/-Users-parthjain-Documents-Code-CCT416-Rigged-Outcomes/be509dc4-4b5f-41b9-a722-8a1126673a44/scratchpad";
-const SHOTS = args.shots ?? join(SCRATCH, "e2e-shots", "watch");
+const SHOTS = args.shots ?? join(tmpdir(), "e2e-shots", "watch");
 const ONLY = args.only ? new Set(String(args.only).split(",")) : new Set(["main", "bot", "slow"]);
-const STATE = (part) => join(args.state ?? join(SCRATCH, "e2e-state"), `watch-${part}`);
+const STATE = (part) => join(args.state ?? join(tmpdir(), "e2e-state"), `watch-${part}`);
 /** Whether a row from `from` on failed (the part's stack then keeps its state folder). */
 const failedSince = (from) => report.failedSince(from);
 mkdirSync(SHOTS, { recursive: true });
@@ -638,7 +638,7 @@ async function main(browser) {
 
     // L1: the third pick's market watched from a pasted link, as the home page's "+ Add a market" box watches one
     // (its story link:<market slug>, which no Open now card holds); it closed with a result, so the daily run must
-    // send it to the main page and take it off the watchlist. The market is resolved already, so Watch refuses it
+    // send it to the main page (and the one after take it off the watchlist, its add done). The market is resolved already, so Watch refuses it
     // (409: a resolved market comes in through Add); the watch row stands in for one made while it was open
     const l1 = picks[2] ? { story: `link:${bare(picks[2].slug)}`, pick: picks[2] } : null;
     if (l1) {
@@ -708,9 +708,9 @@ async function main(browser) {
       const reqL1 = await request(stack, l1.pick.condition_id);
       await row(
         "daily run: a market watched from a pasted link",
-        "the next daily run adds the market watched as link:<slug> (it closed with a result) and takes it off the watchlist",
+        "the next daily run adds the market watched as link:<slug> (it closed with a result); it stays on the watchlist until the next daily run finds the add done",
         `${l1.story}: request ${reqL1?.status ?? "none"} (page ${reqL1?.name ?? "-"}); on the Worker's index: ${onIndex(idx1, l1.pick.slug).length}; still on the watchlist: ${stillWatched.has(l1.story)}`,
-        reqL1?.status === "added" && onIndex(idx1, l1.pick.slug).length === 1 && !stillWatched.has(l1.story),
+        reqL1?.status === "added" && onIndex(idx1, l1.pick.slug).length === 1 && stillWatched.has(l1.story),
         A,
       );
     } else report.skip("daily run: a market watched from a pasted link", `the seed found only ${picks.length} closed pick(s)`);

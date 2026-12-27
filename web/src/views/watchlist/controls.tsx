@@ -477,7 +477,8 @@ async function saveWatch(k: string, on: boolean, by: Where, slot: HTMLElement | 
   } else if (r.ok || OFFLINE.has(r.code)) keepHere();
   else {
     setWatchToSend(k, null);
-    watches.set(k, { busy: false, error: r.words });
+    setWatchedHere(k, !on);
+    watches.set(k, { busy: false, error: r.words, got: { watching: !on } });
     return r.code;
   }
 }
@@ -521,7 +522,7 @@ function WatchButtons({ card, by, name, onResolved }: { card: Pick<OpenCard, "id
               <CheckIcon className="wl-act-tick" />
               Watching
             </span>
-            <Button key="stop" ref={focusTo} variant="invisible" size="small" loading={pending} aria-describedby={described} onClick={() => save(false)}>
+            <Button key="stop" ref={focusTo} variant="invisible" size="small" loading={pending} aria-describedby={described} onClick={(e) => e.detail < 2 && save(false)}>
               Stop watching
               {name && named(name)}
             </Button>
@@ -535,7 +536,7 @@ function WatchButtons({ card, by, name, onResolved }: { card: Pick<OpenCard, "id
             loading={pending}
             className={fresh ? "ro-btn-key ro-result" : "ro-btn-key"}
             aria-describedby={described}
-            onClick={() => save(true)}
+            onClick={(e) => e.detail < 2 && save(true)}
           >
             {WATCH}
             {name && named(name)}

@@ -1,6 +1,6 @@
 """
-Adding a market to the main page, as steps of an `add` run (docs/BACKEND.md): the same
-pipeline as add_market.add, cut where a Vercel call can stop and carry on.
+Adding a market to the main page, as steps of an `add` run (docs/BACKEND.md): the
+pipeline/ modules, cut where a Vercel call can stop and carry on.
 
   add.fetch    Gamma's check, the page name and topic; every fill, page by page into add_market.Fills (past the step's
                time, or the deadline reached inside a page's fetch, the fills and the feed's place go to a scratch
@@ -214,8 +214,8 @@ def whales(ctx):
                 down.set()
             raise
         with lock:
+            ctx.checkpoint(cursor={"done": sorted(done | {i})}, results=[(whale_key(wallet, cutoff), totals)])
             done.add(i)
-            ctx.checkpoint(cursor={"done": sorted(done)}, results=[(whale_key(wallet, cutoff), totals)])
         ctx.units(1)
 
     errors = []

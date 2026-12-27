@@ -33,7 +33,7 @@ const MAX_LABEL = 40;
 export function withAddedEvents(market: MarketData, added: AddedEvent[], bounds: readonly [number, number]): MarketData {
   const inside = added.filter((e) => e.t >= bounds[0] && e.t <= bounds[1]);
   if (!inside.length) return market;
-  const events: MarketEvent[] = [...market.timeline.events, ...inside.map(({ t, label }) => ({ t, label }))].sort(
+  const events: MarketEvent[] = [...market.timeline.events, ...inside.map(({ t, label }) => ({ t, label, added: true }))].sort(
     (a, b) => a.t - b.t,
   );
   return { ...market, timeline: { ...market.timeline, events } };
@@ -351,7 +351,7 @@ export function EventsEditor({
       setError(err);
       return;
     }
-    setLabel("");
+    setLabel((now) => (now === label ? "" : now)); // the next one, typed while this was sent, stays
     setFlash(mine);
     labelInput.current?.focus();
   };

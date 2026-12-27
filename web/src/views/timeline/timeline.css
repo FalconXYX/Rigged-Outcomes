@@ -17,6 +17,10 @@
     gap: var(--base-size-4);
     padding-inline: var(--base-size-8);
   }
+
+  .tl .ro-key-also svg + svg {
+    margin-left: calc(-1 * var(--base-size-8));
+  }
 }
 
 /* narrower, the key has the second row to itself and the buttons keep the first */
@@ -49,10 +53,14 @@
   min-width: 0;
 }
 
-@media (min-width: 640px) and (max-width: 1279.98px) {
+@media (min-width: 768px) and (max-width: 1279.98px) {
   .tl-stats {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--base-size-24);
+  }
+
+  .tl-stats .ro-stats-head {
+    gap: var(--base-size-4);
   }
 }
 
@@ -81,6 +89,7 @@
 
 .tl-svg {
   display: block;
+  touch-action: pan-y; /* the axes too, or a pinch there zooms the page */
 }
 
 .tl-axis-title .axis-title {
@@ -397,8 +406,7 @@
 
 /* the reveal is movement, so it stops; the result fade stays in the label timing */
 @media (prefers-reduced-motion: reduce) {
-  .is-replay .tl-dot[data-on],
-  .tl-ph-dots .tl-dot {
+  .is-replay .tl-dot[data-on] {
     transition: none;
   }
 }
@@ -821,6 +829,12 @@ a.tl-pin-link {
     transform var(--ro-duration-result) var(--motion-easing-enter);
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .tl-ph-dots .tl-dot {
+    transition: none;
+  }
+}
+
 .tl-ph-dots .ahead {
   transform: scale(0);
   transition: none;
@@ -940,11 +954,7 @@ a.tl-pin-link {
   inset: calc(-1 * var(--base-size-8)) calc(-1 * var(--base-size-4));
 }
 
-@media (max-width: 359.98px) {
-  .tl-value i > span {
-    display: none;
-  }
-
+@media (max-width: 479.98px) {
   /* the three view names whole, 5 px of air each side */
   .tl-views .ro-segmented li > button {
     padding-inline: 0;
@@ -952,5 +962,11 @@ a.tl-pin-link {
 
   .tl-views .ro-segmented li > button > .segmentedControl-content {
     padding-inline: 5px !important;
+  }
+}
+
+@media (max-width: 359.98px) {
+  .tl-value i > span {
+    display: none;
   }
 }

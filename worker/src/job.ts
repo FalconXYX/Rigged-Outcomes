@@ -26,7 +26,6 @@ import {
   text,
 } from "./lib";
 import { readBudget } from "./ledger";
-import { forgetMarkers } from "./public";
 import { graphJobs, parsed } from "./queue";
 import { wakeReady } from "./wake";
 
@@ -178,12 +177,13 @@ export async function putCatalog({ req, env }: Ctx): Promise<Response> {
   if (statements.length) await env.DB.batch(statements);
   const total = await env.DB.prepare("SELECT kind, count(*) AS n FROM catalog GROUP BY kind").all<{ kind: string; n: number }>();
   const n = (k: string) => total.results.find((r) => r.kind === k)?.n ?? 0;
-  forgetMarkers();
   return json({ market: n("market"), closed: n("closed"), open: n("open"), skipped: skipped.slice(0, 50) });
 }
 
 /** Rows one call of the watched markets takes at most. */
 const WATCHED_SENT = 200;
+/** How long after it was first sent a market whose add stopped part way is added again (seconds). */
+const RETRY_S = 3 * DAY;
 
 /**
  * The markets the site's watchlist sends to the main page (the daily run's watch.check: a watched open card's
@@ -191,7 +191,8 @@ const WATCHED_SENT = 200;
  * the job's copy of the closed pick (the fields the catalog's closed entries hold, checked the same way), and
  * gets its add run in the same batch, so it is added at once and its Recently closed card follows it; the add
  * lane is woken after the answer. One row per market: one there already (a visitor's add, or one added or
- * failed) is left as it is. An entry that doesn't fit is left out and named in `skipped`. Answers with the rows
+ * failed) is left as it is, except one that stopped part way, approved again with a run of its own for RETRY_S
+ * after it was first sent. An entry that doesn't fit is left out and named in `skipped`. Answers with the rows
  * of the markets sent, as they are now.
  */
 export async function addRequests({ req, env, clock, waitUntil }: Ctx): Promise<Response> {
@@ -219,7 +220,9 @@ export async function addRequests({ req, env, clock, waitUntil }: Ctx): Promise<
                 json_extract(value, '$.url'), json_extract(value, '$.winner'), json_extract(value, '$.closed'),
                 json_extract(value, '$.day'), 'approved', ?1, ?1, 'add:' || json_extract(value, '$.condition_id') || ':' || ?3
          FROM json_each(?2) WHERE true
-         ON CONFLICT (condition_id) DO NOTHING`,
+         ON CONFLICT (condition_id) DO UPDATE SET status = 'approved', name = NULL, note = NULL, done_at = NULL,
+           decided_at = excluded.decided_at, run_id = excluded.run_id
+           WHERE requests.status = 'failed' AND requests.note LIKE 'stopped part way%' AND requests.requested_at > ?1 - ${RETRY_S}`,
       ).bind(at, chunk, String(at)), // the slot's second as text: a bound number reaches SQLite as a REAL ("1796248600.0")
     ),
     // an add run for each request just made (its run_id is this call's)

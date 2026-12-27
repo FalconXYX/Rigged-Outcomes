@@ -41,8 +41,8 @@
   --look-4: #e3684b;
   --look-5: #c5283d;
   --look-flag: #e9724c;
-  --look-edge-1: #d9a43a;                       /* the thin edge of the three palest dots */
-  --look-edge-2: #d08a12;
+  --look-edge-1: #b98a2a;                       /* the thin edge of the three palest dots, 3:1 or more on white */
+  --look-edge-2: #cb8611;
   --look-edge-3: #cf6f28;
   --look-tile-1: var(--look-1);                 /* the treemaps' biggest tiles stay quiet, so the flagged ones lead */
   --look-tile-2: color-mix(in oklab, var(--look-2) 76%, var(--bgColor-default));
@@ -78,7 +78,7 @@
   --button-primary-iconColor-rest: #ffffffcc;
   --button-primary-fgColor-disabled: #ffffffcc;
   --button-primary-shadow-selected: inset 0 1px 0 0 #0104094d;
-  --buttonCounter-primary-bgColor-rest: #ffffff33;
+  --buttonCounter-primary-bgColor-rest: #ffffff1f;
   --button-default-borderColor-hover: #818b98;
 }
 
@@ -149,6 +149,6 @@
   --button-primary-iconColor-rest: #ffffff;
   --button-primary-fgColor-disabled: #ffffff66;
   --button-primary-shadow-selected: 0 0 0 0 #00000000;
-  --buttonCounter-primary-bgColor-rest: #ffffff33;
+  --buttonCounter-primary-bgColor-rest: #ffffff1f;
   --button-default-borderColor-hover: #656c76;
 }

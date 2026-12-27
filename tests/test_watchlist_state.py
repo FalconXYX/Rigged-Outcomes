@@ -20,7 +20,6 @@ import contextlib
 import importlib
 import io
 import json
-import re
 import os
 import sys
 import tempfile
@@ -28,14 +27,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import fake_api  # noqa: E402
 from fake_api import FakeApi  # noqa: E402
-from backend import contract as C  # noqa: E402
-
-# the fake API takes the backend's blob names (site:*, scratch:*) as the Worker does (CONTRACT.blob_names)
-fake_api.BLOB_NAME = re.compile("|".join(f"(?:{p})" for p in C.CONTRACT["blob_names"].values()))
-fake_api.HISTORY = re.compile(r"^(state|site:(index|closed|open)\.json)$")
-fake_api.PREFIX = re.compile(r"^[a-z0-9:._/-]{0,40}$")
 from watchlist import ai, blobs, state as S, store  # noqa: E402
 from watchlist.common import DAY, iso, to_epoch  # noqa: E402
 
@@ -43,7 +35,7 @@ NOW = to_epoch("2026-11-14T04:17:00Z")
 
 
 def filled(conn=None):
-    """A store with rows in every state table (and one the state leaves alone)."""
+    """A store with rows in every state table."""
     conn = conn or store.connect(":memory:")
     store.save_ai_label(conn, "m1", "r1", {"type": "other", "reveal_kind": "none"}, "fake", True, {"a": 1})
     store.save_closed_check(conn, "0xabc", "closed-check-5", {"verdict": "weak", "headlines": [{"title": "é ✓"}]})
@@ -55,7 +47,6 @@ def filled(conn=None):
             "event_ids": ["e1"], "slugs": ["ev-1"], "question": "Will Jane Roe leave?"}
     store.save_open_day(conn, "2026-11-13", "updated", NOW - DAY, [card], version="open-step-1",
                         info={"seen_step_headlines": ["a"], "new_today": 1})
-    store.set_meta(conn, "not state", {"x": 1})
     return conn
 
 
@@ -87,7 +78,6 @@ def test_round_trip_and_same_bytes():
     for t in S.TABLES:
         assert rows(a, t) == rows(b, t), t
     assert S.dump_files(b, made_at=NOW) == files                         # and back to the same bytes
-    assert store.get_meta(b, "not state") is None                        # the state leaves other tables alone
     m = json.loads(files["manifest.json"])
     assert m["latest"] == {"open_runs.run_at": NOW - DAY,
                            "closed_checks.created_at": rows(a, "closed_checks")[0]["created_at"]}

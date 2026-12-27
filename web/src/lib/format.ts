@@ -48,6 +48,9 @@ export const fmtDay = d3.utcFormat("%b %-d");
 export const fmtDayYY = d3.utcFormat("%b %-d ’%y");
 /** Thu, Feb 28 */
 export const fmtWeekDay = d3.utcFormat("%a, %b %-d");
+const moment = d3.utcFormat("%b %-d, %H:%M");
+/** Feb 28, 01:12 from exported seconds: a moment inside a line of figures */
+export const fmtMoment = (t: number) => moment(toDate(t));
 /** February 28, 2026 */
 export const fmtLongDate = d3.utcFormat("%B %-d, %Y");
 

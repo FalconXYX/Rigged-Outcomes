@@ -79,9 +79,7 @@ Gemini (verified 2026-11-10, see ../memory note on the key):
   place). Any other 4xx (a plain 400) is about the request, not
   the model: generate() raises at once without skipping or falling back,
   and _run_batch() splits the batch in two and asks each half once. 401 /
-  403 (key refused) stops the run. Client.busy (Busy) counts a client's busy
-  answers in a row: the callers that ask again (opennow.ask, the judge)
-  pause 5-10 minutes after BUSY_STREAK of them, from a request's second try.
+  403 (key refused) stops the run.
   stats["busy"] counts every busy failure (a timeout, a network error, 408,
   a 429 that is not the daily quota, a 5xx). A client made with
   wait_after_last=False skips the wait after a model's last try (a gated
@@ -109,7 +107,7 @@ Public API:
   label_markets(markets, conn=None, events=None, refresh=False, client=None,
                 batch_size=BATCH_SIZE, workers=WORKERS, budget=None, today=None)
       -> {market_id: label}
-  is_excluded(label) / EXCLUDED_TYPES / TYPES / REVEAL_KINDS / LABEL_REVEAL_KINDS
+  EXCLUDED_TYPES / TYPES / REVEAL_KINDS / LABEL_REVEAL_KINDS
   Client(models=MODELS).generate(prompt, schema=None) -> (text, model, payload)
   Client(...).probe(model=None) -> {"model", "result", "status", "seconds", "retry_after", "why"}
   Client(...).pass_over(model, seconds=None)
@@ -134,9 +132,9 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
+from backend.outcomes import submit
 from watchlist import filters, store
-from watchlist.common import (ROOT, clamp_timeout, iso, local_day, log, now_epoch, step_sleep,
-                              submit, to_epoch)
+from watchlist.common import (ROOT, clamp_timeout, iso, local_day, log, now_epoch, step_sleep, to_epoch)
 
 URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 # First answer wins. flash-lite first (fast, ~1-5 s); the others are the
@@ -151,8 +149,6 @@ MAX_BACKOFF = 60.0
 MIN_INTERVAL = 4.2          # seconds between request starts, across threads: the free tier allows
                             # 15 requests a minute on gemini-3.5-flash-lite (its 429 says so)
 PASS_OVER_S = 600           # Client.pass_over's default when the client has no pass_over_s of its own
-BUSY_STREAK = 3             # busy answers in a row on one client before the waits turn into long pauses
-BUSY_PAUSE = (300, 600)     # a long pause, in seconds: a rush on the free models passes in minutes
 TEMPERATURE = 0.0
 
 TYPES = ("military_gov_action", "person_leaves_role", "company_product", "predecided_reveal", "court_regulator",
@@ -358,41 +354,6 @@ def is_busy(e):
     return isinstance(e, GeminiError) and not e.config and not e.refused and (s is None or s in (408, 429) or s >= 500)
 
 
-class Busy:
-    """One client's busy answers in a row, over all its requests and threads. From BUSY_STREAK on, the wait before
-    a request's second or later try is a long pause instead of the short one (its first stays short: one 503 to
-    three readers at once is no rush); an answer starts the count again. pauses: the long pauses given."""
-
-    def __init__(self):
-        self.streak = self.pauses = 0
-        self._lock = threading.Lock()
-
-    def note(self, busy):
-        with self._lock:
-            self.streak = self.streak + 1 if busy else 0
-
-    def wait(self, short, left=None, failed=2):
-        """(seconds, long): the wait before the next try of a request that failed `failed` times (short: seconds,
-        or a (low, high) range), never more than left (the seconds before the run must stop; None: no limit)."""
-        with self._lock:
-            long_ = self.streak >= BUSY_STREAK and failed >= 2
-            self.pauses += long_
-        pause = random.uniform(*BUSY_PAUSE) if long_ else random.uniform(*short) if isinstance(short, tuple) else short
-        return (pause if left is None else max(0.0, min(pause, left))), long_
-
-
-def busy_of(client):
-    """The client's Busy (a fake client in a test gets one too)."""
-    b = getattr(client, "busy", None)
-    if b is None:
-        b = Busy()
-        try:
-            client.busy = b
-        except AttributeError:
-            pass
-    return b
-
-
 class Client:
     """Gemini Interactions client with a model fallback chain, retries and
     a shared request spacing (min_interval between request starts, across
@@ -420,7 +381,6 @@ class Client:
         self.pass_over_s = pass_over_s
         self.skip = set()             # models given up on for this process
         self.passed = {}              # {model: time.monotonic() until which it is asked after the others}
-        self.busy = Busy()            # its busy answers in a row (the callers' waits between tries)
         self._lock = threading.Lock()
         self._next_start = 0.0
         self.stats = {"requests": 0, "answered": Counter(), "retries": 0, "timeouts": 0, "fallbacks": 0,
@@ -889,11 +849,6 @@ def validate(answer, rules, end_ts=None, today=None):
     return {"type": type_, "reveal_kind": kind, "reveal_date": d.isoformat() if d else None, "quote": quote,
             "type_ok": type_ok, "quote_ok": quote_ok, "valid": type_ok and quote_ok,
             "excluded": type_ in EXCLUDED_TYPES, "date_source": source, "problems": problems}
-
-
-def is_excluded(label):
-    """True when an AI label removes its market from the pool."""
-    return bool(label) and label.get("type") in EXCLUDED_TYPES
 
 
 # ── prompt ───────────────────────────────────────────────────────────────────

@@ -9,7 +9,7 @@ import { RingMark, WhoIcon } from "../../components/who";
 import { fmtInt, fmtOdds, fmtT, fmtUSD } from "../../lib/format";
 import { announce } from "../../lib/announce";
 import { duration } from "../../lib/motion";
-import { useQuery } from "../../lib/router";
+import { useRoute } from "../../lib/router";
 import { useRoom } from "../../lib/useSize";
 import { whaleKeys, whalesArrive } from "../travel";
 import { EventsEditor, useAddedEvents, withAddedEvents, type AddedEvents } from "./events";
@@ -66,13 +66,16 @@ export function TimelineView({ market }: { market: MarketData }) {
     window.addEventListener("popstate", onNavigate);
     return () => window.removeEventListener("popstate", onNavigate);
   }, [market.name]);
+  // A pin and the bet stepped to are places in the list of bets: a newer page with another list reads the address again,
+  // which names the pin by its wallet.
+  const bets = useMemo(() => market.timeline.whales.map((w) => w.id).join(), [market]);
   // markers visitors added (lib/api.ts) join the ones from markets.json, inside the market's own span
   const added = useAddedEvents(market.name);
   const bounds = useMemo(() => fullDomainOf(market.timeline), [market]);
   const merged = useMemo(() => withAddedEvents(market, added.events, bounds), [market, added.events, bounds]);
   return (
     <TimelineInner
-      key={`${market.name}:${gen}`}
+      key={`${market.name}:${gen}:${bets}`}
       prefs={gen === 0 ? sessionPrefs : null}
       market={merged}
       fixedEvents={market.timeline.events}
@@ -117,7 +120,8 @@ function TimelineInner({
   );
 
   /* ── initial state: the URL's query, validated (see urlState.ts) ──── */
-  const query = useQuery();
+  const route = useRoute();
+  const { query } = route;
   const [init] = useState(() => readTimelineQuery(query, tl, full, presetDomain, defaultRange, prefs));
 
   const [view, setView] = useState<View>(init.view);
@@ -185,9 +189,11 @@ function TimelineInner({
       tl,
     ),
   );
+  // while the next market loads, this one stays up, dimmed, under the next one's address
+  const mine = route.page === "market" && route.name === market.name;
   useEffect(() => {
-    writeQuery(JSON.parse(queryPatch) as Record<string, string | null>);
-  }, [queryPatch, writeQuery]);
+    if (mine) writeQuery(JSON.parse(queryPatch) as Record<string, string | null>);
+  }, [queryPatch, writeQuery, mine]);
 
   /* ── keyboard, anywhere in the tab: Space plays, ← → nudge, Esc stops ── */
   const onKeyDown = (e: RKeyboardEvent<HTMLElement>) => {
@@ -321,7 +327,15 @@ function TimelineInner({
   const buttons = (
     <div className="ro-toolbar-end">
       {isZoomed && wide && (
-        <Button size="small" className="ro-btn tl-reset" onClick={reset}>
+        <Button
+          size="small"
+          className="ro-btn tl-reset"
+          onClick={() => {
+            // the button goes with the zoom, so the focus goes to the chart
+            body.current?.querySelector<HTMLElement>(".tl-chart-body")?.focus({ preventScroll: true });
+            reset();
+          }}
+        >
           Reset
         </Button>
       )}

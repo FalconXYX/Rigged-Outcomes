@@ -1,6 +1,6 @@
 // Where the highlighted users' names stand: beside their dot when there is room, else up a thin line. No two names or
-// lines touch, and a name keeps clear of the odds line and the events' labels. Pure, so test/timeline.mjs runs it in
-// plain Node: no import here.
+// lines touch, and a name keeps clear of the odds line and the events' labels, whose rows are picked here too. Pure, so
+// test/timeline.mjs runs it in plain Node: no import here.
 
 export interface Circle {
   x: number;
@@ -60,6 +60,26 @@ export interface Around {
   labels: readonly Rect[];
   /** The odds line's highest and lowest px between two x; null while it is hidden. */
   odds: ((x0: number, x1: number) => [number, number] | null) | null;
+}
+
+/** The rows the events' labels may fill: visitors' markers would otherwise cover the chart. */
+export const EVENT_ROWS = 3;
+
+/**
+ * Each event's label (`w` px wide, at `x`) in the first row where it touches none, inside 0 to `W`: the market's own
+ * events first, then the ones visitors added. Row -1 where all are taken: its line stands without a label.
+ */
+export function placeEvents<E extends { x: number; w: number; added?: boolean }>(events: readonly E[], W: number): (E & { cx: number; row: number })[] {
+  const rows = Array.from({ length: EVENT_ROWS }, (): { cx: number; w: number }[] => []);
+  return [...events]
+    .sort((a, b) => Number(!!a.added) - Number(!!b.added) || a.x - b.x)
+    .map((e) => {
+      const cx = Math.min(Math.max(e.x, e.w / 2), W - e.w / 2);
+      const row = rows.findIndex((r) => r.every((o) => Math.abs(o.cx - cx) >= (o.w + e.w) / 2 + GAP));
+      rows[row]?.push({ cx, w: e.w });
+      return { ...e, cx, row };
+    })
+    .sort((a, b) => a.x - b.x);
 }
 
 /** Places the names. One that fits nowhere is left out: its dot keeps its ring and its tooltip. */

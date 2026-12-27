@@ -1,8 +1,8 @@
 import { memo, useEffect, useMemo, useState, type CSSProperties, type RefObject } from "react";
 import * as d3 from "d3";
 import type { MarketIndexEntry, PreviewBet } from "../../types";
-import { crowdDots } from "../../components/who";
-import { fmtDate, fmtDay, fmtOdds, fmtUSDCompact, timeTickFormat, toDate } from "../../lib/format";
+import { CROWD_PITCH, CROWD_PITCH_SMALL, byLayer, crowdDots } from "../../components/who";
+import { fmtDate, fmtDay, fmtMoment, fmtOdds, fmtUSDCompact, timeTickFormat, toDate } from "../../lib/format";
 import { cssVar, duration } from "../../lib/motion";
 import { useSize } from "../../lib/useSize";
 import { font, textWidth, useFontVersion } from "../traders/paint";
@@ -25,7 +25,6 @@ const TICK_GAP = 4;
 const END_GAP = 24;
 /** Under two days the ends carry their time too, so a midnight tick can't repeat an end's date. */
 const SHORT_SPAN = 48 * 3600;
-const fmtDayTime = d3.utcFormat("%b %-d, %H:%M");
 const fmtDateTime = d3.utcFormat("%b %-d, %Y, %H:%M");
 
 type Pt = [number, number];
@@ -99,16 +98,14 @@ function build(m: MarketIndexEntry, w: number, h: number): Geometry {
     y: wy(Math.max(vMin, d.v)),
     r: d.hi ? Math.max(HI_MIN_R, rOf(d.v)) : rOf(d.v),
   });
-  // As on the Timeline: more flags on top, small on top within a colour, highlighted users above every whale.
-  const layer = (d: Dot) => (d.hi ? 3 : (d.flag ?? 0));
-  const dots = p.whales.map(dot).sort((a, b) => layer(a) - layer(b) || b.r - a.r);
+  const dots = p.whales.map(dot).sort(byLayer((d) => d.flag ?? 0));
 
   // Dates: both ends, the last with its year; on all but a phone's card up to two round ones between them, measured so
   // none touch.
   const tickFont = font(500, parseFloat(cssVar("--ro-chart-text")) || 12);
   const half = (s: string) => textWidth(s, tickFont) / 2;
   const short = end - start < SHORT_SPAN;
-  const first = (short ? fmtDayTime : fmtDay)(toDate(start));
+  const first = short ? fmtMoment(start) : fmtDay(toDate(start));
   const last = (short ? fmtDateTime : fmtDate)(toDate(end));
   const lo = 2 * half(first) + END_GAP;
   const hi = w - 2 * half(last) - END_GAP;
@@ -128,7 +125,7 @@ function build(m: MarketIndexEntry, w: number, h: number): Geometry {
     guideY: oy(50),
     line,
     odds,
-    crowd: tops.length ? crowdDots((px) => bottom - crowdY(px), w, bottom, small ? 4 : 6) : "",
+    crowd: tops.length ? crowdDots((px) => bottom - crowdY(px), w, bottom, small ? CROWD_PITCH_SMALL : CROWD_PITCH) : "",
     crowdEdge: d3.line().curve(d3.curveMonotoneX)(tops) ?? "",
     dots,
     ticks: [
@@ -169,12 +166,15 @@ function useDraw(name: string, ref: RefObject<HTMLElement | null>) {
     }
     if (phase === "play") {
       const done = () => setPhase("static"); // a click or a key finishes it at once
+      const press = (e: PointerEvent) => e.pointerType !== "touch" && done(); // a finger may only be about to scroll: it counts once it has tapped
       const timer = window.setTimeout(done, duration("--ro-duration-sweep") + duration("--ro-duration-open"));
-      window.addEventListener("pointerdown", done);
+      window.addEventListener("pointerdown", press);
+      window.addEventListener("click", done);
       window.addEventListener("keydown", done);
       return () => {
         window.clearTimeout(timer);
-        window.removeEventListener("pointerdown", done);
+        window.removeEventListener("pointerdown", press);
+        window.removeEventListener("click", done);
         window.removeEventListener("keydown", done);
       };
     }
@@ -197,7 +197,7 @@ function said(m: MarketIndexEntry, { t, odds, bet }: Reading) {
   const what = bet
     ? `*${fmtUSDCompact(bet.v)}* ${bet.hi ? "bet by a highlighted user" : "whale bet"}${onNo(m)}${atOdds(bet)}`
     : `*${fmtOdds(odds)}* odds`;
-  return `${fmtDayTime(toDate(t))}, ${what}`;
+  return `${fmtMoment(t)}, ${what}`;
 }
 
 /* ── The chart ────────────────────────────────────────────────────────── */

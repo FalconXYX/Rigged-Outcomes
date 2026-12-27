@@ -286,7 +286,9 @@ def fetch_market(slug):
         return m
     for extra in ({}, {"closed": "true"}):
         results = get_json(f"{GAMMA_API}/markets", {"slug": s, **tagged, **extra}, timeout=15)
-        if isinstance(results, list) and results:
+        if not isinstance(results, list):
+            raise PolymarketAPIError(f"/markets?slug={s}: unexpected response shape: {str(results)[:200]}", payload=results)
+        if results:
             return results[0]
     raise ValueError(f"Market not found on Gamma: {slug}")
 

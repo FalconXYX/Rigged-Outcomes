@@ -107,10 +107,10 @@
   opacity: var(--ro-dim-series);
 }
 
-[data-hide~="whale"] .mt [data-s="whale"],
-[data-hide~="odds"] .mt [data-s="odds"],
-[data-hide~="crowd"] .mt [data-s="crowd"],
-[data-hide~="hi"] .mt [data-s="hi"] {
+.market-grid[data-hide~="whale"] .mt [data-s="whale"],
+.market-grid[data-hide~="odds"] .mt [data-s="odds"],
+.market-grid[data-hide~="crowd"] .mt [data-s="crowd"],
+.market-grid[data-hide~="hi"] .mt [data-s="hi"] {
   opacity: 0;
 }
 

@@ -7,7 +7,7 @@
 //   - the click made exactly one add run, which ended done with every job done, and every Vercel call answered;
 //   - that link opens the market's page in the same tab (its page read from the Worker's /api/data/markets/),
 //     the home page there lists it, and a fresh tab of the site lists it too, with no site build since the start;
-//   - the market's card on the home page shows the whale count its page shows (the Timeline tab's "Whale bettors");
+//   - the market's card on the home page shows the whale count its page shows (the Timeline tab's Bettors under Whales);
 //   - the API records the add as added, under the page name the run gave it;
 //   - no model request was made, and the page threw no errors.
 //
@@ -120,14 +120,15 @@ try {
     pageReads.some((r) => r.url.includes(`/api/data/markets/${name}.json?v=`) && r.status === 200),
     `its page came from the Worker (${pageReads.map((r) => `${r.status} ${r.url.replace(stack.urls.api, "")}`).join(", ") || "no read"})`,
   );
-  // the whales its page shows: the Timeline tab's "Whale bettors" (its whale dots, over the whole market)
-  const bettors = page.locator(".stat").filter({ has: page.locator(".stat-label-text", { hasText: /^\s*whale bettors\s*$/i }) });
-  const pageWhales = await bettors.first().locator(".stat-value").innerText({ timeout: 30_000 }).then(whole, () => null);
+  // the whales its page shows: the Timeline tab's Bettors under Whales (its whale dots, over the whole market)
+  const whaleStats = page.locator(".tl-stats section").filter({ has: page.locator("h3", { hasText: /^Whales,/ }) });
+  const bettors = whaleStats.locator("dl > div").filter({ has: page.locator("dt", { hasText: /^Bettors$/ }) });
+  const pageWhales = await bettors.locator("dd").innerText({ timeout: 30_000 }).then(whole, () => null);
   await page.evaluate(() => (window.location.hash = "#/"));
   await page.locator(`a.mc-link[href="#/m/${name}"]`).waitFor({ timeout: 30_000 });
   const homeAt = Date.now();
   check(true, "the home page in the same tab lists the market");
-  // the card's "Whales" (web/src/views/Home.tsx) against the page's count
+  // the card's "Whales" (web/src/views/home/MarketCard.tsx) against the page's count
   const homeCard = page.locator("article.market-card").filter({ has: page.locator(`a.mc-link[href="#/m/${name}"]`) });
   const cardWhales = await homeCard
     .locator(".mc-fig")
@@ -138,7 +139,7 @@ try {
     .then(whole, () => null);
   check(
     pageWhales != null && cardWhales === pageWhales,
-    `its card on the home page shows the whales its page shows (card "Whales" ${cardWhales ?? "unread"}, page "Whale bettors" ${pageWhales ?? "unread"})`,
+    `its card on the home page shows the whales its page shows (card "Whales" ${cardWhales ?? "unread"}, page "Bettors" ${pageWhales ?? "unread"})`,
   );
 
   // a fresh tab, as someone opening the site now

@@ -766,9 +766,9 @@ await (async () => {
       const tileShown = got.shown ? await shows(tile, 60_000) : false;
       report.row(
         "a pasted market added, the page left open",
-        `the market's question and "Resolved · Yes"; a double click on "+ Add to main page" sends one add; "Adding to the main page", then "On the main page →" by itself within ${WITHIN_MS / 60_000} min, and its tile on the home page behind the box; one add run, done`,
+        `the market's question and "Resolved Yes"; a double click on "+ Add to main page" sends one add; "Adding to the main page", then "On the main page →" by itself within ${WITHIN_MS / 60_000} min, and its tile on the home page behind the box; one add run, done`,
         `box "${shown.slice(0, 160)}"; ${w.seen("box")}; ${posts} POST(s); ${got.shown ? `on the main page after ${secs(t0, landedAt)} s` : `never (stopped waiting: ${got.why})`}; API ${api.request?.status} as ${api.request?.name}; ${runs.length} add run(s) ${runs.map((r) => r.state).join(",")}; tile ${tileShown ? "shown" : "missing"}; hedging: ${hedges(w).join(", ") || "none"}`,
-        /Epstein/.test(shown) && !/Pick a market/.test(shown) && /Resolved · Yes/i.test(shown) && got.shown && landedAt - t0 <= WITHIN_MS && w.first("box", /^Adding to the main page$/) !== null && posts === 1 && runs.length === 1 && runs[0].state === "done" && api.request?.status === "added" && tileShown && !hedges(w).length,
+        /Epstein/.test(shown) && !/Pick a market/.test(shown) && /Resolved Yes/i.test(shown) && got.shown && landedAt - t0 <= WITHIN_MS && w.first("box", /^Adding to the main page$/) !== null && posts === 1 && runs.length === 1 && runs[0].state === "done" && api.request?.status === "added" && tileShown && !hedges(w).length,
       );
       if (!got.shown) await report.shot(page, "link-add");
 

@@ -44,6 +44,7 @@ import traceback
 
 import requests
 
+from backend.outcomes import Later
 from watchlist import ai, problems, store
 from watchlist.common import ROOT, SITE_DATA_DIR, iso, local_day, local_iso, local_start, log, to_epoch
 
@@ -157,14 +158,6 @@ def _read(path, default=None):
             return json.load(f)
     except (OSError, ValueError):
         return default
-
-
-def _added_entries(c):
-    """The entries ({name, slug, output, correct_outcome, topic}) of the markets added before, from the database's
-    market:* heads. Raises ApiError."""
-    from watchlist import blobs
-    return [h["meta"]["entry"] for h in blobs.heads(c, ADDED_PREFIX)
-            if isinstance(h.get("meta"), dict) and isinstance(h["meta"].get("entry"), dict)]
 
 
 # ── the site's watchlist: a watched market that closed goes to the main page ─
@@ -293,14 +286,14 @@ def main_page_slugs(added, markets_path=None):
 
 def send_watched(c, stories, on_main, markets_of):
     """The daily run's look at the site's watchlist: for each watched story, its market as Polymarket has it now
-    (markets_of(story): story_markets) and the one it sends to the main page (watched_choice), recorded by
-    POST /api/job/requests as approved, as a visitor's add is, so the add step adds it in the same run. One
-    already on the main page (on_main: main_page_slugs) is not sent; one already sent (a request of any status)
-    is kept as it is by the API. A story Polymarket did not answer for waits for the next daily run.
-    Returns (rows, finished): the API's requests for the markets sent (AddRequest rows), and the stories done
-    with (their market on the main page, or sent: it has a request now; a pasted market Polymarket no longer has,
-    or resolved with no single winner), which the run's report takes off the watchlist once Open now no longer
-    lists them. Raises ApiError for a refused token."""
+    (markets_of(story): story_markets) and the one it sends to the main page (watched_choice), recorded by POST
+    /api/job/requests as approved, as a visitor's add is, so the add step adds it in the same run. One already on the
+    main page (on_main: main_page_slugs) is not sent; one already sent is kept as it is by the API, or approved again
+    after an add that stopped part way. A story Polymarket did not answer for waits for the next daily run. Returns
+    (rows, finished): the API's requests for the markets sent (AddRequest rows), and the stories done with (their
+    market on the main page, or its request added or failed: one still approved is sent again the next day; a pasted
+    market Polymarket no longer has, or resolved with no single winner), which the run's report takes off the
+    watchlist once Open now no longer lists them. Raises ApiError for a refused token."""
     from pipeline import add_market
     from watchlist import filters
     sent, finished, waiting = {}, [], 0
@@ -308,6 +301,8 @@ def send_watched(c, stories, on_main, markets_of):
         try:
             ms = markets_of(story)
             m = watched_choice(ms)
+        except Later:                                # Polymarket is down: the step comes back for all of them
+            raise
         except Exception as e:                       # one story never stops the others
             kind = problems.classify(e)
             if kind != problems.OUTSIDE:
@@ -343,7 +338,7 @@ def send_watched(c, stories, on_main, markets_of):
         problems.note(f"the API refused a watched market as a bad request ({why}); the job's request must change",
                       problems.CRASH)
     rows = [r for r in got.get("requests") or [] if isinstance(r, dict) and r.get("condition_id")]
-    have = {str(r["condition_id"]).lower() for r in rows}
+    have = {str(r["condition_id"]).lower() for r in rows if r.get("status") != "approved"}   # else still on its way
     for cid, (req, who) in sent.items():
         if cid in have:
             finished += who
@@ -416,7 +411,8 @@ def catalog(c, **paths):
         log(NO_API)
         return None
     try:
-        added = _added_entries(c)
+        from backend import site
+        added = site.added_entries(c)
     except ApiError as e:
         _api_problem(e, "the markets added before could not be read", "the catalog's markets stay as they were")
         if e.outage:

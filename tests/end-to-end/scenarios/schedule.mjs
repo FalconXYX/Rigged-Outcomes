@@ -4,8 +4,9 @@
 // through wrangler's scheduled path, as Cloudflare fires it; ledger rows are written into the stack's D1 with the
 // Worker stopped for it. In order, on one stack:
 //
-//   budget low     30 days of use past 65% of the allowance: a visitor's add waits, its card reading "Adding to
-//                  the main page" with nothing hedging and no error; Vercel is never woken for it
+//   budget low     30 days of use past 65% of the allowance: a visitor's new add is turned away; one the daily run
+//                  sends (a watched market) waits, its card reading "Adding to the main page" with nothing hedging
+//                  and no error; Vercel is never woken for it
 //   budget stop    today's use past its cap: nothing is claimed and nothing woken; the next day's 04:00 daily run
 //                  is recorded "skipped"
 //   back to ok     the use gone: the waiting add is woken and lands by itself on the page left open
@@ -24,7 +25,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launch } from "../lib/browser.mjs";
 import { secs, sleep, until } from "../lib/proc.mjs";
-import { Report, addButton, addRuns, callsLine, faceOf, hedges, onMainLink, openWatchlist, runLine, watch } from "../lib/scenario.mjs";
+import { Report, addButton, addRuns, callsLine, cardOf, faceOf, hedges, onMainLink, openWatchlist, runLine, watch } from "../lib/scenario.mjs";
 import { dayShift, toronto, torontoAt } from "../lib/toronto.mjs";
 import { parseArgs, stackOptions, startStack } from "../stack.mjs";
 
@@ -58,15 +59,28 @@ try {
   await stack.tick();
   const low = await level();
   const { context, page } = await openWatchlist(browser, stack, p);
-  const clickAt = Date.now();
-  const w = watch(clickAt, { card: () => faceOf(page, p) }, "budget", say);
   await addButton(page, p).click();
+  const full = cardOf(page, p).locator(".wl-act", { hasText: "The site has taken all it can today. Try again tomorrow." });
+  const refused = await full.waitFor({ timeout: 30_000 }).then(() => true, () => false);
+  const none = (await addRuns(stack, p.condition_id)).length;
+  report.row(
+    "budget low: a visitor's new add is turned away",
+    'the level is "low"; the card reads "The site has taken all it can today. Try again tomorrow." and no add run is made',
+    `level ${low}; the card: "${await faceOf(page, p)}"; add runs: ${none}`,
+    low === "low" && refused && !none,
+  );
+  const { days } = await fetch(`${stack.urls.api}/api/data/closed.json`).then((r) => r.json());
+  const market = days.flatMap((d) => d.picks.map((x) => ({ ...x, day: d.day }))).find((x) => x.condition_id === p.condition_id);
+  const clickAt = Date.now();
+  await stack.api("POST", "/api/job/requests", { requests: [market] }); // as the daily run sends a watched market
+  await page.reload();
+  const w = watch(clickAt, { card: () => faceOf(page, p) }, "budget", say);
   await sleep(2.5 * MIN); // two or three ticks of the cron
   const waiting = await faceOf(page, p);
   const run = (await addRuns(stack, p.condition_id))[0];
   const addCalls = (await stack.vercel.calls()).filter((c) => c.lane === "add" && c.at * 1000 >= clickAt);
   report.row(
-    "budget low: an add waits",
+    "budget low: a watched market's add waits",
     'the level is "low"; the card keeps reading "Adding to the main page" (no error, nothing hedging); its run waits queued and Vercel is never woken for it',
     `level ${low}; the card: ${w.seen("card")}; ${run ? await runLine(stack, run.id, clickAt) : "no add run"}; add-lane Vercel calls: ${addCalls.length}`,
     low === "low" && waiting === "Adding to the main page" && !hedges(w).length && run?.state === "queued" && !addCalls.length,
@@ -106,7 +120,7 @@ try {
   const addRun = (await addRuns(stack, p.condition_id))[0];
   report.row(
     "back under budget: the waiting add lands",
-    'the level is "ok" again; the add that waited is woken and the card reads "On the main page →" by itself (adds wait, they are never lost)',
+    'the level is "ok" again; the add that waited is woken and the card reads "On the main page →" by itself (it had 36 hours)',
     `level ${ok}; ${landed ? `landed ${secs(backAt, landed)} s after the use was gone` : "never landed"}; ${await runLine(stack, addRun?.id, clickAt)}; ${await callsLine(stack, backAt, "add")}; the card: ${w.seen("card")}`,
     ok === "ok" && !!landed && !hedges(w).length,
   );

@@ -134,17 +134,6 @@ export function useSpan(first: Domain) {
   return { domain, heading: target ?? domain, put, glideTo };
 }
 
-/** Runs `drop` when the page scrolls: what a still pointer read is gone until the pointer itself moves (ui.tsx's `moved`). */
-export function useScrollDrop(drop: () => void) {
-  const latest = useRef(drop);
-  latest.current = drop;
-  useEffect(() => {
-    const on = () => latest.current();
-    window.addEventListener("scroll", on, { passive: true });
-    return () => window.removeEventListener("scroll", on);
-  }, []);
-}
-
 /** Two fingers on `ref`, whose first `width` px show `domain`, zoom it around their middle. */
 export function usePinch(
   ref: RefObject<HTMLElement | null>,

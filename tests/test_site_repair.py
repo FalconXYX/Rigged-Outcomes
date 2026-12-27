@@ -36,6 +36,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_backend_fakeworker as F  # noqa: E402
 import test_site_migrate as M  # noqa: E402
 
+from pipeline import export  # noqa: E402
 from backend import site  # noqa: E402
 from watchlist import blobs, steps, sync  # noqa: E402
 
@@ -160,7 +161,7 @@ def test_repair_builds_again_what_other_code_saved_and_a_card_over_another_page(
     M.put_old(c, g[0], *M.stale(g[1], g[2]), *g[3:], 3, code=site.fingerprint())   # a card over another page
     site.put_market(c, *d, now=M.NOW, added_at=4)                       # in step
     site.put_market(c, *e, now=M.NOW, added_at=5)
-    blobs.put(c, site.page_blob("epsilon"), site.page_bytes(e[2]), {"name": "epsilon"})   # its card: another version
+    blobs.put(c, site.page_blob("epsilon"), export.page_bytes(e[2]), {"name": "epsilon"})   # its card: another version
     assert site.check(get=M.served(c), out=lambda s: None) == 2          # gamma's card and epsilon's version
     before = versions(c, "delta")
     with quiet():

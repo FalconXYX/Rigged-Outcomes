@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { Details as Disclosure, IconButton, SkeletonBox } from "@primer/react";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon } from "@primer/octicons-react";
 import type { ClosedData, ClosedDay, ClosedPick } from "../types";
@@ -18,9 +18,9 @@ import {
 } from "../lib/format";
 import { closeSheet, setQuery, useQuery } from "../lib/router";
 import { announce } from "../lib/announce";
-import { duration, easing, useExit } from "../lib/motion";
+import { useExit } from "../lib/motion";
 import { Select } from "../components/ui";
-import { useFlip } from "./home/useFlip";
+import { useFlipList } from "./home/useFlip";
 import { OpenNow, isOpenKey } from "./watchlist/OpenNow";
 import { AddToMain, CardAdd } from "./watchlist/controls";
 import {
@@ -585,36 +585,15 @@ function ClosedCards({
 }) {
   const { open } = useQuery();
   const hover = useCardHover();
-  const list = useRef<HTMLDivElement>(null);
-  // the day whose cards are on screen, and whether they are the first ones
-  const [shown, setShown] = useState({ day: day.day, first: true });
-  const { register, snapshot } = useFlip(shown.day);
   // 3 at most on screen, whatever a list holds (one an older count published with more, or a kept copy)
+  const { shown, register } = useFlipList({ keys: shownPicks(day, mainSlugs).map((p) => p.condition_id), day: day.day });
   const picks = shownPicks(days.find((d) => d.day === shown.day) ?? day, mainSlugs);
-  // the day to show once they have faded: the last one picked, so stepping through days quickly never waits
-  const next = useRef(day.day);
-  next.current = day.day;
-  const leaving = shown.day !== day.day;
-  useLayoutEffect(() => {
-    if (!leaving) return;
-    hover.list.onPointerLeave(); // the card under a resting pointer goes, so none is pointed at
-    const stay = new Set(shownPicks(day, mainSlugs).map(shortId));
-    const fade = duration("--ro-duration-hover");
-    const fades = [...list.current!.children]
-      .filter((el) => !stay.has((el as HTMLElement).dataset.card ?? ""))
-      .map((el) => el.animate({ opacity: 0 }, { duration: fade, easing: easing("--motion-easing-exit"), fill: "forwards" }));
-    const timer = window.setTimeout(() => {
-      snapshot();
-      setShown({ day: next.current, first: false });
-    }, fade);
-    return () => {
-      window.clearTimeout(timer);
-      fades.forEach((f) => f.cancel());
-    };
-  }, [leaving]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [first] = useState(shown);
+  // the card under a resting pointer goes, so none is pointed at
+  useEffect(() => hover.list.onPointerLeave(), [day.day]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     // a short row (1 or 2 cards): the cards share the row, no empty columns (watchlist.css)
-    <div ref={list} className="cl-cards" data-cards={picks.length} {...hover.list}>
+    <div className="cl-cards" data-cards={picks.length} {...hover.list}>
       {picks.map((p, i) => (
         <Entry
           key={p.condition_id}
@@ -624,7 +603,7 @@ function ClosedCards({
           onClose={() => onClose(p)}
           lit={hover.card(shortId(p))}
           itemRef={register(p.condition_id)}
-          enter={waited && shown.first ? i : undefined}
+          enter={waited && shown === first ? i : undefined}
         />
       ))}
     </div>

@@ -3,7 +3,7 @@ import type { TimelineData } from "../../types";
 import { Info, Stat, StatGroup } from "../../components/ui";
 import { WhoIcon } from "../../components/who";
 import { announce } from "../../lib/announce";
-import { fmtInt, fmtPct, fmtT, fmtUSD } from "../../lib/format";
+import { fmtInt, fmtMoment, fmtPct, fmtUSD } from "../../lib/format";
 import { useSettled, useTweened } from "./hooks";
 import { computeTimelineStats } from "./stats";
 
@@ -13,13 +13,10 @@ function Count({ value, format }: { value: number; format: (v: number) => string
   return <>{format(v)}</>;
 }
 
-/** Feb 26, 04:32 */
-const moment = (t: number) => fmtT(t).replace(" · ", ", ").replace(" ET", "");
-
 /** The figures of a span of the market, named by its first and last moment; null is the whole market. */
 export function Figures({ tl, span }: { tl: TimelineData; span: { start: number; end: number } | null }) {
   const stats = useMemo(() => computeTimelineStats(tl, span), [tl, span]);
-  const name = span ? `${moment(span.start)} – ${moment(span.end)}` : "Whole market";
+  const name = span ? `${fmtMoment(span.start)} – ${fmtMoment(span.end)}` : "Whole market";
   const threshold = fmtUSD(tl.threshold);
 
   // a screen reader hears the span the figures now cover, once a zoom has come to rest
@@ -78,10 +75,10 @@ export function Figures({ tl, span }: { tl: TimelineData; span: { start: number;
         <Stat label="Volume">
           <Count value={stats.crowdVolume} format={fmtUSD} />
         </Stat>
-        <Stat label="Bettors">
+        <Stat label="Positions">
           <Count value={stats.crowdCount} format={fmtInt} />
         </Stat>
-        <Stat label="Average bet">
+        <Stat label="Average position">
           <Count value={stats.crowdAvgBet} format={fmtUSD} />
         </Stat>
       </StatGroup>

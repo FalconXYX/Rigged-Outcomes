@@ -42,7 +42,7 @@ export function categoryNames(th: TradersData["thresholds"]): Record<TraderCateg
     normal: { label: "Normal whale", short: "Normal" },
     newAccount: { label: `New account (≤${fmtThreshold(th.firstX)} prior trades)`, short: "New account" },
     concentration: {
-      label: `≥ ${fmtThreshold(th.percentVolume)}% portfolio concentration`,
+      label: `Concentration (≥${fmtThreshold(th.percentVolume)}% of earlier trades)`,
       short: "Concentration",
     },
     critical: { label: "Both flags (critical)", short: "Critical" },

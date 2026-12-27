@@ -225,10 +225,9 @@ hours at most, watchlist.steps.GATE_WAIT_MAX_S) only stops the step readings
 last list that held its place by a step keeps that step while its market is
 open (Run.keep_step_cards), so a day with no readings never drops a step
 card for the stories due soonest. When
-Polymarket does not answer the pool's walk, it is asked again for about 7.5
-minutes (net.patiently); then the run stops before it changes anything, and
-open.json and the stored days stay as they were. The news feed counts as
-down after NEWS_DOWN_AFTER searches in a row failed every try (a feed that
+Polymarket does not answer the pool's walk, the run stops before it changes
+anything, and open.json and the stored days stay as they were. The news feed
+counts as down after NEWS_DOWN_AFTER searches in a row failed every try (a feed that
 refuses the machine would otherwise take hours of retries): the day is kept
 the same way, no model is asked
 after it, and a card that stays keeps the headlines it had. One step
@@ -251,10 +250,8 @@ is made from what was read: a step only the first step reading reached
 does not count yet, and a story whose "already out" check was not reached
 that day is not listed. Such a day
 is still "updated". No news search starts once the budget is spent either:
-the news then counts as down for the day, as above. After ai.BUSY_STREAK
-busy answers in a row, a request's next try waits 5-10 minutes instead of
-20-45 s (never past the budget). A daily-run step's Run is gated (Run.gate,
-watchlist.steps.Gate): before its first request it checks that its model is
+the news then counts as down for the day, as above. A daily-run step's Run is
+gated (Run.gate, watchlist.steps.Gate): before its first request it checks that its model is
 free (ai.Client.probe), and a busy model makes it stop asking, keep every
 reading stored and leave the rest (Run.wait, Run.busy_left) instead of
 calling the model down, so the step waits outside and its next claim asks
@@ -268,6 +265,7 @@ import hashlib
 import json
 import math
 import os
+import random
 import re
 import threading
 import time
@@ -276,12 +274,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 
 from backend.contract import LISTS
-from watchlist import ai, filters, kinds as K, net, news, store
-from watchlist.common import (CACHE_DIR, DAY, ROOT, Budget, iso, local_bounds, local_day, local_iso, log, now_epoch,
-                              submit, to_epoch)
+from backend.outcomes import submit
+from watchlist import ai, filters, kinds as K, news, store
+from watchlist.common import DAY, Budget, iso, local_bounds, local_day, local_iso, log, now_epoch, to_epoch
 
-OUT_PATH = os.path.join(ROOT, "web", "public", "data", "open.json")
-NEWS_CACHE = os.path.join(CACHE_DIR, "open_news.json")
 # Days kept in open.json (2026-12-04, the user: "publish one or two days"): the page reads the newest list and the
 # last updated list's run time (OpenNow.tsx), the catalog the newest two days' cards (sync.OPEN_DAYS: a card a
 # visitor still has open from the day before can be watched), so two, and the newest "updated" day when neither is
@@ -311,7 +307,7 @@ SHARED_WORDS = 26           # ... and its words in all (Google reads about 32); 
 EVENT_WORDS = 3             # the event's own words a shared search starts with, at most
 SEARCH_MEMORY_DAYS = 14     # the day records read back for when a story was last searched (older counts as never)
 NEWS_TRIES = 3
-NEWS_DOWN_AFTER = 20        # searches failing in a row (every try) that mean the news feed is down for the day
+NEWS_DOWN_AFTER = 3         # searches failing in a row (every try) that mean the news feed is down for the day
 NEWS_DOWN = "news searches failed (the news feed could not be reached)"
 NEWS_LATE = "the news searches ran past the run's time budget"
 REBUILT_DOWN = "a rebuild of a day the model was down for: its last cards stay, none added"
@@ -343,9 +339,8 @@ OUT_READINGS = LISTS["open_out_readings"]      # 1: one "already out" reading a 
 OUT_RUNS = tuple(range(1, OUT_READINGS + 1))
 OUT_HEADLINES = 40          # the "already out" question reads every on-topic headline of the last 7 days, up to this
 RULES_CHARS = 500           # the start of the market's rules
-MODEL_TRIES = 4             # tries of one request while the model is busy, BUSY_WAIT apart (ai.Busy: longer)
+MODEL_TRIES = 4             # tries of one request while the model is busy, BUSY_WAIT apart
 MAX_ROUNDS = 6              # rounds of "already out" readings until the day's list holds still
-HORIZON_DAYS = 10 ** 6      # no deadline window: most any-day markets end on Dec 31
 # An any-day card asks about its story's nearest deadline at least this many days away, when it has one
 # (card_market): on Nov 29 the Russia-Ukraine card asked "by November 30", which closed the next day
 CARD_DAYS_LEFT = 3
@@ -455,7 +450,7 @@ def market_reason(m, event, now):
     use no price, or None: closed or inactive, under $10,000 traded, no end
     date, due within 12 hours, a game, a price or weather, then the closed
     list's word rules (kinds.closed_exclusion, the embargo first)."""
-    r = filters.pool_reason(m, event, now, min_volume=K.MIN_VOLUME, horizon_days=HORIZON_DAYS, max_price=2.0)
+    r = filters.pool_reason(m, event, K.MIN_VOLUME)
     if r:
         return r
     if to_epoch(m.get("endDate")) <= now + K.DUE_SOON_HOURS * 3600:
@@ -1111,15 +1106,13 @@ def ask(client, prompt, schema, sleep=time.sleep, wait=K.BUSY_WAIT, tries=MODEL_
         busy_tries=None):
     """(parsed JSON, model) for one request. A busy model (503 and the like,
     after the client's own retry) is asked again `wait` seconds later, up to
-    `tries` times; then ModelDown. Once the client has had ai.BUSY_STREAK busy
-    answers in a row (ai.Busy), the wait before a second or later try is a long
-    pause, never longer than left() (the seconds before stop turns True). A
-    refused request (a plain 4xx) raises ai.GeminiError with refused=True at
-    once. stop: when it returns True (the run's time is spent), OutOfTime
-    instead of the first or another try. busy_tries (a gated run): ModelDown
-    with busy=True after that many busy failures, so the step waits outside
-    instead (an answer that is not JSON still counts toward tries only)."""
-    busy = ai.busy_of(client)
+    `tries` times and never past left() (the seconds before stop turns True);
+    then ModelDown. A refused request (a plain 4xx) raises ai.GeminiError
+    with refused=True at once. stop: when it returns True (the run's time is
+    spent), OutOfTime instead of the first or another try. busy_tries (a
+    gated run): ModelDown with busy=True after that many busy failures, so
+    the step waits outside instead (an answer that is not JSON still counts
+    toward tries only)."""
     last = None
     n_busy = 0
     for attempt in range(tries):
@@ -1127,7 +1120,6 @@ def ask(client, prompt, schema, sleep=time.sleep, wait=K.BUSY_WAIT, tries=MODEL_
             raise OutOfTime("the run's time budget is spent")
         try:
             text, model, _ = client.generate(prompt, schema)
-            busy.note(False)
             return ai.parse_json(text), model
         except ai.GeminiError as e:
             if getattr(e, "status", None) in (401, 403):
@@ -1138,7 +1130,6 @@ def ask(client, prompt, schema, sleep=time.sleep, wait=K.BUSY_WAIT, tries=MODEL_
             if models and models <= set(getattr(client, "skip", None) or ()):
                 raise ModelDown(f"no model left today: {e}", final=True) from e  # gone, or its daily quota spent
             b = ai.is_busy(e)
-            busy.note(b)
             last = e
             if b:
                 n_busy += 1
@@ -1149,10 +1140,9 @@ def ask(client, prompt, schema, sleep=time.sleep, wait=K.BUSY_WAIT, tries=MODEL_
         if attempt + 1 < tries:
             if stop is not None and stop():
                 raise OutOfTime(f"the run's time budget is spent ({ai._scrub(str(last))[:120]})")
-            pause, long_ = busy.wait(wait, left() if left is not None else None, attempt + 1)
-            log(f"  model busy or unusable ({ai._scrub(str(last))[:120]}); " +
-                (f"busy {busy.streak} times in a row, so a pause of {pause / 60:.0f} min" if long_ else
-                 f"asking again in {pause:.0f} s"))
+            pause, most = random.uniform(*wait), left() if left is not None else None
+            pause = pause if most is None else max(0.0, min(pause, most))
+            log(f"  model busy or unusable ({ai._scrub(str(last))[:120]}); asking again in {pause:.0f} s")
             sleep(pause)
     raise ModelDown(str(last), busy=isinstance(last, ai.GeminiError) and ai.is_busy(last))
 
@@ -1457,19 +1447,11 @@ def check_steps(parsed, given):
 # ── news ─────────────────────────────────────────────────────────────────────
 
 class NewsCache:
-    """Searches already made, so a re-run after a stall does not ask Google
-    again: {query|after|before: {"at", "headlines"}}, written every few
-    searches. Entries older than max_age_hours are asked again."""
+    """Searches already made by this process: {query|after|before: {"at", "headlines"}}. The daily run's steps keep
+    theirs in the database (steps.RowNews)."""
 
-    def __init__(self, path, max_age_hours=NEWS_MAX_AGE_HOURS):
-        self.path, self.max_age = path, max_age_hours * 3600
-        self.data, self.dirty = {}, 0
-        if path and os.path.exists(path):
-            try:
-                with open(path) as f:
-                    self.data = json.load(f)
-            except (OSError, ValueError):
-                self.data = {}
+    def __init__(self, max_age_hours=NEWS_MAX_AGE_HOURS):
+        self.data, self.max_age = {}, max_age_hours * 3600
 
     def get(self, key, now):
         hit = self.data.get(key)
@@ -1477,20 +1459,6 @@ class NewsCache:
 
     def put(self, key, headlines, now):
         self.data[key] = {"at": now, "headlines": headlines}
-        self.dirty += 1
-        if self.dirty >= 20:
-            self.save(now)
-
-    def save(self, now=None):
-        if not self.path or not self.dirty:
-            return
-        now = now or now_epoch()
-        self.data = {k: v for k, v in self.data.items() if now - v["at"] <= 2 * DAY}
-        os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        with open(self.path + ".tmp", "w") as f:
-            json.dump(self.data, f, separators=(",", ":"))
-        os.replace(self.path + ".tmp", self.path)
-        self.dirty = 0
 
 
 def story_queries(story):
@@ -2509,7 +2477,7 @@ def reveal_start(reveal):
 
 
 def due_at(story, reveal, end_ts):
-    """The moment a card's answer is due, the one its time left counts to (card_timing, pick_timing): a dated
+    """The moment a card's answer is due, the one its time left counts to (card_timing): a dated
     answer's reveal day's start in Toronto (reveal_start), or its market's end when that comes first (nothing can
     be bet after it, and the card leaves the list: Polymarket ends the Oscars' Best Picture nominations market at
     midnight UTC on January 21, 19:00 the evening before the nominations in Toronto); an any-day card's market end
@@ -2544,17 +2512,6 @@ def card_timing(story, pm, reveal, now, written_at=None):
             "ends_at": _iso_z(end) if end else None, "ends_local": local_iso(end) if end else None,
             "reveal_at": local_iso(start), "left_s": max(0, due - at) if due is not None else None,
             "written_at": local_iso(at)}
-
-
-def left_text(seconds):
-    """Time left as people say it ("32 days 4 hours", "1 day", "20 hours", "45 minutes"), for reports."""
-    s = max(0, int(seconds or 0))
-    d, rest = divmod(s, DAY)
-    h, m = rest // 3600, (rest % 3600) // 60
-    plural = lambda n, w: f"{n} {w}{'' if n == 1 else 's'}"  # noqa: E731
-    if d:
-        return plural(d, "day") + (f" {plural(h, 'hour')}" if h else "")
-    return plural(h, "hour") if h else plural(m, "minute")
 
 
 def build_card(story, pick, label, listed_since, steps, reveal, now, checked_at=None, denials=(), written_at=None):
@@ -2658,7 +2615,7 @@ class Run:
     stop asking and leave its stories (wait) instead of calling the model
     down; the step then waits outside and asks only what is still missing."""
 
-    def __init__(self, conn, now=None, client=None, walk=None, search=None, dry_run=False, skip_news=False,
+    def __init__(self, conn, now=None, client=None, walk=None, search=None,
                  news_cache=None, news_limit=None, sleep=time.sleep, step_client=None, workers=STEP_WORKERS,
                  read_steps=True, budget=None, catch_up=False, cached_news=False, naming=True,
                  label_cache_only=False, reads_left=None, out_left=None, on_answer=None,
@@ -2682,7 +2639,7 @@ class Run:
         self.on_answer = on_answer       # called with each reading stored: (story, sha1, version, run, data, model)
         self.out_reserve_minutes = out_reserve_minutes
         self.record_pool = record_pool   # False: an event entering the pool is not recorded (the walk step did it)
-        self.answered = set()            # stories read as out: never listed again (store.open_answered)
+        self.answered = set()            # stories read as out: never listed again (read_as_out)
         self.catch_up = catch_up         # a catch-up run: no news search, no new pool entry
         self.unsearched = set()          # catch-up or cached_news: stories none of whose searches the day stored
                                          # (never listed that day, nor read for a place: rows' listable)
@@ -2704,9 +2661,7 @@ class Run:
         self._lock = threading.Lock()
         self.walk = walk
         self.search = search or news.search
-        self.dry_run = dry_run
-        self.skip_news = skip_news
-        self.news_cache = news_cache if news_cache is not None else NewsCache(None)
+        self.news_cache = news_cache if news_cache is not None else NewsCache()
         self.news_limit = news_limit
         self.sleep = sleep
         self.down = None                 # why the model was given up on, when it was (no new cards today)
@@ -2719,7 +2674,6 @@ class Run:
         self.label_client = None         # the labeller's own client (reveal dates)
         self.names_down = None           # why naming stopped part way, when it did
         self.requests = Counter()        # model requests made, by purpose
-        self.would_ask = Counter()       # dry run: items that would be asked, by purpose
         self.counts = Counter()
         self.reveal = {}
         self.short = {}
@@ -2766,14 +2720,14 @@ class Run:
 
     # 1-3: pool, stories, names
     def build_pool(self):
-        events = self.walk() if self.walk else self._walk_gamma()
+        events = self.walk()
         self.counts["walked events ($10k+)"] = len(events)
         entries = store.pool_entries(self.conn)
         pool, entering, why = walk_pool(events, self.now, entries)
         if self.catch_up:                      # an event new since the day's run enters at the next one
             new = {str(e.get("id")) for e, _ in entering}
             pool, entering = [p for p in pool if p["id"] not in new], []
-        if not self.dry_run and self.record_pool:
+        if self.record_pool:
             for e, capped in entering:
                 store.record_pool_entry(self.conn, e.get("id"), e.get("slug"), e.get("title"), True, self.now,
                                         capped=capped)
@@ -2806,15 +2760,6 @@ class Run:
         self.first_seen = {k: v["first_seen_ts"] for k, v in entries.items()}
         return kept
 
-    def _walk_gamma(self):
-        net.install()
-        t0 = time.time()
-        # asked again for about 7.5 minutes while Polymarket does not answer; then the run stops before it has
-        # changed anything, and open.json stays as it was
-        events = net.patiently(lambda: net.walk_open_events(min_volume=K.MIN_VOLUME), "open list", sleep=self.sleep)
-        log(f"open list: walked {len(events)} open events of ${K.MIN_VOLUME:,}+ in {time.time() - t0:.0f} s")
-        return events
-
     def stored_filings(self):
         return {e["id"]: store.get_filing(self.conn, e["id"]) for e in self.events}
 
@@ -2833,8 +2778,6 @@ class Run:
         """A story's names, saved for each of its events that has none it can
         use (a new rung of a ladder, the 2027 version of a market), so the
         story keeps them when its older events close."""
-        if self.dry_run:
-            return
         for s in self.stories.values():
             if not s["names"] or s["source"] == "person":
                 continue
@@ -2869,10 +2812,6 @@ class Run:
             return
         if self.catch_up:                                      # its new searches are never made: the next run names it
             log(f"  names: {len(todo)} unnamed stories wait for the next run (a catch-up names none)")
-            return
-        if self.dry_run:
-            self.would_ask["names (stories)"] += len(todo)
-            self.would_ask["names (requests)"] += math.ceil(len(todo) / NAMES_PER_REQUEST)
             return
         if self.wait or (not self.spent() and not self.gate_ok(self.client)):
             self.leave("names", [s["key"] for s in todo])
@@ -2935,29 +2874,23 @@ class Run:
             return
         heads = [s["head"]["markets"][0]["gamma"] for s in dated]
         events = {str(m.get("id")): s["head"]["gamma"] for m, s in zip(heads, dated)}
-        # the labeller's own client (it backs off on a busy model), on the open model; a dry run reads the cache only
+        # the labeller's own client (it backs off on a busy model), on the open model
         client = self.client if self.client is not None and not isinstance(self.client, ai.Client) else \
             ai.Client(models=(K.OPEN_MODEL,))
         before = client.stats["requests"] if isinstance(client, ai.Client) else None
         self.label_client = client
         try:
             labels = ai.label_markets(heads, conn=self.conn, events=events, today=self.today, client=client,
-                                      budget=Budget(0) if self.dry_run or self.label_cache_only else self.budget,
-                                      save=not self.dry_run, workers=1)
+                                      budget=Budget(0) if self.label_cache_only else self.budget, workers=1)
         except ai.GeminiError as e:
             log(f"  ! reveal dates unavailable ({e}); no dated place today")
             labels = {}
         if before is not None and client.stats["requests"] > before:
             self.requests["reveal dates"] += client.stats["requests"] - before
-        missing = 0
         for m, s in zip(heads, dated):
             lab = labels.get(str(m.get("id")))
-            if lab is None:
-                missing += 1
-            elif lab.get("reveal_kind") == "scheduled" and lab.get("reveal_date"):
+            if lab and lab.get("reveal_kind") == "scheduled" and lab.get("reveal_date"):
                 self.reveal[s["key"]] = lab["reveal_date"]
-        if self.dry_run and missing:
-            self.would_ask["reveal dates (markets)"] += missing
         self.counts["dated stories"] = len(dated)
         self.counts["dated stories with a reveal date"] = len(self.reveal)
         self.counts["dated stories due within 3 days"] = sum(
@@ -3015,6 +2948,12 @@ class Run:
                 out.setdefault(k, d["day"])
         return out
 
+    def read_as_out(self):
+        """The stories read as out, less one whose markets all entered the pool after that reading (a new market
+        under an old name)."""
+        return {k for k, at in store.open_answered(self.conn).items()
+                if (self.stories.get(k) or {}).get("entered_ts", 0) <= at}
+
     def news_units(self):
         """Every search the day could make, before its cap: ([{"queries", "stories"}], the latest list's card
         ids). The stories searched: the ones that could take a place (due_of: an insider kind with names, its
@@ -3024,7 +2963,7 @@ class Run:
         again, so it is not searched; a shared search is still worded from all its outcomes, so it stays the
         same all day (the later steps read it)."""
         cards = {c["id"] for c in (latest_day(self.conn) or {}).get("cards") or []}
-        answered = store.open_answered(self.conn) | self.answered
+        answered = self.read_as_out() | self.answered
         todo = [s for s in self.stories.values() if self.due_of(s["key"]) is not None]
         units, shared = [], defaultdict(list)
         for s in todo:
@@ -3108,8 +3047,6 @@ class Run:
         self.counts["news: stories the searches cover"] = len(todo)
         self.counts["news: stories sharing an event's search"] = sum(len(u["stories"]) for u in plan
                                                                      if len(u["stories"]) > 1)
-        if self.skip_news:
-            return
         log(f"  news: {n_search} searches for {len(todo)} stories")
         # NEWS_DOWN_AFTER searches failing in a row (a cache hit or an answer resets the count) mean the feed
         # is down or refuses this machine: stop there, rather than wait out every try of every search (about
@@ -3167,7 +3104,8 @@ class Run:
             if (todo and not done) or listed & self.unsearched:
                 raise NotStored(f"{len(self.unsearched)} of {len(todo)} stories have no stored search, "
                                 f"{len(listed & self.unsearched)} of them on the day's list")
-        self.news_cache.save(self.now)
+        if self.cached_news and todo and not done:      # the news step stored no search at all: the last cards stay
+            self.news_down, self.down = True, self.down or NEWS_DOWN
         self.counts["news searches"] = done
         self.counts["news searches failed"] = failed
         self.thread = threads(self.stories, self.now)
@@ -3322,10 +3260,6 @@ class Run:
         (busy_left: never failed, never toward down); STEP_DOWN_AFTER of them
         in a row set wait, and no reading starts after that."""
         if not jobs or self.down:
-            return
-        if self.dry_run:
-            for j in jobs:
-                self.would_ask[f"step reading {j['run']} (stories, one request each)"] += 1
             return
         if self.steps_down:
             if self.steps_down_busy:
@@ -3490,7 +3424,7 @@ class Run:
         cards = {c["id"] for c in (latest_day(self.conn) or {}).get("cards") or []} & set(named)
         named.sort(key=lambda k: k not in cards)
         hist = {k: self.step_hist(k) for k in named}
-        self.answered = store.open_answered(self.conn) | self.answered    # never listed again: not read either
+        self.answered = self.read_as_out() | self.answered    # never listed again: not read either
         short = [k for k in named if k in self.short and k not in self.answered] if self.read_new_steps else []
         keys = [k for k in short if k in cards or may_take_a_place(self.stories[k].get("headlines") or [], self.now)]
         top = set()
@@ -3506,12 +3440,11 @@ class Run:
         if self.reads_left is not None and len(jobs1) > max(0, self.reads_left):
             capped = jobs1[max(0, self.reads_left):]
             jobs1 = jobs1[:max(0, self.reads_left)]
-            self.leave("steps 1", [j["key"] for j in capped])
             self.step_stats["reading 1: stories left for the next run (the day's cap)"] += len(capped)
         self.step_stats["shortlisted any-day stories"] = len(short)
         self.step_stats["shortlisted, news that could meet the corroboration rule"] = len(keys)
         self.step_stats["reading 1: stories to read"] = len(jobs1)
-        if jobs1 and not self.dry_run and not self.steps_spent():
+        if jobs1 and not self.steps_spent():
             log(f"  steps: reading 1 of {len(jobs1)} stories on {getattr(self.step_client, 'models', ['?'])[0]}, "
                 f"{self.workers} at a time")
         self.read_steps(jobs1)
@@ -3519,7 +3452,7 @@ class Run:
         if self.read_new_steps and STEP_READINGS > 1:
             jobs2 = self.step_jobs(named, 2, hist)
             self.step_stats["reading 2: stories to read"] = len(jobs2)
-            if jobs2 and not self.dry_run and not self.down and not self.steps_down and not self.wait and \
+            if jobs2 and not self.down and not self.steps_down and not self.wait and \
                     not self.steps_spent():
                 log(f"  steps: reading 2 (reversed order) of {len(jobs2)} stories")
             self.read_steps(jobs2)
@@ -3564,12 +3497,12 @@ class Run:
             if not jobs:
                 break
             asked |= {(j["key"], j["sha"]) for j in jobs}
-            if not self.dry_run and not self.down and not self.steps_down and not self.wait and \
+            if not self.down and not self.steps_down and not self.wait and \
                     not self.steps_spent():
                 log(f"  steps: reading 2 (reversed order) of {len(jobs)} stories that would take a place")
             self.read_steps(jobs, streak)
             self._reread(hist, jobs)
-            if self.dry_run or self.down or self.steps_down or self.wait or self.steps_spent():
+            if self.down or self.steps_down or self.wait or self.steps_spent():
                 break
             failed |= {j["key"] for j in jobs if not any(int(r["run"]) == 2 and r["headlines_sha1"] == j["sha"]
                                                          for r in hist.get(j["key"]) or [])}
@@ -3670,11 +3603,6 @@ class Run:
         (the check, or GATED_OPEN_BUSY_TRIES busy failures of one request)
         leaves the rest and sets wait instead of calling the model down."""
         if not jobs or self.down:
-            return
-        if self.dry_run:
-            for j in jobs:
-                self.would_ask[f"reading {j['run']} (stories)"] += 1
-            self.would_ask["reading requests"] += math.ceil(len(jobs) / K.STORIES_PER_REQUEST)
             return
         if self.out_left is not None and len(jobs) > max(0, self.out_left):
             self.leave("already out", [j["key"] for j in jobs[max(0, self.out_left):]])
@@ -3946,16 +3874,15 @@ class Run:
         the run's time is spent; on a day the step readings could not be
         made, the last list's step cards keep their steps (keep_step_cards).
         Returns (picks, held, readings)."""
-        self.answered = store.open_answered(self.conn) | self.answered
+        self.answered = self.read_as_out() | self.answered
         self.shortlist(prev_updated if prev_updated is not None else prev)
         self.read_all_steps()
         prev_cards = (prev or {}).get("cards") or []
-        if not self.dry_run:
-            self.released_works(list(self.stories))
+        self.released_works(list(self.stories))
         self.keep_step_cards(prev)
         readings = {k: self.history(k) for k in self.stories if self.due_of(k) is not None}
         asked = set()
-        recheck = [] if self.dry_run else self.recheck_jobs(prev_cards, readings)
+        recheck = self.recheck_jobs(prev_cards, readings)
         for _ in range(MAX_ROUNDS):
             if self.down or self.wait:
                 break
@@ -3979,7 +3906,7 @@ class Run:
                 for k in {j["key"] for j in jobs}:
                     readings[k] = self.history(k)
                 fresh_jobs += jobs
-            if self.dry_run or not fresh_jobs or self.spent() or self.wait:
+            if not fresh_jobs or self.spent() or self.wait:
                 break
         picks = self.lists(readings, prev_cards)
         held = self.rows(readings, provisional=True)[2]
@@ -4013,30 +3940,19 @@ class Run:
                                   checked_at=checked, denials=self.against(p["id"]), written_at=self.written_at))
         return out
 
-    def steps_from(self, key):
-        """How many live steps a listed story has from the step reading."""
-        return {"model": len([h for h in (self.model_steps.get(key) or {}).get("both") or [] if self._live(h)])}
 
-
-def make_run(conn, now=None, client=None, walk=None, search=None, dry_run=False, skip_news=False,
-             news_cache_path=NEWS_CACHE, news_max_age_hours=NEWS_MAX_AGE_HOURS, news_limit=None, sleep=time.sleep,
+def make_run(conn, now=None, client=None, walk=None, search=None, news_limit=None, sleep=time.sleep,
              step_client=None, workers=STEP_WORKERS, read_steps=True, budget=None, catch_up=False,
              news_cache=None, before_news=None, gate=None, **knobs):
-    """A Run with its pool, stories, names, reveal dates and news (steps 1-4), ready for build(). news_cache:
-    the searches' store (default a NewsCache at news_cache_path); before_news(run): called just before the
-    news is gathered (the daily run's steps load the stored searches then). gate: a daily-run step's
-    watchlist.steps.Gate (Run's; its default clients are then the gated ones). knobs: Run's other settings
-    (cached_news, naming, label_cache_only, reads_left, out_left, on_answer, out_reserve_minutes,
-    record_pool, written_at)."""
+    """A Run with its pool, stories, names, reveal dates and news (steps 1-4), ready for build(). news_cache: the
+    searches' store (default a NewsCache); before_news(run): called just before the news is gathered (the daily run's
+    steps load the stored searches then). gate: a daily-run step's watchlist.steps.Gate (Run's; its default clients
+    are then the gated ones). knobs: Run's other settings (cached_news, naming, label_cache_only, reads_left,
+    out_left, on_answer, out_reserve_minutes, record_pool, written_at)."""
     g = {"gated": True} if gate is not None else {}
-    if dry_run:
-        names_client, steps_client = client, step_client if step_client is not None else client
-    else:
-        names_client = client or open_client(**g)
-        steps_client = step_client if step_client is not None else client if client is not None else \
-            make_step_client(**g)
-    r = Run(conn, now, client=names_client, walk=walk, search=search, dry_run=dry_run, skip_news=skip_news,
-            news_cache=news_cache if news_cache is not None else NewsCache(news_cache_path, news_max_age_hours),
+    names_client = client or open_client(**g)
+    steps_client = step_client if step_client is not None else client if client is not None else make_step_client(**g)
+    r = Run(conn, now, client=names_client, walk=walk, search=search, news_cache=news_cache,
             news_limit=news_limit, sleep=sleep, step_client=steps_client, workers=workers, read_steps=read_steps,
             budget=budget, catch_up=catch_up, gate=gate, **knobs)
     r.build_pool()
@@ -4049,27 +3965,10 @@ def make_run(conn, now=None, client=None, walk=None, search=None, dry_run=False,
     return r
 
 
-def pick_timing(r, key):
-    """A pick's timing for the run's summary: the day its answer is due, its card market's end (UTC) and the time
-    left when the list was written (left_text; the run's time when not given) to the answer's due moment, as its
-    card's left_s (due_at: the market's end; a dated answer's reveal day's start), or {} for a story that is no
-    candidate now (a list kept from earlier)."""
-    d = r.due_of(key)
-    if d is None:
-        return {}
-    end = d[1].get("end_ts")
-    due = due_at(r.stories[key], r.reveal.get(key), end)
-    at = r.written_at if r.written_at is not None else r.now
-    return {"due": d[0], "ends_at": _iso_z(end) if end else None,
-            "left": left_text(due - at) if due is not None else None}
-
-
-def daily(conn=None, now=None, client=None, walk=None, search=None, out_path=OUT_PATH, dry_run=False,
-          skip_news=False, news_cache_path=NEWS_CACHE, news_max_age_hours=NEWS_MAX_AGE_HOURS, news_limit=None,
-          report_path=None, sleep=time.sleep, step_client=None, workers=STEP_WORKERS, read_steps=True,
-          budget=None, catch_up=False, carry=None, **knobs):
-    """One day's list: stored, and written to out_path (not in a dry run,
-    which asks the model nothing and writes nothing but its report).
+def daily(conn=None, now=None, client=None, walk=None, search=None, out_path=None, news_limit=None,
+          sleep=time.sleep, step_client=None, workers=STEP_WORKERS, read_steps=True, budget=None, catch_up=False,
+          carry=None, **knobs):
+    """One day's list: stored, and written to out_path (the tests' copy).
     client: names and "already out" (default open_client()); step_client:
     the step reading (default client when one is given, else
     make_step_client()). read_steps=False: no new step reading (the steps
@@ -4087,9 +3986,8 @@ def daily(conn=None, now=None, client=None, walk=None, search=None, out_path=OUT
     make_run's. Returns the run's summary."""
     conn = conn or store.default_conn()
     t0 = time.time()
-    r = make_run(conn, now, client=client, walk=walk, search=search, dry_run=dry_run, skip_news=skip_news,
-                 news_cache_path=news_cache_path, news_max_age_hours=news_max_age_hours, news_limit=news_limit,
-                 sleep=sleep, step_client=step_client, workers=workers, read_steps=read_steps,
+    r = make_run(conn, now, client=client, walk=walk, search=search, news_limit=news_limit, sleep=sleep,
+                 step_client=step_client, workers=workers, read_steps=read_steps,
                  budget=budget, catch_up=catch_up, **knobs)
     for what, keys in ((carry or {}).get("left") or {}).items():
         r.leave(what, [k for k in keys if k in r.stories])
@@ -4109,7 +4007,7 @@ def daily(conn=None, now=None, client=None, walk=None, search=None, out_path=OUT
     if left:
         log(r.left_line())
     status = STATUS_UPDATED
-    earlier = store.get_open_day(conn, r.today) if (r.down or catch_up) and not dry_run else None
+    earlier = store.get_open_day(conn, r.today) if r.down or catch_up else None
     kept = bool(r.down and earlier and earlier["status"] == STATUS_UPDATED)
     # a catch-up keeps the day's list byte for byte unless what it read can change it, or it reads through a day
     # the model was down for (a fresh walk of Polymarket alone changes none)
@@ -4125,46 +4023,25 @@ def daily(conn=None, now=None, client=None, walk=None, search=None, out_path=OUT
                  if c["id"] in r.stories]
         held = [k for k in (earlier.get("info") or {}).get("held_back_stories") or [] if k in r.stories]
         log(f"  ! the model is down ({r.down}); today's list made at {_iso_z(earlier['run_at'])} stands unchanged")
-    cards = [] if dry_run else [{k: v for k, v in c.items()} for c in earlier["cards"]] if kept else \
+    cards = [{k: v for k, v in c.items()} for c in earlier["cards"]] if kept else \
         r.cards(picks, prev, readings)
     stories = r.stories
-    clients = {}
-    for name, c in (("names and already out", r.client), ("steps", r.step_client), ("reveal dates", r.label_client)):
-        if isinstance(c, ai.Client) and not any(c is x for x in clients.values()):
-            clients[name] = c
     summary = {
-        "day": r.today, "status": status, "run_at": _iso_z(r.now), "dry_run": dry_run,
-        "prompt_version": PROMPT_VERSION, "out_version": OUT_VERSION,
-        "models": {"steps": K.STEP_MODEL, "names, reveal dates and already out": K.OPEN_MODEL},
-        "counts": dict(r.counts), "left_out_by_words": dict(r.left_out.most_common()),
-        "market_rules": dict(r.pool_why.most_common()),
-        "stories": {"any_day": sum(1 for s in stories.values() if s["place"] == "any_day"),
-                    "dated": sum(1 for s in stories.values() if s["place"] == "dated"),
-                    "unfiled": sum(1 for s in stories.values() if not s["kind"]),
-                    "named": sum(1 for s in stories.values() if s["names"]),
-                    "by_group": dict(Counter(s["group"] for s in stories.values() if s["place"] == "any_day"))},
-        "step_reading": dict(r.step_stats), "step_failed": sorted(r.step_failed),
-        "requests": dict(r.requests), "would_ask": dict(r.would_ask), "model_down": r.down,
+        "day": r.today, "status": status, "counts": dict(r.counts), "step_reading": dict(r.step_stats),
+        "step_failed": sorted(r.step_failed), "requests": dict(r.requests), "model_down": r.down,
         "steps_down": r.steps_down, "names_down": r.names_down, "news_down": r.news_down,
         "out_of_time": {"left_for_next_run": {w: sorted(ks) for w, ks in r.left.items() if ks}} if left else None,
-        "client": {name: c.report() for name, c in clients.items()},
         "kept_earlier_list": _iso_z(earlier["run_at"]) if kept else None,
-        "picks": [dict({"id": p["id"], "place": p["place"], "question": stories[p["id"]]["head"]["title"]},
-                       **pick_timing(r, p["id"]),
-                       **({"steps_from": r.steps_from(p["id"])} if p["place"] != PLACE_DATED else
-                          {"steps_from": "none needed (dated)"})) for p in picks],
+        "picks": [{"id": p["id"], "place": p["place"], "question": stories[p["id"]]["head"]["title"]} for p in picks],
         "held_back": [{"id": k, "question": stories[k]["head"]["title"]} for k in held],
         "new_today": sum(1 for c in cards if c["label"] == "new"),
     }
-    summary["shortlist"] = [{"id": k, "why": why, "title": stories[k]["head"]["title"], "group": stories[k]["group"],
-                             "named": bool(stories[k]["names"]), "queries": stories[k]["queries"]}
-                            for k, why in sorted(r.short.items(), key=lambda x: (stories[x[0]]["group"], x[0]))]
     if idle:
         log(f"catch-up: nothing read changes the {r.today} list; it stays as it was")
     elif kept:
         if out_path:
             write_json(open_doc(conn, r.now), out_path)
-    elif not dry_run:
+    else:
         info = {"new_today": summary["new_today"], "held_back": len(held), "held_back_stories": held,
                 "counts": dict(r.counts), "requests": dict(r.requests), "model_down": r.down,
                 "names_down": r.names_down,
@@ -4178,10 +4055,8 @@ def daily(conn=None, now=None, client=None, walk=None, search=None, out_path=OUT
         if out_path:
             write_json(open_doc(conn, r.now), out_path)
             log(f"open list -> {out_path}")
-    if report_path:
-        write_json(summary, report_path)
     st = r.step_stats
-    log(f"open list {r.today}: {'dry run' if dry_run else status}, {len(picks)} card(s), {summary['new_today']} new, "
+    log(f"open list {r.today}: {status}, {len(picks)} card(s), {summary['new_today']} new, "
         f"{len(held)} held back; step reading: {st.get('reading 1: stories read', 0)} stories read, "
         f"{st.get('reading 1: stories with a step', 0)} with a step, {st.get('reading 2: stories read', 0)} read "
         f"again in reverse order, {st.get('reading 2: stories where it also found a step', 0)} with a step again, "

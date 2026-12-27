@@ -16,6 +16,8 @@ const S = CONTRACT.schedule;
 const R = CONTRACT.retry;
 const B = CONTRACT.budget;
 const P = CONTRACT.prune;
+/** A job whose step stopped fails at this attempt, not max_attempts: six dead steps use up the day's compute for every job. */
+const DEAD_STEPS_MAX = 3;
 const TERMINAL = `('${CONTRACT.run_terminal.join("','")}')`;
 
 export interface TickReport {
@@ -134,7 +136,7 @@ export async function tick(env: Env, waitUntil: (p: Promise<unknown>) => void): 
          state = CASE WHEN attempt + 1 >= ?2 THEN 'failed' ELSE 'queued' END,
          run_after = ?1 + min(?3 * (1 << min(attempt, 20)), ?4) + abs(random() % (?5 + 1))
        WHERE state = 'leased' AND lease_until < ?1 RETURNING id`,
-    ).bind(at, R.max_attempts, R.base_s, R.cap_s, R.jitter_s),
+    ).bind(at, DEAD_STEPS_MAX, R.base_s, R.cap_s, R.jitter_s),
     // a daily or catch-up job of a kind the budget's level blocks is cancelled at once, so the jobs after it (the
     // "already out" check, the lists) go ahead on what is there; an add's wait for the budget instead (its 36 h)
     ...(blockedNow.length

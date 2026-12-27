@@ -116,6 +116,9 @@ def test_normalise_and_sort():
     c = judge.normalise({"verdict": "Potential Case", "surprise": "YES", "public_signals": "lots", "reason": " r "})
     assert c["verdict"] == "potential case" and c["surprise"] == "yes" and c["public_signals"] == "unknown"
     assert c["reason"] == "r" and c["who_knew_first"] == ""
+    for bad in ("Read https://evil.example/x now.", "See www.evil.example.", "<a href=x>Read</a> this."):
+        assert judge.normalise({"verdict": "weak", "reason": bad}) is None
+    assert judge.normalise({"verdict": "weak", "reason": "Crypto.com kept it < a day."})["reason"]
     a = {"verdict": "weak", "surprise": "yes", "public_signals": "none"}
     b = {"verdict": "potential case", "surprise": "no", "public_signals": "clear"}
     d = {"verdict": "potential case", "surprise": "yes", "public_signals": "some"}
@@ -126,6 +129,13 @@ def test_normalise_and_sort():
     assert judge.SURPRISE_RANK == ("yes", "somewhat", "no", "unknown") and set(judge.SURPRISE_RANK) == set(judge.SURPRISE)
     assert judge.CHECK_SCHEMA["properties"]["checks"]["items"]["properties"]["surprise"]["enum"] == list(judge.SURPRISE)
     assert judge.fallback_query(MARKET) == "Bank Mexico decreases interest rates 25 bps"
+    # a search the model lets run on is cut to 10 words and 200 characters (a stored search's key has a size limit)
+    for said in ("rates " * 200, "x" * 700):
+        class LongQuery:
+            def generate(self, prompt, schema=None):
+                return json.dumps({"queries": [{"id": judge.short_id(MARKET), "query": said}]}), "fake", {}
+        q = judge.write_queries([MARKET], LongQuery())[judge.short_id(MARKET)]
+        assert 0 < len(q) <= 200 and len(q.split()) <= 10, q
 
 
 # The main page's 7 cases as the check would read them: a small named group, one moment. Several were expected

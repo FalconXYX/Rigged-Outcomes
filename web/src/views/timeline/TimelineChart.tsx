@@ -14,8 +14,8 @@ import type { TimelineData } from "../../types";
 import { useSize } from "../../lib/useSize";
 import { fmtOdds, fmtT, fmtUSD, plural, timeTickFormat, toDate } from "../../lib/format";
 import { duration } from "../../lib/motion";
-import { TipRow, Tooltip, ZoomHint, moved, useZoomHint } from "../../components/ui";
-import { crowdDots } from "../../components/who";
+import { TipRow, Tooltip, ZoomHint, moved, useScrollDrop, useZoomHint } from "../../components/ui";
+import { CROWD_PITCH, byLayer, crowdDots } from "../../components/who";
 import { useFontVersion } from "../traders/paint";
 import {
   HOUR,
@@ -24,7 +24,6 @@ import {
   clampDomain,
   dotAt,
   heightUnder,
-  inDrawOrder,
   linePath,
   maxInside,
   nearestIndex,
@@ -43,9 +42,9 @@ import {
   type View,
   type Visibility,
 } from "./model";
-import { useScrollDrop, useSettled, useTweened } from "./hooks";
+import { useSettled, useTweened } from "./hooks";
 import { keysHelp, useChartKeys } from "./keys";
-import { placeNames } from "./names";
+import { EVENT_ROWS, placeEvents, placeNames } from "./names";
 import { ReplayBar } from "./ReplayBar";
 import { PinnedWhale, WhaleTip } from "./WhaleCard";
 import { useReplayFrames, useReplaySnapshot, type ReplayEngine } from "./replay";
@@ -75,8 +74,6 @@ export interface ChartProps {
 /** Margin widths, desktop / mobile. */
 const DESKTOP = { rNone: 18, bottom: 30 };
 const MOBILE = { rNone: 10, bottom: 28 };
-/** px between two of the crowd's dots, as on the cards. */
-const CROWD_PITCH = 6;
 
 /** The odds line's highest and lowest px between two x positions. */
 function oddsBetween(
@@ -102,7 +99,7 @@ function oddsBetween(
 const INK_RING = 3.5;
 const ringOf = (d: Dot) => d.r + (d.hi ? 6 : 3.5);
 
-/** An event marker's place on the plot: its label's centre and row. */
+/** An event marker's place on the plot: its label's centre and row (-1: no room for a label). */
 interface Chip {
   e: { t: number; label: string };
   x: number;
@@ -114,12 +111,16 @@ interface Chip {
 const chipKey = (c: Chip) => `${c.e.t}|${c.e.label}`;
 /** The middle of its label: the first row stands over the plot, `top` px high, the next ones in it. */
 const chipY = (c: Chip, top: number) => (c.row === 0 ? 16 - top : 12 + c.row * 20);
+/** Where its line starts: under its label, or under the last row when it has none. */
+const chipLineY = (c: Chip, top: number) => chipY(c.row < 0 ? { ...c, row: EVENT_ROWS - 1 } : c, top) + (c.row === 0 ? 10 : 6);
 
 interface Hover {
   px: number;
   py: number;
   t: number;
   dot: Dot | null;
+  /** Stepped to with the arrow keys. */
+  keys?: boolean;
 }
 
 /** `height` is what the window leaves the chart (lib/useSize.ts's useRoom). */
@@ -265,28 +266,19 @@ function ChartBody({
       if (x < -r || x > plot.plotW + r) return;
       out.push({ i, x, y: plot.wy(w.display), r, hi });
     });
-    return inDrawOrder(out, flags);
+    return out.sort(byLayer((d) => flags[d.i]));
   }, [tl, plot, vis.whales, vis.highlighted, view, maxDisplay, sizeScale, flags]);
 
   const chips = useMemo((): Chip[] => {
     void fontsReady;
     if (!vis.events) return [];
     const list = tl.events
-      .map((e) => ({ e, x: plot.sx(e.t), w: textWidth(e.label, labelFont) + 8 }))
-      .filter((c) => c.x >= -0.5 && c.x <= plot.plotW + 0.5)
-      .sort((a, b) => a.x - b.x);
-    const rowsEnd: number[] = [];
-    return list.map((c) => {
-      const cx = Math.min(Math.max(c.x, c.w / 2), plot.plotW - c.w / 2);
-      let row = rowsEnd.findIndex((end) => end + 6 <= cx - c.w / 2);
-      if (row < 0) {
-        row = rowsEnd.length;
-        rowsEnd.push(0);
-      }
-      rowsEnd[row] = cx + c.w / 2;
-      return { ...c, cx, row };
-    });
+      .map((e) => ({ e, x: plot.sx(e.t), w: textWidth(e.label, labelFont) + 8, added: e.added }))
+      .filter((c) => c.x >= -0.5 && c.x <= plot.plotW + 0.5);
+    return placeEvents(list, plot.plotW);
   }, [tl, plot, vis.events, fontsReady, labelFont]);
+
+  const named = useMemo(() => chips.filter((c) => c.row >= 0), [chips]);
 
   const names = useMemo(() => {
     void fontsReady;
@@ -299,10 +291,10 @@ function ChartBody({
     return placeNames(own, {
       W: plot.plotW,
       dots: dots.filter((d) => !d.hi),
-      labels: chips.map((c) => ({ x0: c.cx - c.w / 2, x1: c.cx + c.w / 2, y0: chipY(c, mT) - 8, y1: chipY(c, mT) + 8 })),
+      labels: named.map((c) => ({ x0: c.cx - c.w / 2, x1: c.cx + c.w / 2, y0: chipY(c, mT) - 8, y1: chipY(c, mT) + 8 })),
       odds: showOdds ? (x0, x1) => oddsBetween(tl, plot, x0, x1) : null,
     });
-  }, [dots, chips, plot, mT, tl, fontsReady, labelFont, showOdds]);
+  }, [dots, named, plot, mT, tl, fontsReady, labelFont, showOdds]);
 
   // A marker taken off the market (removed, or refused after its optimistic add) fades out where it stood.
   const [leaving, setLeaving] = useState<Chip[]>([]);
@@ -538,7 +530,7 @@ function ChartBody({
   const kbDot =
     stepped.at != null && !(replayOn && tl.whales[stepped.at].t > replay.t) ? (dots.find((d) => d.i === stepped.at) ?? null) : null;
   const active: Hover | null =
-    hover ?? (kbDot ? { px: kbDot.x, py: kbDot.y, t: tl.whales[kbDot.i].t, dot: kbDot } : null);
+    hover ?? (kbDot ? { px: kbDot.x, py: kbDot.y, t: tl.whales[kbDot.i].t, dot: kbDot, keys: true } : null);
   // The tooltip fades out where it last was (with what it last said).
   const lastTip = useRef<Hover | null>(null);
   if (active) lastTip.current = active;
@@ -777,7 +769,7 @@ function ChartBody({
                 className="tl-event-line"
                 x1={Math.round(c.x) + 0.5}
                 x2={Math.round(c.x) + 0.5}
-                y1={chipY(c, mT) + (c.row === 0 ? 10 : 6)}
+                y1={chipLineY(c, mT)}
                 y2={plot.plotH}
               />
             ))}
@@ -787,7 +779,7 @@ function ChartBody({
                 className="tl-event-line is-leaving"
                 x1={Math.round(c.x) + 0.5}
                 x2={Math.round(c.x) + 0.5}
-                y1={chipY(c, mT) + (c.row === 0 ? 10 : 6)}
+                y1={chipLineY(c, mT)}
                 y2={plot.plotH}
               />
             ))}
@@ -866,7 +858,7 @@ function ChartBody({
 
           {/* event labels: plain small text on a surface knockout */}
           <g className="tl-events-labels" aria-hidden>
-            {chips.map((c, i) => (
+            {named.map((c, i) => (
               <text
                 key={`${c.e.t}-${i}`}
                 data-t={c.e.t}
@@ -879,7 +871,7 @@ function ChartBody({
                 {c.e.label}
               </text>
             ))}
-            {leaving.map((c, i) => (
+            {leaving.filter((c) => c.row >= 0).map((c, i) => (
               <text
                 key={`gone-${chipKey(c)}-${i}`}
                 className="tl-event-label is-leaving"
@@ -923,7 +915,7 @@ function ChartBody({
         containerHeight={height}
       >
         {tipWhale ? (
-          <WhaleTip w={tipWhale} flags={flags[tipDot!.i]} hint={kbDot && !hover ? "Enter to pin" : "click to pin"} />
+          <WhaleTip w={tipWhale} flags={flags[tipDot!.i]} hint={tip!.keys ? "Enter to pin" : "click to pin"} />
         ) : tip ? (
           <>
             <div className="tip-title">{fmtT(tip.t)}</div>

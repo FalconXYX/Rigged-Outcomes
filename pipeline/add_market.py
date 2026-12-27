@@ -1,40 +1,16 @@
 #!/usr/bin/env python3
 """
-Add one closed market to the main page: what "Add to main page" (and a watched market that closed) does, in the
-backend's add steps (backend/add_steps.py: add.fetch, add.whales, add.export), and a command a person can run too.
-Nothing goes to git and nothing goes to disk: the market's page and its data record are saved in the site's
-database (backend.site.put_market), and the Worker serves the page and the added markets' index from there, so it
-is on the main page with no site rebuild. markets.json is never changed.
+What adding a closed market to the main page is made of, for the backend's add steps (backend/add_steps.py: add.fetch,
+add.whales, add.export): Polymarket's market checked (check_gamma), its page name and entry (plan, page_name), its
+fills read page by page (Fills), and its page and data record built in memory (clean_text, whale_list, score, build).
+Nothing goes to git or to disk, and markets.json is never changed.
 
-    python3 -m pipeline.add_market --condition-id 0x... --slug SLUG [--name NAME] --outcome Yes [--dry-run]
+    python3 -m pipeline.add_market --condition-id 0x... --slug SLUG --outcome Yes [--dry-run]
 
-1. Polymarket. Gamma's market for the slug must have this condition id, be
-   closed, and have resolved to --outcome (watchlist.filters.paid_out: UMA's
-   record or a v2 market's own).
-2. Already there. When the slug is in markets.json (the 7 original
-   markets, served from the database: backend.site originals), or among the
-   markets added before (`added`, the database's market:* entries), there is
-   nothing to do: it reports "added", so a run after a failed report is
-   harmless. A name another slug uses fails.
-3. The entry. With no --name, the page name comes from the slug
-   (page_name: "will-gemini-carbon-ship" -> "will-gemini-carbon-ship", cut
-   to 32 characters at a word's end, "-2" when it is taken). Its output is
-   the name in PascalCase ("gemini-carbon" -> "GeminiCarbon"), which no
-   entry may use already, and its topic comes from Polymarket's tags
-   (watchlist.filters.topic): {"name", "slug", "output", "correct_outcome",
-   "topic"}.
-4. The pipeline, in memory. Every fill comes off the trade feed page by page
-   into Fills (a few numbers a fill, never the feed's rows; over MAX_FILLS
-   fails), cleandata.clean_rows makes the positions, scrape_insiders scores
-   the whales (each history added up page by page), and export.export_one
-   builds its index.json entry and its page (over MAX_PAGE_BYTES fails).
-   The clean and insiders CSVs' text is returned with the page (together
-   over MAX_DATA_BYTES fails).
-5. A failure says why in one line (exit 2).
-
---dry-run does step 1 and the naming only. The command needs the API
-(WATCHLIST_API_URL, WATCHLIST_JOB_TOKEN, as watchlist.sync reads them) for
-everything but --dry-run: it saves the page there.
+The command checks the market on Polymarket and sends it to the site's API (WATCHLIST_API_URL, WATCHLIST_JOB_TOKEN, as
+watchlist.sync reads them) as an approved add, the way the daily run sends a watched market that closed: the backend
+then adds it, as it does for a visitor. A market sent before keeps the request it has. --dry-run checks it only. A
+failure says why in one line (exit 2).
 """
 import argparse
 import array
@@ -45,7 +21,6 @@ import json
 import os
 import re
 import sys
-import traceback
 from datetime import datetime, timezone
 
 from pipeline.polymarket_api import bare_slug  # noqa: F401  (callers read it as add_market.bare_slug)
@@ -254,9 +229,9 @@ def saved_text(text):
 
 
 def whale_list(entry, clean):
-    """[[wallet, first-trade epoch]] of the whales to score, in scoring order, each pair once."""
+    """[[wallet, whale_cutoff]] of the whales to score, in scoring order, each pair once."""
     from pipeline import scrape_insiders
-    whales, _ = scrape_insiders.select_whales(entry, clean.copy(), quiet=True)
+    whales, _ = scrape_insiders.select_whales(entry, clean.copy())
     out = []
     for _, row in whales.iterrows():
         pair = [scrape_insiders.wallet_for(row), scrape_insiders.whale_cutoff(row)]
@@ -267,9 +242,9 @@ def whale_list(entry, clean):
 
 def score(entry, clean, totals_for):
     """The insiders frame from the clean frame and each whale's history totals: totals_for(wallet, cutoff) ->
-    {"stake", "txs", ...}, raising when it has none. scrape_insiders.score_frame's frame, whales in order."""
+    {"stake", "txs", ...}, raising when it has none. Whales in the clean frame's order."""
     from pipeline import scrape_insiders
-    whales, title = scrape_insiders.select_whales(entry, clean.copy(), quiet=True)
+    whales, title = scrape_insiders.select_whales(entry, clean.copy())
     results = [scrape_insiders.score_whale(row, totals_for(scrape_insiders.wallet_for(row),
                                                            scrape_insiders.whale_cutoff(row)))
                for _, row in whales.iterrows()]
@@ -297,104 +272,37 @@ def build(entry, clean_csv, insiders_csv, max_page_bytes=MAX_PAGE_BYTES, max_dat
     return index, page, data
 
 
-def _real_steps():
-    from pipeline import polymarket_api
-    from pipeline import scrape_insiders
-    return {"gamma": polymarket_api.fetch_market,
-            "pages": lambda cid: polymarket_api.v2_pages("trades", trade_params(cid)),
-            "history": scrape_insiders.history_totals}
-
-
-def add(condition_id, slug, name, outcome, dry_run=False, root=ROOT, steps=None, max_fills=MAX_FILLS,
-        max_page_bytes=MAX_PAGE_BYTES, added=(), max_data_bytes=MAX_DATA_BYTES, **_):
-    """Build the market's page in one process (the module docstring); name None: page_name. added: the entries of
-    the markets added before (the database's). steps: stand-ins for Polymarket, {"gamma": slug -> market,
-    "pages": condition id -> /v2/trades pages, "history": (wallet, cutoff) -> history totals}. Returns {"status":
-    "added" | "failed", "name", "note", "changed"}, and when changed (built, not there already, not a dry run)
-    also "entry" (its markets.json-style entry), "index" (its index.json entry), "market" (its
-    markets/<name>.json) and "data" ({"<Output>_clean.csv": text, "<Output>_insiders.csv": text}, what its page
-    is built from). A failure an exception caused (not a reason the market cannot be added) also carries "error"
-    (the exception) and "traceback", so a caller tells Polymarket not answering from a crash. Writes no file."""
-    from watchlist import filters
-    steps = dict(steps or {})
-    real = None if all(k in steps for k in ("gamma", "pages", "history")) else _real_steps()
-    step = {k: steps.get(k) or real[k] for k in ("gamma", "pages", "history")}
-
-    def failed(why):
-        return {"status": "failed", "name": name, "note": why, "changed": False}
-
-    try:
-        if name is not None and not NAME.match(str(name)):
-            raise AddError("the page name must be 2 to 32 lower-case letters, digits or dashes")
-        markets = read_markets(root)
-        market = step["gamma"](bare_slug(slug))
-        winner = check_gamma(market, condition_id, outcome)
-        entry, there = plan(slug, name, winner, markets, added, root)
-        if there is not None:
-            return there
-        entry["topic"] = filters.topic(market)
-        name = entry["name"]
-        if dry_run:
-            return {"status": "added", "name": name, "note": f"dry run: checked on Polymarket, would add it as "
-                                                             f"{entry['output']}", "changed": False}
-        fills = Fills(market)
-        for page in step["pages"](market["conditionId"]):
-            fills.add_page(page)
-            if fills.n > max_fills:
-                raise AddError(f"too many trades to add automatically (over {max_fills:,} fills)")
-        if not fills.n:
-            raise AddError("Polymarket served no trades for it")
-        csv_clean, _ = clean_text(fills)
-        from pipeline import scrape_insiders
-        csv_insiders = insiders_text(scrape_insiders.score_frame(entry, frame(csv_clean), totals_for=step["history"]))
-        index, page, data = build(entry, csv_clean, csv_insiders, max_page_bytes, max_data_bytes)
-    except AddError as e:
-        return failed(str(e))
-    except Exception as e:                                   # a network or pipeline error: say which step's kind
-        return dict(failed(f"{type(e).__name__}: {str(e)[:200]}"), error=e, traceback=traceback.format_exc())
-    return {"status": "added", "name": name, "note": None, "changed": True, "entry": entry, "index": index,
-            "market": page, "data": data}
-
-
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Add one closed market to the main page (its page, saved in the site's "
-                                             "database).")
+    ap = argparse.ArgumentParser(description="Send one closed market to the main page: the backend adds it.")
     ap.add_argument("--condition-id", required=True)
     ap.add_argument("--slug", required=True)
-    ap.add_argument("--name", default=None, help="the page name: lower-case letters, digits and dashes (default: "
-                                                 "made from the slug)")
     ap.add_argument("--outcome", required=True, help="the outcome it resolved to, as Polymarket names it")
-    ap.add_argument("--dry-run", action="store_true", help="check it on Polymarket and the name only")
+    ap.add_argument("--dry-run", action="store_true", help="check it on Polymarket and the main page only")
     args = ap.parse_args(argv)
     from backend import site
-    from watchlist import blobs, sync
+    from pipeline import polymarket_api
+    from watchlist import sync
     c = sync.client()
     if c is None and not args.dry_run:
-        print("No API configured (WATCHLIST_API_URL, WATCHLIST_JOB_TOKEN): an added market is saved in the site's "
-              "database", file=sys.stderr)
+        print("No API configured (WATCHLIST_API_URL, WATCHLIST_JOB_TOKEN): the site's backend adds the market",
+              file=sys.stderr)
         return 2
-    added = []
-    if c is not None:
-        try:
-            added = site.added_entries(c)
-        except sync.ApiError as e:
-            print(f"could not read the markets added before: {e}", file=sys.stderr)
-            return 2
-    got = add(args.condition_id, args.slug, args.name, args.outcome, dry_run=args.dry_run, added=added)
-    if got["status"] == "added" and got.get("changed"):
-        try:
-            site.put_market(c, got["entry"], got["index"], got["market"], got["data"], args.condition_id, by="local")
-        except (sync.ApiError, blobs.BlobError, site.NameTaken, ValueError) as e:
-            print(f"could not save {got['name']}: {e}", file=sys.stderr)
-            return 2
-        host = c.base.split("://", 1)[-1]
-        print(f"added {got['name']}: saved to {host}; it is on the main page now")
-        return 0
-    if got["status"] == "added":
-        print(f"added {got['name']}" + (f" ({got['note']})" if got.get("note") else ""))
-        return 0
-    print(f"could not add {got.get('name') or args.slug}: {got['note']}", file=sys.stderr)
-    return 2
+    try:
+        market = polymarket_api.fetch_market(bare_slug(args.slug))
+        winner = check_gamma(market, args.condition_id, args.outcome)
+        entry, there = plan(args.slug, None, winner, read_markets(), site.added_entries(c) if c is not None else ())
+        if there is not None or args.dry_run:
+            print(f"{there['name']}: {there['note']}" if there else f"it can be added, as {entry['name']}")
+            return 0
+        got = c.request("POST", "/api/job/requests", {"requests": [sync.watched_request(market)]})
+        if not got["requests"]:
+            raise AddError(f"the API refused it ({'; '.join(got['skipped'])})")
+    except (AddError, ValueError, polymarket_api.PolymarketAPIError, sync.ApiError) as e:
+        print(f"could not add {args.slug}: {e}", file=sys.stderr)
+        return 2
+    row = got["requests"][0]
+    print(f"{args.slug}: {row['status']}" + (f" ({row['note']})" if row.get("note") else ""))
+    return 2 if row["status"] == "failed" else 0
 
 
 if __name__ == "__main__":

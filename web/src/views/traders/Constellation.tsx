@@ -396,18 +396,27 @@ export function Constellation({
     const controls: Box = { x0: W - 104, y0: 0, x1: W, y1: 40 };
     // One bearing for all ring labels (a numeric axis), clear of the dots where possible.
     const labels = ringLabelSet.map((l) => ({ R: ringRadius(l.score) * ppu, w: textWidth(l.text, font(500, fs)) + 8 }));
-    const cost = (l: { R: number; w: number }, th: number, out: number) => {
+    const boxAt = (l: { R: number; w: number }, th: number, out: number): Box => {
       const x = cx + (l.R + out) * Math.sin(th);
       const y = cy - (l.R + out) * Math.cos(th);
-      const b: Box = { x0: x - l.w / 2, y0: y - fs / 2 - 2, x1: x + l.w / 2, y1: y + fs / 2 + 2 };
+      return { x0: x - l.w / 2, y0: y - fs / 2 - 2, x1: x + l.w / 2, y1: y + fs / 2 + 2 };
+    };
+    const cost = (l: { R: number; w: number }, th: number, out: number) => {
+      const b = boxAt(l, th, out);
       const off = b.x0 < 2 || b.x1 > W - 2 || b.y0 < 2 || b.y1 > H - 2 ? 1e4 : 0;
       return off + dotCover(b, pts) + 40 * (overlapArea(b, hex) + overlapArea(b, controls));
     };
     const angle = (d3.least(RING_ANGLES, (deg) => Math.abs(deg) * 0.1 + d3.sum(labels, (l) => cost(l, (deg * Math.PI) / 180, 0))) ?? 0) * (Math.PI / 180);
-    // Each label may step a little along its ring, and the outer one just outside it, where no whale is.
+    // Each label may step a little along its ring, and the outer one just outside it, where no whale and no other label is.
+    const taken: Box[] = [];
     return labels.map((l, i) => {
       const places = (i === 0 && !narrow ? [0, 8, 14] : [0]).flatMap((out) => RING_STEPS.map((step) => ({ out, step, th: angle + (step * Math.PI) / 180 })));
-      return d3.least(places, (p) => cost(l, p.th, p.out) + Math.abs(p.step) + p.out)!;
+      const best = d3.least(places, (p) => {
+        const b = boxAt(l, p.th, p.out);
+        return cost(l, p.th, p.out) + 40 * d3.sum(taken, (o) => overlapArea(b, o)) + Math.abs(p.step) + p.out;
+      })!;
+      taken.push(boxAt(l, best.th, best.out));
+      return best;
     });
   }, [W, H, cx, cy, ppu, hexR, visible, fs, fontVersion, ringLabelSet, narrow]);
 
@@ -429,6 +438,19 @@ export function Constellation({
       </g>
     );
   };
+
+  // One account pointed at: the whole layer steps back at once, and the overlay below draws that account over it.
+  const one = focus?.kind === "wallet";
+  const lights = one ? null : isOn;
+  const dotsEl = useMemo(
+    () =>
+      grouping.groups.map((g) => (
+        <g key={g.id} data-g={g.id} className={`dot-cat${hidden.has(g.id) ? " off" : ""}`} style={{ fill: g.color }}>
+          {(byCat.get(g.id) ?? []).map((d) => dotEl(d, lights && !lights(d) ? "dim" : ""))}
+        </g>
+      )),
+    [grouping, hidden, byCat, sx, sy, rScale, keys, lights], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   const ringLabels = ringLabelSet.map((l, i) => {
     const { th: ringAngle, out } = placement?.[i] ?? { th: 0, out: 0 };
@@ -503,13 +525,7 @@ export function Constellation({
                   ),
               )}
 
-              <g className="dots-layer">
-                {grouping.groups.map((g) => (
-                  <g key={g.id} data-g={g.id} className={`dot-cat${hidden.has(g.id) ? " off" : ""}`} style={{ fill: g.color }}>
-                    {(byCat.get(g.id) ?? []).map((d) => dotEl(d, isOn && !isOn(d) ? "dim" : ""))}
-                  </g>
-                ))}
-              </g>
+              <g className={one ? "dots-layer dim" : "dots-layer"}>{dotsEl}</g>
 
               <g className="ring-labels">{ringLabels}</g>
 

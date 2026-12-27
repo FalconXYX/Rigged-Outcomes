@@ -8,6 +8,8 @@
 export interface MarketEvent {
   t: number;
   label: string;
+  /** Added on the page (AddedEvent): its label stands only where the market's own leave room. */
+  added?: boolean;
 }
 
 /**
@@ -211,7 +213,8 @@ export interface RubricDisplay {
   bands: RubricBand[];
   questions: RubricQuestion[];
   factors: RubricFactor[];
-  /** The paragraph at the foot of the Insider score tab: the rubric file's [about], its {names} filled in. */
+  /** The rubric file's [about], its {names} filled in: `heading` titles the row at the foot of the Insider score tab, and `text`
+   *  names the two bands a flagged account starts in (startingBands). */
   about?: { heading: string; text: string };
 }
 

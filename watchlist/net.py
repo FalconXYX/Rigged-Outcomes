@@ -14,10 +14,7 @@ process.
 
 Inside a step (backend.outcomes.DEADLINE set) nothing here waits longer than
 the step can: requests are cut to the deadline (polymarket_api.get_json),
-thread pools carry the step's deadline into their threads, and patiently()
-does not sleep through an outage but raises backend.outcomes.Later
-("polymarket_down", CONTRACT.retry.polymarket_down_s), so the job comes back
-later instead of holding a Vercel call while Polymarket is down.
+and thread pools carry the step's deadline into their threads.
 
 Every request goes through get_json() here. install() additionally routes
 polymarket_api.get_json through the buckets, so the pipeline fetchers this
@@ -67,10 +64,8 @@ import time
 
 from pipeline import polymarket_api
 from backend import outcomes
-from backend.contract import RETRY
 from pipeline.polymarket_api import DATA_API_V2, GAMMA_API, PolymarketAPIError
 
-from watchlist import problems
 from watchlist.common import log, now_epoch, to_epoch
 
 # Documented requests per 10 s per IP, by endpoint family.
@@ -179,35 +174,6 @@ def install():
 
     _INSTALLED["orig"] = orig
     polymarket_api.get_json = limited
-
-
-# A whole walk asked again after each of these waits when Polymarket still fails it once get_json's own retries
-# (about 30 s) are spent: about 7.5 minutes in all, so a short outage never costs a list its day.
-WALK_WAITS = (30, 120, 300)
-
-
-def patiently(fn, what="the walk", waits=None, sleep=time.sleep):
-    """fn() asked again after each of waits (default WALK_WAITS) while it raises PolymarketAPIError. An error
-    waiting will not cure raises at once: an endpoint retired, or a status that says the request is wrong (a
-    400 or a 404: problems.polymarket_kind). A feed that came back in a shape the code does not know is asked
-    again (a glitch passes; a change raises after the waits). The last error raises. Inside a step there are no
-    waits: an error waiting could cure raises Later("polymarket_down") at once."""
-    waits = WALK_WAITS if waits is None else tuple(waits)
-    for attempt in range(len(waits) + 1):
-        try:
-            return fn()
-        except polymarket_api.RetiredEndpointError:
-            raise
-        except PolymarketAPIError as e:
-            wrong = getattr(e, "status", None) is not None and problems.polymarket_kind(e) == problems.CRASH
-            if not wrong and outcomes.left() is not None:
-                log(f"  ! {what}: Polymarket did not answer ({str(e)[:160]}); the job comes back in "
-                    f"{RETRY['polymarket_down_s']} s")
-                raise outcomes.Later.after(RETRY["polymarket_down_s"], "polymarket_down") from e
-            if attempt == len(waits) or wrong:
-                raise
-            log(f"  ! {what}: Polymarket did not answer ({str(e)[:160]}); asking again in {waits[attempt]} s")
-            sleep(waits[attempt])
 
 
 # ── Gamma keyset walks ───────────────────────────────────────────────────────

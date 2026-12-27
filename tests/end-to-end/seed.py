@@ -142,7 +142,6 @@ def main(argv=None):
                                                           "a daily run has step readings to ask; only cards whose "
                                                           "names fit, are named by a headline of the last 7 days "
                                                           "and would be read by the run are kept")
-    ap.add_argument("--no-news", action="store_true", help="no Google News headlines")
     args = ap.parse_args(argv)
     if args.open_days_ago < 0:
         ap.error("--open-days-ago must be 0 or more")
@@ -161,8 +160,6 @@ def main(argv=None):
         on_main = {str(m.get("slug") or "").split("#")[0].split("/")[-1] for m in json.load(f)}
 
     def headlines(query, before=None):
-        if args.no_news:
-            return []
         try:
             got = news.search(query, after=(before or now) - 21 * DAY, before=(before or now) + 2 * DAY, limit=8)
         except news.NewsError:

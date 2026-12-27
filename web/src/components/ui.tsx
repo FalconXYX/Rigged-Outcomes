@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type PointerEvent, type ReactNode } from "react";
 import { Banner, IconButton, SegmentedControl, Select as PrimerSelect, ToggleSwitch } from "@primer/react";
 import { AlertFillIcon, CheckIcon, ChevronRightIcon, InfoIcon, XIcon } from "@primer/octicons-react";
 import { fmtInt, fmtPct, fmtUSD } from "../lib/format";
@@ -244,8 +244,10 @@ export function PopUp({
   useEffect(() => {
     if (!open) return;
     const outside = (e: Event) => !anchor.current?.contains(e.target as Node);
+    let tabbed = false; // the last thing pressed was Tab
     // the page never hears of a press outside; its click closes the box, and a finger that goes on to scroll never clicks
     const down = (e: Event) => {
+      tabbed = false;
       if (outside(e)) e.stopPropagation();
     };
     const click = (e: MouseEvent) => {
@@ -255,17 +257,24 @@ export function PopUp({
       close(false);
     };
     const key = (e: KeyboardEvent) => {
+      tabbed = e.key === "Tab";
       if (e.key !== "Escape") return;
       e.stopPropagation();
       close(true);
     };
+    // Tab out of the box closes it: docked on a narrow screen, it would cover what has the focus
+    const left = (e: Event) => {
+      if (tabbed && !box.current?.contains(e.target as Node)) close(false);
+    };
     document.addEventListener("pointerdown", down, true);
     document.addEventListener("click", click, true);
     document.addEventListener("keydown", key, true);
+    document.addEventListener("focusin", left);
     return () => {
       document.removeEventListener("pointerdown", down, true);
       document.removeEventListener("click", click, true);
       document.removeEventListener("keydown", key, true);
+      document.removeEventListener("focusin", left);
     };
   }, [open, close]);
 
@@ -407,11 +416,22 @@ export function Explainer({ title, as: Heading = "h2", className, children }: { 
 /* ── Cards that step back ──────────────────────────────────────────────── */
 
 /** The pointer itself moved; the browser also sends a move when the page scrolls under a still one. */
-export const moved = (e: PointerEvent) => e.movementX !== 0 || e.movementY !== 0;
+export const moved = (e: Pick<MouseEvent, "movementX" | "movementY">) => e.movementX !== 0 || e.movementY !== 0;
+
+/** Runs `drop` when the page scrolls: what a still pointer read is gone until the pointer itself moves (`moved`). */
+export function useScrollDrop(drop: () => void) {
+  const latest = useRef(drop);
+  latest.current = drop;
+  useEffect(() => {
+    const on = () => latest.current();
+    window.addEventListener("scroll", on, { passive: true });
+    return () => window.removeEventListener("scroll", on);
+  }, []);
+}
 
 /**
- * The card the pointer has moved on for --ro-delay-point: the others of its list step back (ui.css, which does the same
- * for the card that has the focus). A scroll drops it at once, so reading down the page never fades a card.
+ * The card the pointer has moved on for --ro-delay-point, or the one the keyboard's focus came to: the others of its
+ * list step back (ui.css). A scroll drops it at once, so reading down the page never fades a card.
  *
  *   const cards = useLitCard();
  *   <ul {...cards.list}>… <article className="card" {...cards.card(m.name)}>
@@ -419,6 +439,7 @@ export const moved = (e: PointerEvent) => e.movementX !== 0 || e.movementY !== 0
 export function useLitCard() {
   const [lit, setLit] = useState<string | null>(null);
   const wait = useRef<{ on: string | null; timer: number }>({ on: null, timer: 0 });
+  const byFocus = useRef(false);
   const point = useCallback((id: string | null, now = false) => {
     if (id === wait.current.on) return;
     window.clearTimeout(wait.current.timer);
@@ -428,10 +449,18 @@ export function useLitCard() {
   }, []);
   useEffect(() => {
     const off = () => point(null);
+    // before the list hears of the same move and lights the card under it
+    const move = (e: globalThis.PointerEvent) => {
+      if (!byFocus.current || !moved(e)) return;
+      byFocus.current = false;
+      off();
+    };
     window.addEventListener("scroll", off, { passive: true });
+    window.addEventListener("pointermove", move, true);
     return () => {
       off();
       window.removeEventListener("scroll", off);
+      window.removeEventListener("pointermove", move, true);
     };
   }, [point]);
   return {
@@ -443,6 +472,18 @@ export function useLitCard() {
         if (id) point(id, lit !== null); // from one card to the next there is no second wait
       },
       onPointerLeave: () => point(null),
+      onFocus: (e: FocusEvent<HTMLElement>) => {
+        const at = e.target;
+        const id = at.closest<HTMLElement>("[data-card]")?.dataset.card;
+        if (!id || !at.matches(":focus-visible")) return;
+        // a frame later: the scroll that brings the card into view drops the light
+        requestAnimationFrame(() => {
+          if (document.activeElement !== at) return;
+          byFocus.current = true;
+          point(id, true);
+        });
+      },
+      onBlur: () => point(null),
     },
     card: (id: string) => ({ "data-card": id, "data-lit": lit === id || undefined }),
   };
@@ -475,6 +516,7 @@ export function Underline() {
     const sizes = new ResizeObserver(place);
     const watch = () => box.querySelectorAll("a, button").forEach((el) => sizes.observe(el));
     watch();
+    sizes.observe(box); // a narrower window moves the tabs without changing their width
     const changes = new MutationObserver((all) => {
       if (all.some((m) => m.type === "childList")) watch();
       place();

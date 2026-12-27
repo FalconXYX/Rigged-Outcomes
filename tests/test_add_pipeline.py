@@ -9,6 +9,8 @@ network; about half a minute.
 Covers:
   - the add steps against the fake Worker (add.fetch, the add.whales batches, add.export) putting the same page
     as site:markets/<name>.json, the index entry with its version, the record, the catalog and the report;
+  - one save that fails costs no whale; the limits: too many trades, too many whales, the main page full, a name
+    another add took meanwhile;
   - resuming: add.fetch stopping after every page and add.whales stopping mid-batch give the same page, and no
     whale whose result was saved is fetched again;
   - the day's whale allowance used up waits for 04:00 in Toronto; a market that cannot be added is reported
@@ -22,10 +24,8 @@ import contextlib
 import json
 import os
 import random
-import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import tracemalloc
 
@@ -33,11 +33,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import fake_api  # noqa: E402
 import test_backend_fakeworker as F  # noqa: E402
 
 from pipeline import add_market as A  # noqa: E402
 from pipeline import polymarket_api as api  # noqa: E402
 from backend import add_steps, contract, outcomes  # noqa: E402
+from watchlist import sync  # noqa: E402
 
 OLD_COMMIT = "3b883c3"
 CID = "0x" + "5e" * 32
@@ -147,24 +149,18 @@ def quiet():
     return contextlib.redirect_stdout(open(os.devnull, "w"))
 
 
-class Root:
-    """A temporary root holding today's markets.json and an empty data/."""
-
-    def __enter__(self):
-        self.path = tempfile.mkdtemp()
-        shutil.copy(os.path.join(ROOT, "markets.json"), os.path.join(self.path, "markets.json"))
-        os.makedirs(os.path.join(self.path, "data"))
-        return self.path
-
-    def __exit__(self, *exc):
-        shutil.rmtree(self.path, ignore_errors=True)
-
-
 def new_result(fx):
-    with Root() as root, polymarket(fx), quiet():
-        got = A.add(CID, SLUG, None, "Yes", root=root)
-    assert got["status"] == "added" and got["changed"], got
-    return got
+    """The fixture market built in one go from its fills: what the steps must save."""
+    entry, _ = A.plan(SLUG, None, "Yes", A.read_markets())
+    entry["topic"] = "politics"
+    fills = A.Fills(fx["market"])
+    for page in fx["trades"]:
+        fills.add_page(page)
+    csv_clean, _ = A.clean_text(fills)
+    with polymarket(fx), quiet():
+        csv_insiders = A.insiders_text(A.score(entry, A.frame(csv_clean), api.history_totals))
+        index, page, data = A.build(entry, csv_clean, csv_insiders)
+    return {"name": entry["name"], "entry": entry, "index": index, "market": page, "data": data}
 
 
 # ── the tests ────────────────────────────────────────────────────────────────
@@ -172,6 +168,7 @@ def new_result(fx):
 def steps_run(fx, worker=None, counts=None, fail=None, name=None, slot=1):
     """An add run through its three steps against the fake Worker; returns the worker and the run's id."""
     w = worker or F.FakeWorker()
+    w.results_page = 3                                         # the whales' results come in pages
     rid = w.add_run("add", f"{CID}:{slot}", input={"condition_id": CID, "slug": SLUG, "winner": "Yes", "name": name})
     with polymarket(fx, counts, fail), quiet():
         for _ in range(80):
@@ -248,6 +245,63 @@ def test_resuming_gives_the_same_page():
     pages = {u: len(p) for u, p in fx["histories"].items()}
     assert len(counts) == 10 and flaky["n"] == 13                    # 10 whales, 3 of them cut and asked again
     assert all(counts[u] == pages[u] for u in counts), counts       # (a cut whale's request is not counted)
+
+
+def test_one_lost_save_costs_no_whale():
+    # the first whale's save fails, the others go through: the next try fetches that whale again
+    fx, saves, lock = fixture(), {"n": 0}, threading.Lock()
+
+    class Flaky(F.FakeWorker):
+        def checkpoint(self, body):
+            with lock:
+                first = saves["n"] == 0 and str(body["results"][0]["key"]).startswith("whale:")
+                saves["n"] += first
+            if first:
+                raise sync.ApiError(400, "bad_request")     # not one the client sends again by itself
+            return super().checkpoint(body)
+
+    w, rid = steps_run(fx, worker=Flaky())
+    assert saves["n"] == 1 and w.done[-1]["requests"][0]["status"] == "added", w.done[-1]
+    assert w.runs[rid]["state"] == "done" and len([k for _, k in w.results if k.startswith("whale:")]) == 10
+
+
+@contextlib.contextmanager
+def limit(where, name, value):
+    """One limit at another value for a while."""
+    saved = where[name]
+    where[name] = value
+    try:
+        yield
+    finally:
+        where[name] = saved
+
+
+def test_the_limits_of_an_add():
+    from watchlist import blobs
+    for where, key, value, note in (
+            (vars(A), "MAX_FILLS", 200, "too many trades to add automatically (over 200 fills)"),
+            (add_steps.LISTS, "add_max_whales", 9, "too large to add automatically (10 whales, over 9)"),
+            (vars(fake_api), "MAX_MARKETS", 0, add_steps.FULL)):
+        with limit(where, key, value):
+            w, _ = steps_run(fixture())
+        req = w.done[-1]["requests"][0]
+        assert (req["status"], req["note"]) == ("failed", note), req
+        assert not w.catalog and blobs.head(w.blobs, "site:index.json") is None
+
+    # another add takes the name while this one reads its whales: the next free name
+    name, other, w = new_result(fixture())["name"], {}, F.FakeWorker()
+
+    def take(url, params):
+        if url.endswith("/v2/activity") and not other:
+            other.update(name=name, slug="another", output=A.pascal(name))
+            blobs.put_json(w.blobs, f"market:{name}", {"entry": other}, {"entry": other, "condition_id": "0x" + "77" * 32})
+
+    with limit(add_steps.LISTS, "add_threads", 1):
+        steps_run(fixture(), worker=w, fail=take)
+    req = w.done[-1]["requests"][0]
+    new = A.page_name(SLUG, A.read_markets() + [other])
+    assert new != name and (req["status"], req["name"]) == ("added", new), req
+    assert blobs.get_json(w.blobs, f"market:{name}")[1] == {"entry": other} and page_of(w, new)[1]
 
 
 def test_the_whale_allowance_waits_for_four_in_the_morning():
@@ -422,6 +476,7 @@ def test_the_site_blobs():
     """backend.site: a list put byte for byte; a market added before the backend (its page in market:<name>)
     moved to site:markets/<name>.json and the index; a name taken; a market taken off."""
     from backend import site
+    from pipeline import export
     from watchlist import blobs
     w = F.FakeWorker()
     c = w.blobs
@@ -435,7 +490,7 @@ def test_the_site_blobs():
     with quiet():
         assert site.migrate(c, now=1_795_078_800) == [name]
     h, page = blobs.get(c, f"site:markets/{name}.json")
-    assert page == site.page_bytes(new["market"])
+    assert page == export.page_bytes(new["market"])
     ih, index = blobs.get_json(c, site.INDEX)
     assert index == {"markets": [dict(new["index"], v=h["version"])], "updated_at": "2026-11-19T04:00:00-05:00"}
     rh, record = blobs.get_json(c, f"market:{name}")

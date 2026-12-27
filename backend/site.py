@@ -58,10 +58,10 @@ PUBLIC_API = "https://rigged-outcomes-api.parthkj6.workers.dev"     # the Worker
 # What turns a market's record into its page and its card: export.py builds both; scrape_insiders.py holds the whale
 # set export.py plots and counts (whale_set, whale_threshold, winner_mask); add_market.py reads the record's CSVs
 # into the frames export.py gets (build, frame). The code that made those CSVs (the trade feed, cleandata.py, the
-# scoring) is left out: a rebuild reads the CSVs as saved and could not apply a change there anyway. So are the
-# score's words (rubric/wallet_rubric.toml, read by backend.rubric.store.page_part): a change of those alone shows on a
-# page the next time something else builds it again.
-PAGE_CODE = ("pipeline/export.py", "pipeline/scrape_insiders.py", "pipeline/add_market.py")
+# scoring) is left out: a rebuild reads the CSVs as saved and could not apply a change there anyway. The rubric is
+# in: every page shows its words of today (backend.rubric.store.page_part), whatever they were when it was scored.
+PAGE_CODE = ("pipeline/export.py", "pipeline/scrape_insiders.py", "pipeline/add_market.py",
+             "rubric/wallet_rubric.toml")
 REPAIR_NEED_S = 60      # repair starts a market only with this long left (read, built, saved: the largest, usiran,
                         # is 10 MB of CSVs, built in under a second on a Mac)
 TOPIC_S = 10            # the longest repair waits for Polymarket to give a market's topic, retries included
@@ -91,11 +91,6 @@ def page_blob(name):
 
 def record_blob(name):
     return f"market:{name}"
-
-
-def page_bytes(page):
-    """A market's page as export.py writes markets/<name>.json, byte for byte (export.page_bytes)."""
-    return json.dumps(page, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
 def _moved(e):
@@ -183,7 +178,8 @@ def put_market(c, entry, index, page, data, condition_id, now=None, by="vercel",
     if head is not None and (head.get("meta") or {}).get("condition_id") != cid:
         raise NameTaken(name)
     added_at = int(added_at or (head or {}).get("meta", {}).get("added_at") or now)
-    v = blobs.put(c, page_blob(name), page_bytes(page), {"name": name, "condition_id": cid, "at": now})["version"]
+    v = blobs.put(c, page_blob(name), export.page_bytes(page),
+                  {"name": name, "condition_id": cid, "at": now})["version"]
     meta = {"entry": entry, "condition_id": cid, "added_at": added_at, "by": by, "v": v}
     if code:
         meta["fingerprint"] = code
@@ -224,9 +220,10 @@ def _record_sha(record):
 
 def _served(c, entry, index, page, data, cid, added_at, served):
     """Whether the page, the record and the index entry saved for `entry` are these already."""
+    from pipeline import export
     from watchlist import blobs
     ph, rh = blobs.head(c, page_blob(entry["name"])), blobs.head(c, record_blob(entry["name"]))
-    if ph is None or rh is None or ph["sha256"] != blobs.sha256(page_bytes(page)):
+    if ph is None or rh is None or ph["sha256"] != blobs.sha256(export.page_bytes(page)):
         return False
     meta = rh.get("meta") or {}
     return (meta.get("entry") == entry and meta.get("condition_id") == cid and meta.get("added_at") == added_at

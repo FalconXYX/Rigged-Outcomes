@@ -321,12 +321,6 @@ export interface Dot extends Circle {
   hi: boolean;
 }
 
-/** The more flags the later, so red is never under yellow; within a colour big underneath, small on top. Highlighted users over all. */
-export const inDrawOrder = (dots: Dot[], flags: readonly number[]) => {
-  const layer = (d: Dot) => (d.hi ? 3 : flags[d.i]);
-  return dots.sort((a, b) => layer(a) - layer(b) || b.r - a.r);
-};
-
 /** The bet at a point: the one seen there, which is the last drawn, else the nearest within `reach` px. `ring` is how far a highlighted user's stands out. */
 export function dotAt(dots: readonly Dot[], x: number, y: number, ring: number, reach: (d: Dot) => number): Dot | null {
   let best: Dot | null = null;

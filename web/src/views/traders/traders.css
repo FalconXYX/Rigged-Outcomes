@@ -4,6 +4,7 @@
 
 .traders {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* else the strip's old width holds the page open in a narrower window */
   gap: var(--base-size-16);
   min-width: 0;
 }

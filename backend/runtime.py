@@ -20,7 +20,7 @@ its checkpoints. What the handler does decides the outcome sent:
     Polymarket not answering           later (polymarket_down, 120 s)
     raises anything else               error, one line with every secret cut out
 
-Usage goes with every complete (cpu_ms, wall_ms, mem_mb, units), and the call's own time outside its jobs goes
+Usage goes with every complete (cpu_ms, wall_ms, units), and the call's own time outside its jobs goes
 with the next claim (`spent`), the last one included, so the Worker's ledger holds every second the call used.
 A complete also says whether the call claims again (continuing: min_claim_left_s left, and after a give-way the
 longest need_s of the lane, else the Worker wakes the lane for a fresh call and this one ends) and whether the
@@ -367,15 +367,6 @@ class StepContext:
 
 # ── the call ─────────────────────────────────────────────────────────────────
 
-def _mem_mb():
-    try:
-        import resource
-        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    except (ImportError, OSError):
-        return 0
-    return int(rss / (1024 * 1024) if sys.platform == "darwin" else rss / 1024)
-
-
 def tmp_dir(job, root=None):
     """The job's own empty folder: <tmp_root>/<sha1(job id)[:16]>-<lease token[:8]>."""
     root = root or STEP["tmp_root"]
@@ -454,7 +445,7 @@ def run_job(claim, api, deadline, environ, mono=time.monotonic, cpu=time.process
                             children=[], run_meta={}, stop_run=False)
                 log(redact(traceback.format_exc(), environ, limit=20_000, first_line=False))
         body["usage"] = {"cpu_ms": int((cpu() - cpu0) * 1000), "wall_ms": int((mono() - wall0) * 1000),
-                         "units": ctx._units, "mem_mb": _mem_mb()}
+                         "units": ctx._units}
         # after a give-way the call claims again only with time for any job of the lane, else the job waiting
         # might not fit: the Worker then wakes the lane for a fresh call
         body["gave_way"] = ctx._give_way
@@ -496,7 +487,6 @@ def serve(lane, t0, environ=None, cpu0=None, session=None, mono=time.monotonic, 
     end = t0 + STEP["function_max_s"] - STEP["cold_start_s"]
     deadline = end - STEP["reserve_s"]
     api = WorkerClient(base, token, end=end, session=session, mono=mono)
-    call = secrets.token_hex(8)
     tmp_root = tmp_root or environ.get("RO_TMP_ROOT") or STEP["tmp_root"]
     jobs, mark_cpu, mark_wall, reported = 0, cpu0, t0, False
 
@@ -507,7 +497,8 @@ def serve(lane, t0, environ=None, cpu0=None, session=None, mono=time.monotonic, 
         left = deadline - mono()
         if left < STEP["min_claim_left_s"]:
             break
-        body = {"lane": lane, "left_s": int(left), "call": call, "spent": spent()}
+        # a code of its own for each ask, so one sent again (its answer was lost) gets the job it already holds
+        body = {"lane": lane, "left_s": int(left), "token": secrets.token_hex(16), "spent": spent()}
         try:
             claim = api.request("POST", "/api/job/claim", body)
         except Exception as e:
@@ -525,7 +516,7 @@ def serve(lane, t0, environ=None, cpu0=None, session=None, mono=time.monotonic, 
             break                               # the Worker was told so, and wakes the lane for a fresh call
     if not reported:                            # the call's last seconds go to the ledger too
         try:
-            api.request("POST", "/api/job/claim", {"lane": lane, "left_s": 0, "call": call, "spent": spent()})
+            api.request("POST", "/api/job/claim", {"lane": lane, "left_s": 0, "spent": spent()})
         except Exception as e:
             log(redact(f"the last report on {lane} failed: {e}", environ))
     return {"lane": lane, "jobs": jobs}

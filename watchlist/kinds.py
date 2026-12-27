@@ -63,6 +63,7 @@ before any model call.
     place_names(text) / tag_names(label)
     effective_ts(published) / is_date_only(published)
 """
+import functools
 import re
 import unicodedata
 from collections import namedtuple
@@ -90,7 +91,6 @@ AT_LEAST = 3               # ... and the page says so when fewer qualify (never 
 MAX_PER_DECIDER = 1        # one card per decider (and one per Polymarket event and per story family)
 CORROBORATE_HOURS = 72     # a step counts with a news agency or national outlet, or two outlets within this many hours
 NEWS_DAYS = 7              # the model reads headlines from the last 7 days ...
-NEWS_MAX = 15              # ... up to 15 a story
 DETAILS_DAYS = 14          # Details lists the last 14 days: up to DETAILS_MAX original reports, and every step but a
 DETAILS_MAX = 10           # retelling of one that the card's place does not rest on (opennow.card_headlines)
 STORIES_PER_REQUEST = 5
@@ -587,7 +587,6 @@ DEFAULTS = {"which": "Who", "what": {"merger_acquisition": "a merger", "company_
                                       "token_launch_or_airdrop": "its token", "clash": "a military clash",
                                       "coup": "a coup"}}
 DATED_KINDS = frozenset(k for k, v in KINDS.items() if v.place == "dated")
-ANY_DAY_KINDS = frozenset(k for k, v in KINDS.items() if v.place == "any_day")
 # What the user counts as insider-traded (the watchlist spec, 2026-11-26): an answer a small, loosely held group
 # has and that can come out on any day (military or government action, firings and resignations, personnel
 # picks, launches, court rulings without a set date, pardons, charges, mergers, one person's decision), and a
@@ -649,7 +648,7 @@ DATED_RULES = (
     ("finished_content", re.compile(rf"^(?!.*{PLAYED_THROUGH})"
                                     r".*(\bgta (vi|6)\b|\bwitcher\b|avengers: doomsday.*\bappear|"
                                     r"which characters will appear|who will die in|post-credits)", re.I | re.S)),
-    ("scripted_words", re.compile(r"(?=.*\b(say|says|said|mention|mentions)\b)(?=.*(" + SCRIPTED.pattern + r"))",
+    ("scripted_words", re.compile(r"^(?=.*\b(say|says|said|mention|mentions)\b)(?=.*(" + SCRIPTED.pattern + r"))",
                                   re.I)),
 )
 # (reason, rule, unless): left out of the open pool by its words.
@@ -686,7 +685,7 @@ OPEN_EXCLUDE = (
                              r"great salt lake|mississippi|cyclones?|west nile|covid|measles|bird flu|h5n1"),
      _R(r"vaccine")),
 )
-_US = r"(?=.*\b(trump|us|u\.s\.|united states|white house|federal|treasury|pentagon|congress)\b)"
+_US = r"^(?=.*\b(trump|us|u\.s\.|united states|white house|federal|treasury|pentagon|congress)\b)"
 # A blockade lifted or ended is the blockading government's decision, not a strike ("Iran blockade lifted before
 # Iran-Oman Hormuz agreement?" resolves on the US government announcing the end of its naval blockade):
 # filed first, before any rule that reads "blockade" as military action (watchlist.opennow.rule_names makes
@@ -746,8 +745,8 @@ ANY_DAY_RULES = (
     ("court_ruling", _R(r"scotus|supreme court rules?|courts? (block|strike|rule)|international court|court of justice|"
                         r"\bicj\b|ruling")),
     ("charge_or_arrest", _R(r"\bcharged\b|federally charges|charges (against|filed)|\barrested\b|\bindicted\b|"
-                            r"\bindictment\b|\bcustody\b|extradit\w*|denaturaliz\w*|citizenship revoked|\braided\b|"
-                            r"arrest warrant|\bpurge\b")),
+                            r"\bindictment\b|(?<!full )(?<!joint )(?<!sole )\bcustody\b|extradit\w*|denaturaliz\w*|"
+                            r"citizenship revoked|\braided\b|arrest warrant|\bpurge\b")),
     # military
     ("coup", _R(r"\bcoup\b")),
     ("clash", _R(r" x .*\bclash|clash with each other|military (engagement|clash)|border clash")),
@@ -1328,6 +1327,7 @@ _TYPO = str.maketrans({"‘": "'", "’": "'", "‚": "'", "‛": "'", "“": '"
                        "–": "-", "—": "-", "‐": "-", "‑": "-", "−": "-", "…": "...", " ": " "})
 
 
+@functools.lru_cache(maxsize=50_000)          # a step cleans the same headlines many times over
 def normalise_title(text):
     """A headline for comparing copies: NFKC, typographic quotes and dashes
     folded to ASCII, whitespace collapsed."""
@@ -1478,8 +1478,8 @@ RELEASED = re.compile(r"\b(out now|(?:is|are|now) out|(?:is |now )?released|laun
                       r"players (?:are|have|say|discover\w*|find|found|report\w*)|walkthrough|playthrough)\b", re.I)
 # still to come, wherever it is in the headline
 PRE_RELEASE = re.compile(r"\b(trailer|teaser|delay(?:ed|s)?|postpone[sd]?|pushed back|pre-?orders?|release date|"
-                         r"countdown|leaks?|leaked|rumou?rs?|ahead of|before|until|upcoming|when (?:does|is|will))\b",
-                         re.I)
+                         r"countdown|tickets?|embargo|leaks?|leaked|rumou?rs?|ahead of|before|until|upcoming|"
+                         r"when (?:does|is|will))\b", re.I)
 # still to come only next to the work's name ("GTA 6 will ...", "not without flaws" further on is a review)
 PRE_RELEASE_NEAR = frozenset("will could might may expected not isn won wait waiting set coming soon track planned".split())
 NEAR_WORDS = 3
@@ -1533,12 +1533,14 @@ def _name_end(want, words, i):
 
 
 def released_headline(work, headlines):
-    """The first headline that reports the work is out (it names the work, by its words or their initials, and
-    says it is out, played, aired, reviewed, sold or patched, with nothing that says it is still to come: a
-    trailer, a delay, a release date anywhere, or "will", "not", "expected" next to the name), or None."""
+    """The first headline that reports the work is out, once two outlets have such a headline (it names the work, by
+    its words or their initials, and says it is out, played, aired, reviewed, sold or patched, with nothing that says
+    it is still to come: a trailer, a delay, a release date anywhere, or "will", "not", "expected" next to the name),
+    or None."""
     want = _work_words(work)
     if not want:
         return None
+    out = []
     for h in headlines or []:
         title = str(h.get("title") or "")
         words = _work_words(title)
@@ -1547,8 +1549,8 @@ def released_headline(work, headlines):
             continue
         near = {w for i, e in spans for w in words[max(0, i - NEAR_WORDS):i] + words[e:e + NEAR_WORDS]}
         if not near & PRE_RELEASE_NEAR:
-            return h
-    return None
+            out.append(h)
+    return out[0] if len({plain_source(h.get("source")).lower() for h in out}) > 1 else None
 
 
 # ── answers already public: an appearance called off (2026-11-29) ───────────

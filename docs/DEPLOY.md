@@ -37,6 +37,7 @@ Run these from `worker/`:
 
 6. In `wrangler.toml`, set `ALLOWED_ORIGINS` and `TURNSTILE_HOSTNAMES` to your site's domain.
 7. Deploy: `npx wrangler deploy`. It prints the API's address, for example `https://rigged-outcomes-api.<you>.workers.dev`.
+8. Connect the repository, so pushes to `main` deploy the API. In the Cloudflare dashboard, open the Worker and go to **Settings → Builds**. Connect the repository with branch `main` and root directory `worker`.
 
 ## 2. Vercel (the job)
 
@@ -83,13 +84,13 @@ Pushing `main` rebuilds the site and deploys the Python job on Vercel by itself,
 | The Python job: `api/`, `backend/`, `watchlist/`, `pipeline/` | Push `main` |
 | Both `worker/` and the Python job | Push `main`, after any new migration |
 
-Before pushing, run the tests: `for t in tests/test_*.py; do python3 "$t" || break; done`, `cd worker && npm test`, and the end-to-end scenarios the change can reach ([BACKEND.md](BACKEND.md#run-and-test-it-locally)).
+Run `git config core.hooksPath .githooks` once. Git then tests the parts that changed before each push, and a failing test stops the push. Run `cd worker && npm test` and the end-to-end scenarios the change can reach by hand ([BACKEND.md](BACKEND.md#run-and-test-it-locally)).
 
 ## Day to day
 
 - **The daily run:** at 4 AM Toronto time. If a step couldn't finish, a catch-up runs at 10 AM.
 - **How it's going:** `python3 -m backend.status` prints recent runs, failed steps and how much of Vercel's free allowance is used.
-- **The free allowance:** adds wait when Vercel use reaches 65% of the free monthly allowance, and all work stops at 80%. That keeps the account from being paused.
+- **The free allowance:** new adds are turned away when Vercel use reaches 65% of the free monthly allowance, and all work stops at 80%. That keeps the account from being paused.
 
 ## If something breaks
 
@@ -106,3 +107,5 @@ Before pushing, run the tests: `for t in tests/test_*.py; do python3 "$t" || bre
 | Undo a bad save of a list | `python3 -m watchlist.blobs versions site:closed.json`, then `python3 -m watchlist.blobs restore site:closed.json <version>`. The same works for `site:open.json` and `state` |
 | Put the database back to an earlier time (up to 7 days) | `cd worker && npx wrangler d1 time-travel restore rigged-outcomes --timestamp <time>` |
 | A push broke the job | `npx vercel rollback` puts the previous deployment back. After a rollback, new pushes don't go live until you promote a good deployment with `npx vercel promote <url>` |
+| A push broke the API | `cd worker && npx wrangler rollback` puts the previous version back. Then `git revert <commit>` and push, or the next push to `worker/` brings the bad code back |
+| A push broke the site | `git revert <commit>` and push |

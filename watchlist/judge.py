@@ -327,12 +327,17 @@ def facts_only(text):
     return out if len(out.split()) >= 3 else s
 
 
+# An address or markup: a headline can carry a stranger's instruction, and these words are published as the site's own
+_LINK = re.compile(r"https?://|www\.|<[a-z/!]", re.I)
+
+
 def normalise(check):
     """A model check with its fields cut to the allowed values; None when the verdict is missing, or when
-    what_happened, who_knew_first or reason runs far past its cap (whole_sentences: a runaway answer is asked
-    again at the next run). The words kept are the ones published: what_happened's facts only (facts_only), and
-    each field within its cap (WHAT_CHARS, WHO_CHARS, REASON_CHARS) at a sentence's end. said_no_report: the model's
-    what_happened said no report was found (NO_REPORT), for no_report once those words are left out."""
+    what_happened, who_knew_first or reason holds an address or markup (_LINK) or runs far past its cap
+    (whole_sentences): such an answer is asked again. The words kept are the ones published: what_happened's facts
+    only (facts_only), and each field within its cap (WHAT_CHARS, WHO_CHARS, REASON_CHARS) at a sentence's end.
+    said_no_report: the model's what_happened said no report was found (NO_REPORT), for no_report once those words
+    are left out."""
     c = {k: str(check.get(k) or "").strip() for k in ("what_happened", "public_at", "surprise", "who_knew_first",
                                                      "public_signals", "verdict", "reason")}
     c["verdict"] = c["verdict"].lower()
@@ -345,7 +350,7 @@ def normalise(check):
     for key, limit, text in (("what_happened", WHAT_CHARS, facts_only(c["what_happened"])),
                              ("who_knew_first", WHO_CHARS, c["who_knew_first"]), ("reason", REASON_CHARS, c["reason"])):
         c[key] = whole_sentences(text, limit)
-        if c[key] is None:
+        if c[key] is None or _LINK.search(c[key]):
             return None
     return c
 
@@ -587,7 +592,7 @@ def write_queries(markets, client):
             log(f"  ! news queries: {e}")
             got = {}
         for m in batch:
-            q = str((got.get(short_id(m)) or {}).get("query") or "").strip()
+            q = " ".join(str((got.get(short_id(m)) or {}).get("query") or "").split()[:10])[:200]
             out[short_id(m)] = q or fallback_query(m)
     return out
 

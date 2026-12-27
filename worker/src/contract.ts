@@ -71,7 +71,7 @@ export const CONTRACT = {
       { "kind": "open.read",      "after": ["open.walk", "open.name", "open.news"] },
       { "kind": "open.out",       "after": ["open.walk", "open.name", "open.news", "open.read"] },
       { "kind": "open.publish",   "after": ["open.walk", "open.name", "open.news", "open.read", "open.out"] },
-      { "kind": "daily.end",      "after": ["daily.begin", "watch.check", "closed.publish", "open.publish"] }
+      { "kind": "daily.end",      "after": ["daily.begin", "watch.check", "closed.scan", "closed.label", "closed.query", "closed.news", "closed.judge", "closed.publish", "open.walk", "open.name", "open.news", "open.read", "open.out", "open.publish"] }
     ],
     "catchup": [
       { "kind": "open.read",      "after": [] },
@@ -108,7 +108,6 @@ export const CONTRACT = {
     "killed_cpu_s": 150,
     "worker_call_timeout_s": 15,
     "tmp_root": "/tmp/ro",
-    "tmp_max_mb": 150,
     "instance_gb": 2,
     "state_save_tries": 3
   },
@@ -170,7 +169,6 @@ export const CONTRACT = {
   "lists": {
     "closed_per_day": 3,
     "closed_at_least": 3,
-    "closed_days": 2,
     "open_searches_per_story": 1,
     "open_step_readings": 1,
     "open_out_readings": 1,
@@ -206,7 +204,6 @@ export const CONTRACT = {
     "news_days": 3,
     "usage_days": 60,
     "scratch_days": 3,
-    "orphan_parts_days": 1,
     "quota_days": 3
   }
 } as const;
@@ -216,7 +213,6 @@ export const CONTRACT = {
 
 export type RunKind = (typeof CONTRACT.run_kinds)[number];
 export type Lane = (typeof CONTRACT.lanes)[number];
-export type Outcome = (typeof CONTRACT.outcomes)[number];
 export type JobKind = keyof typeof CONTRACT.job_kinds;
 export type BudgetLevel = (typeof CONTRACT.budget.levels)[number];
 

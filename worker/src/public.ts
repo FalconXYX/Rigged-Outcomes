@@ -19,6 +19,7 @@ import {
   cleanLabel,
   fail,
   json,
+  names,
   noContent,
   normSlug,
   now,
@@ -31,6 +32,7 @@ import {
   turnstile,
   visitorOf,
 } from "./lib";
+import { isBlocked, levelOf, readBudget } from "./ledger";
 import { type GammaMarket, SLUG, fetchMarket, isoUtc, linkSlug, linkStory, lookupLink, parseLink } from "./polymarket";
 import { graphJobs, runId } from "./queue";
 import { wakeReady } from "./wake";
@@ -61,24 +63,9 @@ function conditionId(v: unknown): string {
 
 // ---------- timeline markers ----------
 
-/** Each market page's marker list, kept 15 s in this isolate; a write through this isolate clears it. */
-const MARKER_CACHE = new Map<string, { at: number; body: string }>();
-const CACHE_MS = 15_000;
-
-/** Forget cached marker lists: one market's, or all (the catalog changed). */
-export function forgetMarkers(market?: string): void {
-  if (market === undefined) MARKER_CACHE.clear();
-  else MARKER_CACHE.delete(market);
-}
-
 export async function getMarkers({ env, url }: Ctx): Promise<Response> {
   const market = url.searchParams.get("market") ?? "";
   if (!MARKET_NAME.test(market)) fail(400, "bad_request", "market must be a markets.json name.");
-  const headers = { "cache-control": "public, max-age=15" };
-  const hit = MARKER_CACHE.get(market);
-  if (hit && Date.now() - hit.at < CACHE_MS) {
-    return new Response(hit.body, { headers: { "content-type": "application/json; charset=utf-8", ...headers } });
-  }
   const [listed, rows] = await env.DB.batch([
     env.DB.prepare("SELECT 1 FROM catalog WHERE kind = 'market' AND id = ?").bind(market),
     env.DB.prepare(
@@ -87,9 +74,7 @@ export async function getMarkers({ env, url }: Ctx): Promise<Response> {
   ]);
   const isListed = listed.results.length > 0;
   const body = JSON.stringify({ listed: isListed, markers: isListed ? rows.results : [] });
-  if (MARKER_CACHE.size > 500) MARKER_CACHE.clear();
-  MARKER_CACHE.set(market, { at: Date.now(), body });
-  return new Response(body, { headers: { "content-type": "application/json; charset=utf-8", ...headers } });
+  return new Response(body, { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=15" } });
 }
 
 /**
@@ -146,7 +131,6 @@ export async function addMarker({ req, env }: Ctx): Promise<Response> {
     .bind(id, market, t, label, visitor, await sha256hex(undo), at, MARKERS_MAX)
     .run();
   if (!added.meta.changes) fail(409, "full", `This timeline holds ${MARKERS_MAX} markers.`);
-  forgetMarkers(market);
   return json({ marker: { id, t, label, source: "manual", created_at: at }, undo }, 201);
 }
 
@@ -166,7 +150,6 @@ export async function undoMarker({ req, env, params }: Ctx): Promise<Response> {
   await env.DB.prepare("UPDATE markers SET deleted_at = ?, deleted_by = 'visitor' WHERE id = ? AND deleted_at IS NULL")
     .bind(now(), id)
     .run();
-  forgetMarkers(row.market);
   return noContent();
 }
 
@@ -196,7 +179,6 @@ export async function removeMarker({ env, params }: Ctx): Promise<Response> {
     .bind(now(), id)
     .first<{ market: string; t: number; label: string }>();
   if (!row) fail(404, "not_found", "No marker with that id is on a timeline.");
-  forgetMarkers(row.market);
   return json({ marker: { id, market: row.market, t: row.t, label: row.label } });
 }
 
@@ -233,6 +215,7 @@ export async function watch({ req, env }: Ctx): Promise<Response> {
   }
   if (await onWatchlist(env, s).first()) return json({ watching: true });
   if (pasted !== null) {
+    await quota(req, env, "lookup", visitor); // a made-up link asks Polymarket too
     const m = await fetchMarket(env, pasted);
     if (!m) fail(404, "unknown_link", "Polymarket has no market at that link.");
     // a resolved market comes in only through Add and its own daily limit; a 50-50 one is never added
@@ -314,7 +297,8 @@ function pastedPick(m: GammaMarket | null, cid: string): Record<string, string> 
  * the answer, so the market is on the main page within minutes with no site rebuild (the page name comes from
  * the slug there, add_market.page_name). One row per market: an existing one comes back as it is (200, spending
  * nothing and making nothing), except one the job could not add (failed, not one taken off the main
- * page), which is approved again with a run of its own, like a new add. The question, links and dates are
+ * page), which is approved again with a run of its own, like a new add, unless it is too large to ever add (409
+ * add_failed). While the month's share of the budget blocks adds a new one is 429 busy. The question, links and dates are
  * copied from the catalog's pick, or for a market pasted as a link (`market`: its slug, with its condition id) read
  * from Polymarket (pastedPick).
  */
@@ -331,14 +315,21 @@ export async function addRequest({ req, env, waitUntil, clock }: Ctx): Promise<R
   ]);
   const old = existing.results[0] as RequestRow | undefined;
   if (old && (old.status !== "failed" || takenOff(old))) return json({ request: publicRequest(old) });
+  // over the add run's limits (backend/add_steps.py's notes): another try would only read it all again
+  if (/^too (many|large) /.test(old?.note ?? "")) fail(409, "add_failed", "That market is too large to add.");
   const p = pick.results[0] as { slug: string; data: string } | undefined;
   let d: Record<string, string>;
   if (p) d = JSON.parse(p.data) as Record<string, string>;
-  else if (pasted !== null) d = pastedPick(await fetchMarket(env, pasted), cid);
-  else fail(404, "not_listed", "That market is no longer on the closed list.");
+  else if (pasted !== null) {
+    await quota(req, env, "lookup", visitor, [], await clock()); // a made-up link asks Polymarket too
+    d = pastedPick(await fetchMarket(env, pasted), cid);
+  } else fail(404, "not_listed", "That market is no longer on the closed list.");
   const onMain = await env.DB.prepare("SELECT 1 FROM catalog WHERE kind = 'market' AND slug = ?").bind(normSlug(d.slug)).first();
   if (onMain) fail(409, "on_main", "That market is already on the main page.");
   const at = await clock();
+  // the month's share alone: it stays low for weeks, while a heavy day's stop ends at midnight and the add waits
+  const used = readBudget(await env.DB.prepare("SELECT value FROM settings WHERE key = 'budget'").first<string>("value"));
+  if (isBlocked(levelOf(used.cpu_ms_30d, used.gb_ms_30d, used.invocations_30d, 0, 0), "add.fetch")) fail(429, "busy", "The month's compute for adds is used up.");
   await quota(req, env, "request", visitor, [], at);
 
   const slot = `${cid}:${at}`;
@@ -379,17 +370,19 @@ const LOOKUP_MS = 60_000;
  * each with what the site holds of it: `main`, its page name once on the main page; `request`, its add (the
  * public shape GET /api/request gives); `story` and `watching`, its watch. `pick` is the market the link names
  * (or an event's only market). 400 bad_link for anything but a market link on polymarket.com, 404 unknown_link
- * when Polymarket has nothing there, 502 polymarket_down when it does not answer. Asking Polymarket spends one of
- * the day's lookups (a link asked within a minute does not, unless `fresh` is set).
+ * when Polymarket has nothing there, 502 polymarket_down when it does not answer. Every answer spends one of the
+ * day's lookups, a kept one too: it still reads the states of up to 100 markets from D1.
  */
 export async function lookup({ req, env, url }: Ctx): Promise<Response> {
+  // an <img> or script on another site would spend its visitors' lookups: browsers mark such requests themselves
+  if (req.headers.has("sec-fetch-site") && !names(env.ALLOWED_ORIGINS).includes(req.headers.get("origin") ?? "")) fail(403, "bad_origin", "Lookups are for the site's own pages.");
   const link = parseLink(url.searchParams.get("link"));
   if (!link) fail(400, "bad_link", "That is not a link to a market on polymarket.com.");
+  await quota(req, env, "lookup", await visitorOf(req, env));
   const key = `${link.event ?? ""}|${link.market ?? ""}`;
   let hit = LOOKUP_CACHE.get(key);
   // fresh: the "+ Add a market" box after Watch was refused as resolved, which must not get the minute-old copy
   if (!hit || Date.now() - hit.at > LOOKUP_MS || url.searchParams.has("fresh")) {
-    await quota(req, env, "lookup", await visitorOf(req, env));
     hit = { at: Date.now(), got: await lookupLink(env, link) };
     if (LOOKUP_CACHE.size > 200) LOOKUP_CACHE.clear();
     LOOKUP_CACHE.set(key, hit);

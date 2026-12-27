@@ -151,6 +151,8 @@ export function Home({ index }: { index: Async<MarketIndex> }) {
     flushSync(() => setAll(allShown));
     // Tab goes on from the first card that came, not from the button under the last.
     if (allShown && byKey) document.querySelectorAll<HTMLElement>("a.mc-link")[FIRST]?.focus({ preventScroll: true });
+    // After a press, Space reads on instead of pressing the button again far below.
+    else if (allShown) e.currentTarget.blur();
   };
 
   return (

@@ -1,5 +1,5 @@
 // What Flagged traders and Insider score share: the two cards side by side, and the state that links all their charts.
-import { useCallback, useEffect, useMemo, useState, type Ref } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type Ref } from "react";
 import { Button } from "@primer/react";
 import { ChevronRightIcon } from "@primer/octicons-react";
 import type { RubricDisplay, TradersData } from "../../types";
@@ -47,6 +47,13 @@ export function useLinkedCharts(data: TradersData, grouping: Grouping) {
   }, []);
 
   useEscape(useCallback(() => setPin(null), []));
+
+  // a pin and a light are rows of `data`: a newer page of the market with other rows has neither
+  const rows = useMemo(() => data.traders.map((t) => t.id).join(), [data]);
+  useLayoutEffect(() => {
+    setPin(null);
+    setFocus(null);
+  }, [rows]);
 
   // A pinned card is a popover: a click anywhere outside it and the chart
   // canvases closes it. (Clicks on a chart are handled there — a mark

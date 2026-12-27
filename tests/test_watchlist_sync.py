@@ -449,10 +449,11 @@ def test_the_daily_run_sends_the_watched_markets_that_closed():
     assert len(sends) == 1 and [r["condition_id"] for r in sends[0]["requests"]] == ["0x01", "0xb2", "0xa1"]
     assert sends[0]["requests"][2] == sync.watched_request(closed["won"][0])
     assert {r["condition_id"]: r["status"] for r in rows} == {"0x01": "failed", "0xb2": "approved", "0xa1": "approved"}
-    # the stories done with: sent (a request of any status now), on the main page already (markets.json's and
-    # the added ones'), or a pasted market gone or resolved 50-50; the open ladder, the ones not resolved yet and
+    # the stories done with: sent before and failed for good, on the main page already (markets.json's and
+    # the added ones'), or a pasted market gone or resolved 50-50; the ones sent now (approved: an add that
+    # stops part way is sent again the next day), the open ladder, the ones not resolved yet and
     # the one Polymarket did not answer for wait for the next day's look
-    assert sorted(finished) == ["added", "failed", "link:even", "link:gone", "lost", "main", "same", "won"]
+    assert sorted(finished) == ["added", "failed", "link:even", "link:gone", "main"]
     assert "the watched market 'down' could not be looked up" in log and "looked up again next run" in log
     assert "12 watched, 3 closed with a result to send to the main page, 4 on it already or never to be sent, 3 still " \
            "open" in log

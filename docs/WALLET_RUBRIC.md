@@ -42,7 +42,7 @@ python3 -m backend.rubric score --all --dry-run  # how many requests the change 
 | To change | Edit | Costs |
 |---|---|---|
 | A question's wording, level criteria or options | its `[[questions]]` block | that question, for every wallet |
-| A level's `label` (what the site shows) | its `[[questions]]` block | nothing |
+| A question's or a level's `label` (what the site shows) | its `[[questions]]` block | nothing (the next daily run rebuilds the pages with it) |
 | Which factors the model reads, or their wording | `[[factors]]` (`send`, `label`, `description`) | every question, for every wallet |
 | The input text | `[input]` | every question, for every wallet |
 | Weights, tiers (conditions, floor, ceiling, span) | `[combine]`, `[[combine.tiers]]` | nothing (cached answers re-combined) |
@@ -55,10 +55,10 @@ python3 -m backend.rubric score --all --dry-run  # how many requests the change 
 - **Weight 0:** shown on the card, not counted (the `profile` choice, the `single_purpose` yes/no).
 - **A counted choice:** give every option a `value` from 0 to 1 and the question a weight.
 - **Typos:** `check` names any key it does not know (`lable`, `[[question]]`).
-- **Colours** are `--c-*` tokens from `web/src/styles/tokens.css`; `check` refuses any other. Notable uses `--c-notable` (a quiet slate), so it reads apart from Unusual's `--c-new` in both themes.
+- **Colours** are `--c-*` tokens from `web/src/styles/tokens.css`; `check` refuses any other. The site draws the five bands in `--c-band-1` to `--c-band-5`, from pale yellow to dark red.
 - **Fact definitions in descriptions:** a factor's `description` may cite `{big_move_points}`, `{reveal_points}`, `{rise_hours}`, `{fresh_trades}`, `{fresh_days}` or `{cluster_hours}`; the model and the card read the number from `wallet_facts.DEFINITIONS`, so the text cannot drift from the computation (`check` names an unknown one). These numbers define the facts: changing one in `wallet_facts.py` means rebuilding the facts, and every whale is asked again.
 - **Question ids** key the cache: rename one only when you mean a new question.
-- **`[about]`** (`heading`, `text`): the paragraph at the foot of the Insider score tab (costs nothing). Its placeholders (`{questions}`, `{band_<id>}`, `{flagged_min}`, `{tier_<id>_band}`, `{tier_<id>_<fact>_max}`, ...; listed above `[about]`) are filled in from the file, so the words follow its bands, tiers and weights. `check` names an unknown one; the page then leaves the paragraph out, and scoring on the backend goes on. The text cites one tier for what all three share; `tests/test_rubric_scoring.py` fails if a tier edit parts them.
+- **`[about]`** (`heading`, `text`): the closed row at the foot of the Insider score tab (costs nothing). It shows `heading`; its column "Where an account starts" takes the two bands named in the sentence of `text` with "cut-off", and the rest of `text` is not shown. Its placeholders (`{questions}`, `{band_<id>}`, `{flagged_min}`, `{tier_<id>_band}`, `{tier_<id>_<fact>_max}`, ...; listed above `[about]`) are filled in from the file, so the words follow its bands, tiers and weights. `check` names an unknown one; the page then leaves the row out, and scoring on the backend goes on. The text cites one tier for what all three share; `tests/test_rubric_scoring.py` fails if a tier edit parts them.
 
 ---
 
@@ -112,7 +112,7 @@ python3 -m backend.rubric compare --all           # against today's yes/no flag
 - **In the background:** a new add or the daily walk goes first; the step gives way at its next checkpoint and resumes from what it saved.
 - **Going live:** deploy the Worker first (it must know the `wallets.score` kind and the `rubric:*` blobs), then the step function, then set `WALLET_SCORES=on`.
 - **Busy model:** the step comes back in 5–10 minutes and asks only the whales still missing. Decisions out for the day (today's quota or `daily_cap`): it comes back when the quota resets (`model_quota`; other adds go on meanwhile) and asks the rest. A refused key: it publishes what it has.
-- **`rubric:<name>`** (D1): the answers, the facts and the page part. Every page `backend.site` builds again keeps the scores.
+- **`rubric:<name>`** (D1): the answers, the facts and the page part. Every page `backend.site` builds again keeps the scores and shows them in the rubric file's words of today.
 - **Backfill:** a `wallets.score` job with input `{"name": "<market>"}` re-scores one market. It reuses the saved facts, so a rubric change costs only the questions it touched. From a laptop: `python3 -m backend.rubric publish --market NAME` puts local scores on the live site.
 
 ---
@@ -135,18 +135,18 @@ Each market page carries the rubric's display part and each trader's result, so 
 
 The scores get their own tab on the market page, named after the rubric ("Insider score", after Timeline and Flagged traders; its count is the whales in flagged bands). The Flagged traders tab and the home page keep today's four cut-off categories, unchanged. The tab shows only when the market's data has a rubric and at least one scored whale; `#/m/<name>/score` on a market without one swaps to `/traders`.
 
-- **Spectrum strip** (full width above the two charts): a 0–100 axis split into the bands; one dot per whale, sized by position, coloured by band. Hover and click link to the other charts.
-- **Constellation:** radius = 110 − score; the guide rings sit at the band cut-offs, labelled as a numeric axis ("Score 0", 20, 40, 60; the outer two only on a chart under 520px) on one bearing kept clear of dots, callouts and "THE MARKET"; dots coloured by band. The two callouts name the top band (at the core) and the lowest band (the outer orbit) and point at the largest visible wallet of that band; a callout whose band shows no wallet is not drawn.
+- **Spectrum strip** (full width above the two charts): one 0–100 axis with a dot per whale, sized by position and coloured by band, over a rail of the bands. Each band's name, count and stake stand under its part of the rail and are the key: point to light a band, click to hide it. Hover and click link to the other charts.
+- **Constellation:** radius = 110 − score; the guide rings sit at the band cut-offs, labelled as a numeric axis ("Score 0", 20, 40, 60; the outer two only on a chart under 520px) on one bearing kept clear of the dots; dots coloured by band.
 - **Capital concentration (treemap):** grouped by band, highest first.
-- **Wallet card:** score `73 / 100` and band; one row per question with a stacked bar of its level probabilities and its most likely level ("Timing · Hours before · 42%"); "Reads as"; the `card` factors.
-- **Stat tiles and lead sentence:** "flagged" = bands with `flagged = true`.
-- **How the Insider score works** (the foot of the tab): the `[about]` paragraph.
+- **Wallet card:** score `73 / 100` and band; one row per question with a stacked bar of its level probabilities and its most likely level ("When they bet · Hours before the news · 42%"); "Reads as"; the `card` factors.
+- **The line over the charts:** "flagged" = bands with `flagged = true`.
+- **How the Insider score works** (the foot of the tab): `[about]`'s heading over three columns: the questions by weight, the bands, and where an account starts.
 
 ---
 
 ## Code
 
-`backend/rubric/`: `spec.py` (load, check, display) · `wallet_facts.py` (factors) · `fact_sources.py` (facts files) · `prompt.py` (input text) · `scorers.py` (both scorers) · `combine.py` (score, band) · `cache.py` (answers, daily ledger) · `pipeline.py` (`score_market`, `page_part`) · `store.py` (the D1 blob, `publish_page`) · `steps.py` (`wallets.score`) · `__main__.py` (CLI). `pipeline/export.py` attaches the page part (`build_traders(df, spectrum)`, `spectrum_summary`). Web, in `web/src/views/traders/`: `ScoreView.tsx` (the tab) · `ScoreConstellation.tsx` · `ScoreTreemap.tsx` · `ScoreCard.tsx` · `SpectrumStrip.tsx` · `spectrum.ts` (bands, layout, colours) · `groups.ts` (bands as chart groups) · `score.css`. The Flagged traders files are main's, untouched.
+`backend/rubric/`: `spec.py` (load, check, display) · `wallet_facts.py` (factors) · `fact_sources.py` (facts files) · `prompt.py` (input text) · `scorers.py` (both scorers) · `combine.py` (score, band) · `cache.py` (answers, daily ledger) · `pipeline.py` (`score_market`, `page_part`) · `store.py` (the D1 blob, `publish_page`) · `steps.py` (`wallets.score`) · `__main__.py` (CLI). `pipeline/export.py` attaches the page part (`build_traders(df, spectrum)`, `spectrum_summary`). Web, in `web/src/views/traders/`: `ScoreView.tsx` (the tab) · `ScoreCard.tsx` · `SpectrumStrip.tsx` · `spectrum.ts` (bands, layout, colours) · `groups.ts` (bands as chart groups) · `score.css`. Both trader tabs share `Charts.tsx`, `Constellation.tsx` and `Treemap.tsx`.
 
 - **Tests:** `python3 tests/test_rubric_scoring.py` (a fake Decisions API on a local port), `python3 tests/test_rubric_step.py` (the step against the fake Worker), `python3 tests/test_rubric_wallet_facts.py`.
 - **Local site data:** `python3 -m backend.rubric pages --to DIR` writes `DIR/api/data/` from the live API with the local scores attached; serve `DIR` and point `VITE_API_URL` at it.

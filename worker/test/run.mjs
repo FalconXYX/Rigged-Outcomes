@@ -4,8 +4,8 @@
 // passed by --var and wake-ups sent to a stand-in for the step function on the next port but one (it records
 // each one, signature and all), Polymarket's Gamma stood in for on the port after it (test/gamma.mjs), and runs
 // test/smoke.mjs, then the job's own Python client against it
-// (test/client.py; SKIP_CLIENT=1 leaves it out). Then it back-dates every saved part two days, every watched
-// story 40 days (one 400), stores a search 3 days old, adds an approved add with no run, and checks the cron's prune and
+// (test/client.py; SKIP_CLIENT=1 leaves it out). Then it back-dates every saved part two days, every saved file 4 days, every watched
+// story 40 days (one 400), stores a search 3 days old and a marker 40 days old, adds an approved add with no run, and checks the cron's prune and
 // watchdog (smoke.mjs --prune); then it restarts the Worker twice: with Turnstile's always-failing test secret,
 // and with production settings (DEV off, strict Turnstile). It stops every process it started. Local only:
 // nothing here talks to a Cloudflare or Vercel account. WRANGLER_TEST_DIR picks where the throwaway state and
@@ -42,6 +42,7 @@ const VARS = {
   ALLOWED_ORIGINS: "http://localhost:5190",
   STEP_URL: `${STEP}/api/step`,
   WAKE_SECRET: "test-wake-secret",
+  WAKE_GATE: "test-wake-gate",
   GAMMA_URL: GAMMA,
 };
 const vars = (extra = {}) => Object.entries({ ...VARS, ...extra }).flatMap(([k, v]) => ["--var", `${k}:${v}`]);
@@ -103,7 +104,7 @@ async function stopWorker(child) {
 }
 
 /**
- * A stand-in for the step function (Vercel's /api/step): records each wake-up (its lane, x-ro-wake header,
+ * A stand-in for the step function (Vercel's /api/step): records each wake-up (its lane, x-ro-wake and x-ro-gate headers,
  * User-Agent and body) and answers 200 at once; GET /__wakes lists them.
  */
 function fakeStep() {
@@ -115,7 +116,7 @@ function fakeStep() {
     req.on("data", (c) => (body += c));
     req.on("end", () => {
       const header = req.headers["x-ro-wake"] ?? "";
-      wakes.push({ path: url.pathname, method: req.method, lane: header.split(",")[2] ?? null, header, agent: req.headers["user-agent"], body, at: Date.now() });
+      wakes.push({ path: url.pathname, method: req.method, lane: header.split(",")[2] ?? null, header, gate: req.headers["x-ro-gate"], agent: req.headers["user-agent"], body, at: Date.now() });
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ lane: header.split(",")[2], jobs: 0 }));
     });
   });
@@ -154,6 +155,8 @@ try {
   if (code === 0) {
     code = await sql(
       "UPDATE job_blob_parts SET created_at = created_at - 2 * 86400; " +
+        "UPDATE job_blobs SET updated_at = updated_at - 4 * 86400; " +
+        "INSERT INTO markers (id, market, t, label, visitor, created_at) VALUES ('00000000-0000-4000-8000-000000000040', 'prune-check', 1770000000, 'Old marker', 'v', unixepoch() - 40 * 86400); " +
         "UPDATE watches SET created_at = created_at - (CASE WHEN story IN ('prune watch year', 'link:prune-open-m') THEN 400 ELSE 40 END) * 86400; " +
         "INSERT INTO news_cache (key, day, fetched_at, body) VALUES ('smoke q old|7d', '2026-11-01', 0, '[]'); " +
         "INSERT INTO requests (condition_id, slug, question, url, winner, closed, day, status, requested_at, decided_at) VALUES " +

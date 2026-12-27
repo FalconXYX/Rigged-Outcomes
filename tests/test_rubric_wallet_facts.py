@@ -95,6 +95,34 @@ def test_market_facts():
     assert [w["flags"]["category"] for w in doc["whales"]] == ["critical", "normal"]
 
 
+def test_facts_worked_out_by_hand():
+    crowd = "0x" + "9" * 40
+    fills = [(crowd, "BUY", "No", 0.7, 100, 70, 0),             # Yes at 0.3
+             (OLD, "BUY", "Yes", 0.25, 4_000, 1_000, 10),
+             (crowd, "BUY", "Yes", 0.97, 100, 97, 20),           # touches the reveal's level, and falls back
+             (crowd, "BUY", "No", 0.6, 100, 60, 30),
+             (OLD, "SELL", "Yes", 0.5, 1_000, 500, 35),
+             (crowd, "BUY", "Yes", 0.98, 100, 98, 40),           # the reveal
+             (OLD, "SELL", "Yes", 0.98, 1_000, 980, 45)]
+    m = market()
+    m.fills = pd.DataFrame([(*f[:-1], T0 + f[-1] * H) for f in fills], columns=m.fills.columns)
+    at = pd.Timestamp(T0 + 10 * H, unit="s", tz="UTC").isoformat()
+    row = {"user_id": OLD, "outcome": "Yes", "side": "BUY", "avg_odds": 0.25, "contracts": 4_000, "dollar_amount": 1_000,
+           "first_trade": at, "last_trade": at, "num_trades": 1}
+    m.clean = pd.DataFrame([row, dict(row, user_id=crowd, dollar_amount=3_000)])
+    m.whales = [dict(m.whales[1], first_trade=at, first_buy_ts=T0 + 10 * H)]
+    trades = [(OTHER, 9, 3_000), (OTHER, 11, 50_000), (CID, 10, 1_000)]        # a later trade and this market's own don't count
+    feed = [{"condition_id": c, "timestamp": T0 + h * H, "usdc_size": usd, "transaction_hash": f"h{h}"} for c, h, usd in trades]
+    src = wf.Polymarket(None, rate=0, getter=lambda url, params: {"data": feed if url.endswith("/activity") else
+                                                                  [] if url.endswith("/positions") else {},
+                                                                  "pagination": {"has_more": False}})
+    got = wf.market_facts(m, src)["whales"][0]["facts"]
+    want = {"hours_before_reveal": 30, "entry_price": 0.25, "payout_multiple": 4, "market_prob_at_entry": 0.3,
+            "position_usd": 1_000, "share_of_volume_pct": 25, "profit_usd": 3_000, "sold_before_close_pct": 50,
+            "sold_before_reveal_pct": 25, "prior_trades": 1, "prior_volume_usd": 3_000, "concentration_pct": 25}
+    assert {k: got[k] for k in want} == want, got
+
+
 def test_a_broken_history_feed_raises():
     # has_more with no cursor, a repeated cursor, no pagination block: never read as a complete history
     for pg in ({"has_more": True}, {"has_more": True, "next_cursor": "c1"}, None):
@@ -111,5 +139,6 @@ def test_a_broken_history_feed_raises():
 
 if __name__ == "__main__":
     test_market_facts()
+    test_facts_worked_out_by_hand()
     test_a_broken_history_feed_raises()
     print("ok")

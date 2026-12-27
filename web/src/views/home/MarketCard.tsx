@@ -1,10 +1,10 @@
-import { useEffect, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { useMemo, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { SkeletonBox } from "@primer/react";
 import { BriefcaseIcon, CpuIcon, DeviceCameraVideoIcon, GlobeIcon, LawIcon, type Icon } from "@primer/octicons-react";
 import * as d3 from "d3";
 import type { MarketIndexEntry, Topic } from "../../types";
-import { ResolvedChip, moved } from "../../components/ui";
-import { RingMark, WhoIcon, type Who } from "../../components/who";
+import { ResolvedChip, moved, useScrollDrop } from "../../components/ui";
+import { BetMark, RingMark, WhoIcon, type Who } from "../../components/who";
 import { fmtInt, fmtOdds, fmtPct, fmtSpan, fmtUSDCompact, smartQuotes } from "../../lib/format";
 import { href } from "../../lib/router";
 import { FlagMix } from "./FlagMix";
@@ -48,10 +48,8 @@ function answer(m: MarketIndexEntry, s: Series): string | null {
 /** The mark before an answer: the biggest bet's own, in its dot's colour, or the key's. */
 function AnswerMark({ m, s }: { m: MarketIndexEntry; s: Series }) {
   switch (s) {
-    case "whale": {
-      const flag = biggest(m)?.flag;
-      return <WhoIcon who={flag ? "spy" : "whale"} color={flag === 1 ? "var(--look-flag)" : undefined} />;
-    }
+    case "whale":
+      return <BetMark flags={biggest(m)?.flag ?? 0} />;
     case "odds":
       return (
         <svg width="14" height="12" viewBox="0 0 14 12" aria-hidden>
@@ -117,13 +115,8 @@ export function MarketCard({
   const TopicIcon = topic && TOPIC_ICON[topic.id];
   const words = spot && answer(m, spot);
 
-  // the page moving under a still pointer is no reading
-  useEffect(() => {
-    if (!pointer) return;
-    const drop = () => setPointer(null);
-    window.addEventListener("scroll", drop, { passive: true, once: true });
-    return () => window.removeEventListener("scroll", drop);
-  }, [pointer]);
+  const label = useMemo(() => describe(m), [m]);
+  useScrollDrop(() => setPointer(null));
 
   const onPointerMove = (e: PointerEvent<HTMLElement>) => {
     if (e.pointerType === "touch" || !moved(e)) return;
@@ -163,7 +156,7 @@ export function MarketCard({
             {title}
           </a>
         </h3>
-        <MiniChart m={m} label={describe(m)} pointer={pointer} hidden={hidden} />
+        <MiniChart m={m} label={label} pointer={pointer} hidden={hidden} />
         <FlagMix mix={m.preview.flagMix} />
         <dl className="mc-figs">
           <Figure label="Volume" value={fmtUSDCompact(m.totalVolume)} />

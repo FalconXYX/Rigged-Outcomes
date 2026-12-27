@@ -178,7 +178,7 @@ def build_timeline(prep):
     m, df = prep.m, prep.df
     market_title, highlighted = prep.market_title, prep.highlighted
 
-    # Odds line: "No" trades flipped so everything is event probability
+    # Odds line, as one side's probability: Yes's in a Yes/No market, else the winner's; the other bets are flipped
     odds_t, odds_pct = [], []
     if "avg_odds" in df.columns:
         p = pd.to_numeric(df["avg_odds"], errors="coerce")
@@ -187,8 +187,8 @@ def build_timeline(prep):
         p = p.clip(lower=0.0, upper=1.0)
         if "outcome" in df.columns:
             out = df["outcome"].astype(str).str.strip().str.lower()
-            is_no = out.eq("no") | out.str.startswith("no ")
-            p = pd.Series(np.where(is_no, 1.0 - p, p), index=df.index)
+            side = "yes" if out.isin(["yes", "no"]).all() else str(m.get("correct_outcome")).strip().lower()
+            p = pd.Series(np.where(out.eq(side), p, 1.0 - p), index=df.index)
         tmp = pd.DataFrame({
             "odds_time": df["first_trade"].dt.floor("min"),
             "odds_pct": p * 100.0,
@@ -207,8 +207,8 @@ def build_timeline(prep):
     df_winners, winner_profit = prep.df_winners, prep.winner_profit
     total_market_winnings = prep.total_market_winnings
 
-    crowd["hour"] = crowd["first_trade"].dt.floor("h")
-    hourly = crowd.groupby("hour")["dollar_amount"].sum().reset_index(name="vol")
+    # every hour from the crowd's first to its last, the silent ones at 0: they count in the average
+    hourly = crowd.resample("h", on="first_trade")["dollar_amount"].sum().rename_axis("hour").reset_index(name="vol")
     hourly["avg"] = hourly["vol"].rolling(6, min_periods=1, center=True).mean()
 
     events = []
@@ -283,7 +283,6 @@ def build_timeline(prep):
 # ── Traders (VisualizeInsiders.py) ───────────────────────────────────────────
 
 CATEGORY_KEYS = ["normal", "newAccount", "concentration", "critical"]
-CATEGORY_RANK = {k: i for i, k in enumerate(CATEGORY_KEYS)}
 
 
 def categorize(row):

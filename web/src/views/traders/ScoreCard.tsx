@@ -29,14 +29,14 @@ export function WalletTipBody({
 }: {
   trader: Trader;
   group: Group;
-  /** The page's rubric: the tooltip reads the trader's answers. */
-  rubric: RubricDisplay;
+  /** The Insider score tab's rubric: the tooltip then reads the trader's answers. */
+  rubric?: RubricDisplay;
   footer?: ReactNode;
   extra?: ReactNode;
   /** Other whale positions held by the same wallet in this market. */
   siblings?: number;
 }) {
-  const s = trader.spectrum;
+  const s = rubric && trader.spectrum;
   return (
     <>
       <div className="tip-title tr-tip-title">
@@ -53,7 +53,7 @@ export function WalletTipBody({
       ) : (
         <>
           <TipRow value={fmtInt(trader.priorBets)} label="Prior bets" />
-          <TipRow value={fmtPct(trader.concentration)} label="Portfolio concentration" />
+          <TipRow value={fmtPct(trader.concentration)} label="Bet vs. earlier trades" />
           <TipRow value={trader.riskScore.toFixed(1)} label="Risk score / 100" />
         </>
       )}
@@ -111,8 +111,8 @@ export function PinCard({
 }: {
   trader: Trader;
   group: Group;
-  /** The page's rubric: the card shows the score, every answer and the card factors. */
-  rubric: RubricDisplay;
+  /** The Insider score tab's rubric: the card then shows the score, every answer and the card factors. */
+  rubric?: RubricDisplay;
   totalVolume: number;
   /** Mark position in container px (floating mode). */
   anchor?: { x: number; y: number };
@@ -123,7 +123,7 @@ export function PinCard({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 280, h: 240 });
-  const s = trader.spectrum;
+  const s = rubric && trader.spectrum;
   useExitCopy(ref);
 
   useLayoutEffect(() => {
@@ -193,7 +193,7 @@ export function PinCard({
           <Figure label="Position" value={fmtUSD(trader.position)} />
           <Figure label="Share of whale stake" value={pctLabel(share)} />
           <Figure label="Prior bets" value={fmtInt(trader.priorBets)} />
-          <Figure label="Portfolio concentration" value={fmtPct(trader.concentration)} />
+          <Figure label="Bet vs. earlier trades" value={fmtPct(trader.concentration)} />
           <Figure
             label="Risk score"
             value={

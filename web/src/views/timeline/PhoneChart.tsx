@@ -1,20 +1,19 @@
 import { useId, useMemo, useRef, useState, type PointerEvent } from "react";
 import * as d3 from "d3";
 import { IconButton } from "@primer/react";
-import { fmtDay, fmtOdds, fmtT, fmtUSD, shortAddr, toDate } from "../../lib/format";
+import { fmtDay, fmtMoment, fmtOdds, fmtT, fmtUSD, shortAddr, toDate } from "../../lib/format";
 import { announce } from "../../lib/announce";
 import { useSize } from "../../lib/useSize";
-import { moved } from "../../components/ui";
-import { WhoIcon, crowdDots } from "../../components/who";
+import { moved, useScrollDrop } from "../../components/ui";
+import { CROWD_PITCH_SMALL, WhoIcon, byLayer, crowdDots } from "../../components/who";
 import { useFontVersion } from "../traders/paint";
-import { usePinch, useScrollDrop, useSettled, useTweened } from "./hooks";
+import { usePinch, useSettled, useTweened } from "./hooks";
 import { keysHelp, useChartKeys } from "./keys";
 import { LineMark, PauseGlyph, PlayGlyph } from "./marks";
 import {
   HOUR,
   chartFont,
   dotAt,
-  inDrawOrder,
   nearestIndex,
   sameDomain,
   tabularWidth,
@@ -42,8 +41,6 @@ const REACH = 24;
 /** As on TimelineChart: how far a highlighted user's ink ring, and the ring on the pinned bet, stand outside the dot. */
 const INK_RING = 2.5;
 const ringOf = (d: Dot) => d.r + (d.hi ? 5 : 3);
-/** px between two of the crowd's dots, as on a phone's cards. */
-const CROWD_PITCH = 4;
 
 const DAY = 24 * HOUR;
 const RANGES: [string, number][] = [
@@ -54,7 +51,6 @@ const RANGES: [string, number][] = [
   ["1M", 30 * DAY],
 ];
 
-const fmtDayTime = d3.utcFormat("%b %-d, %H:%M");
 /** $900/hr, $68K/hr, $1.5M/hr: what the value row has room for. The unit is picked as the number will round. */
 const perHour = (v: number) => {
   if (v >= 999.5e3) return `$${(v / 1e6).toFixed(1)}M/hr`;
@@ -91,15 +87,19 @@ export function PhoneChart({
   const x = useMemo(() => (t: number) => ((t - d0) / (d1 - d0)) * PW, [d0, d1, PW]);
 
   /* ── marks ────────────────────────────────────────────────────────── */
-  /** The odds: one real sample every 2 px, the last one in each. */
+  /** The odds: one real sample every 2 px, the last one in each, which holds until the next trade. No `end` without odds. */
   const line = useMemo(() => {
     const { t, pct } = tl.odds;
     const pts: [number, number][] = [];
-    const n = t.length ? Math.ceil(PW / 2) : -1;
+    const n = t.length > 1 ? Math.ceil(PW / 2) : -1;
+    let drawn = -1;
     for (let k = 0; k <= n; k++) {
       const i = lastAt(t, d0 + ((d1 - d0) * k) / n);
       const px = Math.max(0, x(t[i]));
-      if (!pts.length || px > pts[pts.length - 1][0]) pts.push([px, oy(pct[i])]);
+      const to = px > drawn ? px : (PW * k) / n;
+      if (to <= drawn) continue; // the market's first trade is still ahead
+      pts.push([to, oy(pct[i])]);
+      drawn = to;
     }
     return { d: d3.line()(pts) ?? "", end: pts[pts.length - 1] ?? null };
   }, [tl, x, d0, d1, PW]);
@@ -116,7 +116,7 @@ export function PhoneChart({
   const dots = useMemo(() => {
     if (view === "crowd") return [];
     const all = tl.whales.map((w, i): Dot => ({ i, x: x(w.t), y: wy(w.display), r: 2 + 7 * Math.sqrt(w.display / maxDisplay), hi: !!w.label }));
-    return inDrawOrder(all.filter((d) => (d.hi ? vis.highlighted : vis.whales) && d.x > -d.r && d.x < PW + d.r), flags);
+    return all.filter((d) => (d.hi ? vis.highlighted : vis.whales) && d.x > -d.r && d.x < PW + d.r).sort(byLayer((d) => flags[d.i]));
   }, [tl, view, vis.highlighted, vis.whales, x, wy, PW, maxDisplay, flags]);
 
   const crowd = useMemo(() => {
@@ -135,19 +135,26 @@ export function PhoneChart({
     const pts = steps.map(([px, v]): [number, number] => [px, height(v)]);
     const at = d3.scaleLinear(pts.map((p) => p[0]), pts.map((p) => p[1])).clamp(true);
     return {
-      dots: crowdDots(at, PW, PLOT_H, CROWD_PITCH),
+      dots: crowdDots(at, PW, PLOT_H, CROWD_PITCH_SMALL),
       edge: d3.line().curve(d3.curveMonotoneX)(pts.map(([px, h]) => [px, PLOT_H - h])) ?? "",
     };
   }, [tl, view, vis.crowd, x, d0, d1, PW]);
 
-  /** The bets' own scale: the laptop's lowest and highest dollar, at their heights. */
+  /** The bets' own scale: the laptop's lowest and highest dollar, at their heights or just off them, where they hide no bet. */
   const dollars = useMemo(() => {
+    void fontsReady;
     const ticks = usdTicks(fit[0], fit[1], 6);
     if (view === "crowd" || !dots.length || ticks.length < 2) return [];
     const text = usdTickFormat(ticks);
-    // the lowest under its height, clear of the bets on it, but not down in the dates
-    return [ticks[0], ticks[ticks.length - 1]].map((v, i) => ({ text: text(v), y: i ? wy(v) : Math.min(wy(v) + 8, PLOT_H - 6) }));
-  }, [view, dots.length, fit, wy]);
+    return [ticks[0], ticks[ticks.length - 1]].map((v, i) => {
+      // the lowest under its height, clear of the bets on it, but not down in the dates
+      const at = i ? wy(v) : Math.min(wy(v) + 8, PLOT_H - 6);
+      const w = tabularWidth(text(v), chartFont(600)) + 2;
+      const hides = (y: number) => d3.sum(dots, (d) => Math.max(0, d.r - Math.hypot(Math.max(0, d.x - w, -d.x), Math.max(0, Math.abs(d.y - y) - 6.5))));
+      const off = [at - 8, at + 8, at - 16, at + 16].filter((y) => y >= 6 && y <= PLOT_H - 6);
+      return { text: text(v), y: d3.least([at, ...off], hides)! };
+    });
+  }, [view, dots, fit, wy, fontsReady]);
 
   /** The events in view; a name that would touch the one before it is left to its line. */
   const events = useMemo(() => {
@@ -167,7 +174,7 @@ export function PhoneChart({
   /** First, middle and last date; without the middle one where the three would touch. */
   const dates = useMemo(() => {
     void fontsReady;
-    const text = (t: number) => (d1 - d0 < 2 * DAY ? fmtDayTime : fmtDay)(toDate(t));
+    const text = (t: number) => (d1 - d0 < 2 * DAY ? fmtMoment(t) : fmtDay(toDate(t)));
     const [first, mid, last] = [text(d0), text((d0 + d1) / 2), text(d1)];
     const wide = (s: string) => tabularWidth(s, chartFont(500));
     const room = PW / 2 - wide(mid) / 2 - Math.max(wide(first), wide(last));
@@ -337,19 +344,21 @@ export function PhoneChart({
 
   const pinnedWhale = pinned != null ? tl.whales[pinned] : null;
   const pinnedDot = dots.find((d) => d.i === pinned) ?? null;
-  const stamp = read === null ? "" : fmtT(read).replace(" · ", ", ");
+  const stamp = read === null ? "" : `${fmtMoment(read)} ET`;
   const half = tabularWidth(stamp, chartFont(600)) / 2;
   const label = view === "whales" ? "Whale bets and odds over time." : view === "crowd" ? "Crowd volume and odds over time." : "Crowd volume, whale bets and odds over time.";
 
   return (
     <>
       <div className={`tl-value${view === "whales" ? "" : " two"}${reads ? " reads" : ""}`}>
-        <span>
-          <b ref={oddsText} className="tabular" />
-          <i>
-            <LineMark color="var(--c-odds)" /> <span>odds</span>
-          </i>
-        </span>
+        {line.end && (
+          <span>
+            <b ref={oddsText} className="tabular" />
+            <i>
+              <LineMark color="var(--c-odds)" /> <span>odds</span>
+            </i>
+          </span>
+        )}
         {view !== "whales" && (
           <span className="tl-value-crowd">
             <b ref={crowdText} className="tabular" />

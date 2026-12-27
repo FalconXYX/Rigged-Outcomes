@@ -86,13 +86,17 @@ def score_market(rubric, facts_doc, cache, scorer=None, dry_run=False, on_answer
     def missing(row):
         return [q for q in questions if cached(row, q) is None]
 
+    def refusal(row):                            # not a question's key: keep_only drops the note at the step's end
+        return f"{row['item']}|refused|{row['ihash']}"
+
     todo = [r for r in rows if missing(r)]
     stats["cached"] = len(rows) - len(todo)
+    refused = {r["item"] for r in todo if refusal(r) in cache.doc["answers"]}       # by an earlier call of this step
+    todo = [r for r in todo if r["item"] not in refused]
     if only is not None:                         # ask only these wallets; the rest keep what is cached
         only = {str(x).lower() for x in only}
         kept = [r for r in todo if r["whale"]["user_id"].lower() in only or r["whale"]["wallet"].lower() in only]
         stats["skipped"], todo = len(todo) - len(kept), kept
-    refused = set()
     i = 0
     while i < len(todo) and not dry_run:
         if max_requests is not None and stats["requests"] >= max_requests:
@@ -125,6 +129,8 @@ def score_market(rubric, facts_doc, cache, scorer=None, dry_run=False, on_answer
             if log:
                 log(f"refused: {e}")
             refused.update(r["item"] for r in batch)
+            if on_answers:
+                on_answers({refusal(r): True for r in batch})
             stats["requests"] += 1
             i += len(batch)
             continue

@@ -74,7 +74,6 @@ export function travel(stage: HTMLElement, change: () => void) {
   ghost.classList.add("market-ghost");
   ghost.inert = true;
   ghost.querySelectorAll("[id]").forEach((el) => !el.closest("defs") && el.removeAttribute("id"));
-  if (from.size) ghost.querySelectorAll("svg[data-travel] :is([data-w], .look-halo, .look-ring)").forEach((c) => c.remove());
   const strength = Number(getComputedStyle(old).opacity); // under 1 when it was itself still fading in
 
   arriving = from.size > 0;
@@ -87,7 +86,8 @@ export function travel(stage: HTMLElement, change: () => void) {
   ghost.animate({ opacity: [strength, 0] }, { duration: fade, easing: easing("--motion-easing-exit"), fill: "forwards" }).finished.then(gone, gone);
   view.animate({ opacity: [0, 1] }, { duration: fade, delay: fade, fill: "backwards", easing: easing("--motion-easing-enter") });
   const to = from.size ? read(view, box, false) : from;
-  if (!to.size) return;
+  if (!to.size) return; // none there to travel to (Crowd volume, no trader analysis): they fade with their tab
+  ghost.querySelectorAll("svg[data-travel] :is([data-w], .look-halo, .look-ring)").forEach((c) => c.remove());
 
   const canvas = document.createElement("canvas");
   canvas.className = "market-travel";

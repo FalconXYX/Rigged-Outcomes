@@ -62,7 +62,7 @@ export function parseRoute(path: string): Route {
 // Forward over a pushed entry arrive as popstate.
 const ROUTE_EVENT = "rigged:routechange";
 
-/** What a route shows (page, market, view), without its query: a change of it cross-fades. */
+/** What a route shows (page, market, view), without its query: a change of it cross-fades, or between a market's tabs goes through `changeTab`. */
 function pathKey(path: string) {
   const r = parseRoute(path);
   return r.page === "market" ? `m/${r.name}/${r.view}` : r.page === "notfound" ? `404${path.split("?")[0]}` : r.page;

@@ -70,7 +70,10 @@ function preloadRoutes() {
  * ViewBoundary's error note instead of looping.
  */
 function reloadOnStaleChunk() {
+  const again = () => window.location.reload();
   const onError = (e: Event) => {
+    // offline, a reload would lose the page: it waits for the connection (Vite never asks twice for a stylesheet that failed)
+    if (!navigator.onLine) return window.addEventListener("online", again, { once: true });
     const key = "ro-chunk-reload";
     try {
       if (sessionStorage.getItem(key) === window.location.href) return;
@@ -188,7 +191,7 @@ export default function App() {
   useEffect(reloadOnStaleChunk, []);
 
   // Scroll to top when the page or market changes (not when switching views
-  // within a market); coming back home restores where the visitor left off.
+  // within a market); coming back home or to the Watchlist restores where the visitor left off.
   const scrollKey =
     route.page === "market"
       ? `m/${route.name}`
@@ -197,16 +200,21 @@ export default function App() {
         : route.page;
   const routeKey = route.page === "market" ? `${scrollKey}/${route.view}` : scrollKey;
   const prev = useRef({ scroll: scrollKey, route: routeKey });
-  const homeY = useRef(0);
+  /** How far down the Watchlist and each of home's topics were left, and the topic home showed last. */
+  const left = useRef({ y: new Map<string, number>(), topic: "" });
+  const topic = route.page === "home" ? (route.query.topic ?? "") : null;
+  const list = topic === null ? (route.page === "watchlist" ? "watchlist" : null) : `home/${topic}`;
 
   useEffect(() => {
-    if (page !== "home") return;
+    if (list === null) return;
+    if (topic !== null) left.current.topic = topic;
     const onScroll = () => {
-      homeY.current = window.scrollY;
+      left.current.y.set(list, window.scrollY);
     };
+    onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
-  }, [page]);
+  }, [list, topic]);
 
   useLayoutEffect(() => {
     const from = prev.current;
@@ -222,7 +230,11 @@ export default function App() {
       return;
     }
 
-    window.scrollTo({ top: scrollKey === "home" ? homeY.current : 0, behavior: "instant" });
+    const { y, topic: lastTopic } = left.current;
+    // "All markets" out of a topic: that list's depth means nothing in All, which opens at its tabs.
+    const atTabs = topic === "" && lastTopic !== "" && (y.get(`home/${lastTopic}`) ?? 0) > 0;
+    if (atTabs) document.getElementById("markets")?.scrollIntoView({ block: "start", behavior: "instant" });
+    else window.scrollTo({ top: (list && y.get(list)) || 0, behavior: "instant" });
     // The link that was activated (a card, "All markets") is gone, so focus
     // fell to <body>. Move it to the new page's heading so keyboard and
     // screen-reader users land on, and hear, the new page. A control that stays
@@ -230,7 +242,7 @@ export default function App() {
     // while the page under them changes.
     if (kept && !active.closest(".site-header")) return;
     // Back home from a market: the card the visitor left from, where the restored scroll shows it.
-    if (scrollKey === "home" && from.scroll.startsWith("m/")) {
+    if (scrollKey === "home" && !atTabs && from.scroll.startsWith("m/")) {
       const card = document.querySelector<HTMLElement>(`#mc-${CSS.escape(from.scroll.slice(2))}-title a`);
       if (card) {
         card.focus({ preventScroll: true });
@@ -243,7 +255,7 @@ export default function App() {
       if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
       target.focus({ preventScroll: true });
     };
-    const h1 = main.querySelector<HTMLElement>("h1");
+    const h1 = main.querySelector<HTMLElement>(atTabs ? "#markets-title" : "h1");
     if (h1) {
       focusOn(h1);
       return;

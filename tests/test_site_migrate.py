@@ -72,7 +72,7 @@ def put_old(c, entry, index, page, data, cid, added_at, code=None):
     """A market as code from before the check saved it: put_market's page, record and index entry with no look at
     the card against the page, and a record whose meta carries no fingerprint (code: the one it carries)."""
     name = entry["name"]
-    v = blobs.put(c, site.page_blob(name), site.page_bytes(page), {"name": name, "condition_id": cid, "at": NOW})["version"]
+    v = blobs.put(c, site.page_blob(name), export.page_bytes(page), {"name": name, "condition_id": cid, "at": NOW})["version"]
     meta = dict({"entry": entry, "condition_id": cid, "added_at": added_at, "by": "vercel", "v": v},
                 **({"fingerprint": code} if code else {}))
     blobs.put_json(c, site.record_blob(name), {"entry": entry, "index": index, "data": data}, meta)

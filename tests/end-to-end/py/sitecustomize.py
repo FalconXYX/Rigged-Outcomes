@@ -35,16 +35,13 @@ reach:
                answer    answers made from the facts in the request's input (a fresh wallet that bought hours
                          before the reveal at long odds scores high, a veteran low), the same for the same request,
                          each after DECIDE_S, in the shape the API answers (scorers.parse_decisions)
-               quota     429 "per day": the scorer is out for the day (the fallback then gets the 429 above)
+               quota     429 "per day": the scorer is out for the day
                busy      503 "overloaded" (the step comes back later)
-               fallback  429 "per day", and the rubric's fallback request (scorers.InteractionsScorer: "=== wallet
-                         w1 ===" sections) answered from each wallet's facts the same way, after FALLBACK_S
              and further words switch on
                polymarket  data-api and gamma-api.polymarket.com answer 503 (Polymarket down)
                refuse      the first input asked while it is on is refused with a plain 400, every time
-             With a mode, its calls are logged as kind "decisions" (with the mode and the input's sha1) and the
-             answered fallback requests as "model" with "rubric": true; without one (no file, or no mode in it)
-             a Decisions call is answered and logged as any model request above ("model"). Only the step
+             With a mode, its calls are logged as kind "decisions" (with the mode and the input's sha1); without one
+             (no file, or no mode in it) a Decisions call is answered and logged as any model request above ("model"). Only the step
              function gets the file; its Polymarket requests (503s included) are each one line in
              $E2E_LOG_DIR/polymarket.jsonl.
   production parthjain.ca, any *.workers.dev Worker and api.github.com are refused as a connection error, so a
@@ -58,7 +55,6 @@ import sys
 import time
 
 DECIDE_S = 1.0                       # how long the stand-in takes to answer a Decisions request
-FALLBACK_S = 2.0                     # and a fallback request (8 wallets)
 FREE_S = 1.0                         # and a free model (the models file), each request
 
 if os.environ.get("E2E_STUB") == "1":
@@ -269,7 +265,7 @@ if os.environ.get("E2E_STUB") == "1":
 
         # ── the Decisions API stand-in ──
 
-        MODES = ("answer", "quota", "busy", "fallback")
+        MODES = ("answer", "quota", "busy")
         FLAGS = ("polymarket", "refuse")
         _POLYMARKET = ("data-api.polymarket.com", "gamma-api.polymarket.com")
         # the rubric's factor labels as today's file has them (the rubric itself is read when it loads)
@@ -282,7 +278,6 @@ if os.environ.get("E2E_STUB") == "1":
         _labels = []
         _FACT = re.compile(r"^\s*-\s+(.+?):\s+(.+?)\.(?:\s|$)")
         _NUMBER = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
-        _WALLET = re.compile(r"=== wallet (\S+) ===\n(.*?)(?=\n\n=== wallet |\Z)", re.S)
 
         def _mode():
             """(mode or None, {flags}) from the mode file."""
@@ -430,7 +425,7 @@ if os.environ.get("E2E_STUB") == "1":
                 _note("decisions", request, 503, mode=mode, input=digest, market=first)
                 return _answer(request, 503, {"error": {"code": 503, "status": "UNAVAILABLE",
                                                         "message": "The model is overloaded. Please try again later."}})
-            if mode in ("quota", "fallback"):
+            if mode == "quota":
                 _note("decisions", request, 429, mode=mode, input=digest, market=first)
                 return _answer(request, 429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED",
                                                         "message": "You exceeded your current quota: "
@@ -445,40 +440,6 @@ if os.environ.get("E2E_STUB") == "1":
                   overall=(answer["answers"].get("overall") or {}).get("score"))
             return _answer(request, 200, answer)
 
-        def _fallback(request):
-            """The rubric's fallback request (scorers.InteractionsScorer's prompt and schema) answered, or None
-            for any other model request."""
-            try:
-                body = json.loads(request.body or b"{}")
-            except ValueError:
-                return None
-            prompt = str(body.get("input") or "")
-            if not prompt.startswith("Rate each wallet") or "=== wallet " not in prompt:
-                return None
-            items = ((((body.get("response_format") or {}).get("properties") or {}).get("wallets") or {})
-                     .get("items") or {}).get("properties") or {}
-            keys = {q: list((v.get("properties") or {})) for q, v in items.items() if q != "id"}
-            wallets = []
-            for alias, text in _WALLET.findall(prompt):
-                levels, single, profile = _levels(_facts(text))
-                row = {"id": alias}
-                for qid, ks in keys.items():
-                    if ks and all(re.fullmatch(r"l\d+", k) for k in ks):
-                        top = round(levels.get(qid, levels["overall"]) * (len(ks) - 1) / 4)
-                        row[qid] = {k: round(x, 4) for k, x in zip(ks, _peaked(len(ks), top))}
-                    elif sorted(ks) == ["no", "yes"]:
-                        p = single if qid == "single_purpose" else 0.5
-                        row[qid] = {"yes": p, "no": round(1 - p, 4)}
-                    elif ks:
-                        best = profile if profile in ks else ks[0]
-                        rest = 0.4 / max(1, len(ks) - 1)
-                        row[qid] = {k: (0.6 if k == best else rest) if len(ks) > 1 else 1.0 for k in ks}
-                wallets.append(row)
-            time.sleep(FALLBACK_S)
-            _note("model", request, 200, rubric=True, wallets=len(wallets), **_fields(request))
-            return _answer(request, 200, {"status": "completed", "model": body.get("model"), "steps": [
-                {"type": "model_output", "content": [{"type": "text", "text": json.dumps({"wallets": wallets})}]}]})
-
         def send(self, request, *args, **kwargs):
             host = (urlparse(request.url).hostname or "").lower()
             if host == "generativelanguage.googleapis.com":
@@ -490,10 +451,6 @@ if os.environ.get("E2E_STUB") == "1":
                 mode, flags = _mode()
                 if request.method == "POST" and path.endswith("/decisions") and mode:
                     return _decisions(request, mode, flags)
-                if request.method == "POST" and mode == "fallback":
-                    got = _fallback(request)
-                    if got is not None:
-                        return got
                 if request.method == "POST":
                     got = _by_model(request, kwargs)
                     if got is not None:

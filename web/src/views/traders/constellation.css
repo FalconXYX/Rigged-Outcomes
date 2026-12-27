@@ -75,10 +75,12 @@
   pointer-events: none;
 }
 
+.dots-layer,
 .dot-cat > g {
   transition: opacity var(--ro-duration-hover) var(--motion-easing-hover);
 }
 
+.dots-layer.dim,
 .dot-cat > g.dim {
   opacity: var(--ro-dim-series);
 }

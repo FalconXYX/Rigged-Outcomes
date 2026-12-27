@@ -15,7 +15,7 @@ const LIVE = API_BASE ? `${API_BASE}/api/data/` : "";
 const LIVE_MS = 8000;
 
 /** The Worker has no such file yet (404): nothing published, as opposed to no answer. */
-class Missing extends Error {}
+export class Missing extends Error {}
 
 /**
  * One fetch of a data file. "no-cache" revalidates with the file's ETag, so an unchanged file is a cheap 304
@@ -46,6 +46,8 @@ async function liveFetch(url: string, cache: RequestCache, signal?: AbortSignal)
 /* ── The last good copies (localStorage; storage that is off or full keeps this tab's) ── */
 
 type Key = "index" | "closed" | "open";
+/** files whose last ask went unanswered: asked for again after FAST_MS */
+const missed = new Set<Key>();
 const KEPT: Record<Key, string> = { index: "ro-live-index", closed: "ro-list-closed", open: "ro-list-open" };
 
 /**
@@ -58,12 +60,14 @@ async function liveText(key: Key, ok: (d: unknown) => boolean, cache: RequestCac
     const text = await liveFetch(`${LIVE}${key}.json`, cache, signal);
     if (!ok(JSON.parse(text))) throw new Error(`not the ${key} file`);
     writeKey(KEPT[key], text);
+    missed.delete(key);
     return text;
   } catch (e) {
     if (e instanceof Missing) {
       writeKey(KEPT[key], null);
       return null;
     }
+    missed.add(key);
     const copy = readKey(KEPT[key]);
     if (copy === null && key === "index") throw e;
     return copy;
@@ -143,6 +147,7 @@ function first<T>(key: Key): Promise<T> {
   if (!p) {
     p = READ[key](modeFor(key)).then(({ sig, data }) => {
       sigs.set(key, sig);
+      newerOf(key).value ??= { data }; // a view opened again has it in its first render, so its page is tall enough to scroll back
       return data as T;
     });
     p.catch(() => cache.delete(key));
@@ -267,7 +272,7 @@ const tick = (every: number) => {
   if (document.hidden) return;
   const fast = Date.now() < quickUntil ? QUICK_MS : FAST_MS;
   for (const key of watched()) {
-    const wait = key === "index" && Date.now() < freshUntil ? Math.min(every, fast - 1000) : every;
+    const wait = missed.has(key) ? FAST_MS - 1000 : key === "index" && Date.now() < freshUntil ? Math.min(every, fast - 1000) : every;
     if (Date.now() - newerOf(key).at >= wait) void refresh(key);
   }
 };

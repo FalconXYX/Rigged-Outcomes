@@ -499,16 +499,17 @@ def name_key(word, kind=None):
 
 
 def story_keys(p, conn=None, extra=()):
-    """The keys that mark a pick's story, for one card a story in a list: its Polymarket event (the event slug in
-    its url), the names in its question and its event's title (proper_nouns; a country's, HUB_NAMES, with the
-    pick's kind: name_key), the "Open now" card its market was on (its story key), and extra (market_keys: the
-    open list's story and decider keys of its events)."""
+    """The keys that mark a pick's story, for one card a story in a list: its Polymarket event (the event slug in its
+    url), the names in its question, its event's title and its sentence about what happened (proper_nouns; a
+    country's, HUB_NAMES, with the pick's kind: name_key), the "Open now" card its market was on (its story key), and
+    extra (market_keys: the open list's story and decider keys of its events)."""
     keys = set(extra or ())
     url = str(p.get("url") or "")
     ev = url.rstrip("/").rsplit("/", 1)[-1] if "/event/" in url else ""
     if ev:
         keys.add(f"event:{ev}")
-    for w in proper_nouns(p.get("question")) | proper_nouns(p.get("event_title"), title=True):
+    for w in proper_nouns(p.get("question")) | proper_nouns(p.get("event_title"), title=True) | \
+            proper_nouns(p.get("what_happened")):
         k = name_key(w, p.get("kind"))
         if k:
             keys.add(k)

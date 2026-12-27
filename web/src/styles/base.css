@@ -166,11 +166,12 @@ h1[tabindex="-1"]:focus {
   color: var(--fgColor-muted);
 }
 
-/* One line of facts separated by " · ". The separator belongs to the item before it (inside its nowrap box), so
-   a wrapped line never opens with "·". A <b> is ink. */
+/* One line of facts separated by " · ". Each fact brings its own dot, and the first one on every line is clipped, so
+   a wrapped line neither opens nor ends with one. A <b> is ink. */
 .meta-line {
   list-style: none;
-  margin: 0;
+  margin: 0 0 0 calc(-1 * var(--base-size-20));
+  clip-path: inset(0 0 0 var(--base-size-20));
   padding: 0;
   display: flex;
   flex-wrap: wrap;
@@ -187,9 +188,12 @@ h1[tabindex="-1"]:focus {
   white-space: nowrap;
 }
 
-.meta-line > *:not(:last-child)::after {
+.meta-line > *::before {
   content: "·";
-  margin: 0 var(--base-size-8) 0 var(--base-size-4);
+  flex: none;
+  width: var(--base-size-20);
+  margin-right: calc(-1 * var(--base-size-4)); /* takes back the fact's own gap */
+  text-align: center;
   color: var(--fgColor-muted);
 }
 

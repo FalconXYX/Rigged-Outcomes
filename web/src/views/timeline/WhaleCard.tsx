@@ -3,13 +3,10 @@ import { IconButton, Link } from "@primer/react";
 import { LinkExternalIcon, XIcon } from "@primer/octicons-react";
 import type { Whale } from "../../types";
 import { TipRow } from "../../components/ui";
-import { WhoIcon } from "../../components/who";
+import { BetMark } from "../../components/who";
 import { fmtInt, fmtOdds, fmtT, fmtUSD, polymarketProfile, shortAddr } from "../../lib/format";
 import { prefersReducedMotion } from "../../lib/useSize";
 import { useExit } from "../../lib/motion";
-
-/** A bet's mark in its dot's colour: a whale, or the hat and glasses when its account has a flag or two. */
-const BetMark = ({ flags }: { flags: number }) => <WhoIcon who={flags ? "spy" : "whale"} color={flags === 1 ? "var(--look-flag)" : undefined} />;
 
 /** Hover tooltip body for one whale position (same fields as the Dash hover). */
 export function WhaleTip({ w, flags, hint = "click to pin" }: { w: Whale; flags: number; hint?: string }) {

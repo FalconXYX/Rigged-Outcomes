@@ -178,7 +178,7 @@ def install():
 
 # ── Gamma keyset walks ───────────────────────────────────────────────────────
 
-def _keyset(path, params, key, stop=None, on_page=None, max_pages=MAX_PAGES):
+def _keyset(path, params, key, stop=None, max_pages=MAX_PAGES):
     """Follow a Gamma keyset feed. Yields pages (lists). stop(page) -> True
     ends the walk after that page.
 
@@ -207,8 +207,6 @@ def _keyset(path, params, key, stop=None, on_page=None, max_pages=MAX_PAGES):
                                          f"next_cursor; the walk would end on a truncated list", payload=payload)
             log(f"  ! {path}: page {pages + 1} is empty but carries a next_cursor; asking again")
         pages += 1
-        if on_page:
-            on_page(pages, page)
         yield page
         cursor = nxt
         if not cursor or not page or (stop and stop(page)):
@@ -220,14 +218,14 @@ def _keyset(path, params, key, stop=None, on_page=None, max_pages=MAX_PAGES):
             raise PolymarketAPIError(f"{path}: {pages} pages without reaching the end; giving up (safety net)")
 
 
-def walk_open_events(min_volume=100_000, on_page=None):
+def walk_open_events(min_volume=100_000):
     """Every open Gamma event with volume >= min_volume (None = all), with
     its markets (open and closed). ~10 pages / 5 s at $100k."""
     params = {"closed": "false", "limit": 100}
     if min_volume:
         params["volume_min"] = int(min_volume)
     events, ids = [], set()
-    for page in _keyset("/events/keyset", params, "events", on_page=on_page):
+    for page in _keyset("/events/keyset", params, "events"):
         for e in page:
             eid = str(e.get("id"))
             if eid not in ids:
@@ -236,7 +234,7 @@ def walk_open_events(min_volume=100_000, on_page=None):
     return events
 
 
-def closed_markets(since, until=None, min_volume=100_000, include_tags=True, on_page=None):
+def closed_markets(since, until=None, min_volume=100_000):
     """Markets whose closedTime is in [since, until) with volumeNum >=
     min_volume, newest close first. since/until: epoch seconds or ISO.
 
@@ -253,11 +251,10 @@ def closed_markets(since, until=None, min_volume=100_000, include_tags=True, on_
     hi = to_epoch(until) if until is not None else None
     if lo is None:
         raise ValueError(f"closed_markets: unreadable since={since!r}")
-    params = {"closed": "true", "order": "updatedAt", "ascending": "false", "limit": 100}
+    params = {"closed": "true", "order": "updatedAt", "ascending": "false", "limit": 100,
+              "include_tag": "true"}
     if min_volume:
         params["volume_num_min"] = int(min_volume)
-    if include_tags:
-        params["include_tag"] = "true"
 
     out, ids, odd = [], set(), 0
 
@@ -284,9 +281,9 @@ def closed_markets(since, until=None, min_volume=100_000, include_tags=True, on_
         return stop
 
     started = now_epoch() - 5
-    for page in _keyset("/markets/keyset", params, "markets", stop=older_than(lo), on_page=on_page):
+    for page in _keyset("/markets/keyset", params, "markets", stop=older_than(lo)):
         take(page)
-    for page in _keyset("/markets/keyset", params, "markets", stop=older_than(started), on_page=on_page):
+    for page in _keyset("/markets/keyset", params, "markets", stop=older_than(started)):
         take(page)
     if odd:
         log(f"  ! closed_markets: {odd} market(s) with closedTime after updatedAt; the updatedAt walk can miss "

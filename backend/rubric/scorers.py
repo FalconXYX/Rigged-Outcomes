@@ -60,11 +60,11 @@ class ScorerRefused(RuntimeError):
 
 
 def _sleep(seconds, sleep=time.sleep):
-    """A wait that a step's deadline cuts short (watchlist.common.step_sleep: OutOfTime when it would not fit)."""
+    """A wait that a step's deadline cuts short (outcomes.sleep: OutOfTime when it would not fit)."""
     if seconds <= 0:
         return
-    from watchlist.common import step_sleep
-    step_sleep(seconds, "the scorer's spacing", sleep)
+    from backend import outcomes
+    outcomes.sleep(seconds, "the scorer's spacing", sleep)
 
 
 def _timeout(seconds):

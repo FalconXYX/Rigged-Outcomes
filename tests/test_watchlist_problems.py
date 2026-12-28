@@ -23,6 +23,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from helpers import run_checks  # noqa: E402
 import requests  # noqa: E402
 
 from pipeline import polymarket_api  # noqa: E402
@@ -237,7 +238,7 @@ def test_polymarket_get_json_waits_out_429s_and_timeouts():
     with swap((polymarket_api, "SESSION", Session([requests.Timeout("slow"), R(429, {"error": "rate limited"},
                                                                               {"Retry-After": "3"}),
                                                   R(503, {"error": "busy"}), R(200, {"markets": []})])),
-              (polymarket_api.time, "sleep", sleeps.append)):
+              (polymarket_api.outcomes.time, "sleep", sleeps.append)):
         assert polymarket_api.get_json("https://gamma-api.polymarket.com/markets") == {"markets": []}
     assert sleeps[1] == 3.0 and len(sleeps) == 3
 
@@ -306,16 +307,4 @@ def test_a_late_runs_open_list_day():
 
 
 if __name__ == "__main__":
-    checks = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
-    failed = []
-    for fn in checks:
-        try:
-            fn()
-            print(f"PASS {fn.__name__}", flush=True)
-        except Exception as e:
-            failed.append(fn.__name__)
-            import traceback
-            traceback.print_exc()
-            print(f"FAIL {fn.__name__}: {e}", flush=True)
-    print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed")
-    sys.exit(1 if failed else 0)
+    run_checks(globals())

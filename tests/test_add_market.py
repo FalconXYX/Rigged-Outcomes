@@ -14,7 +14,6 @@ import contextlib
 import io
 import json
 import os
-import shutil
 import sys
 import tempfile
 
@@ -22,6 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from helpers import run_checks  # noqa: E402
 import test_add_pipeline as P  # noqa: E402
 
 from pipeline import add_market as A  # noqa: E402
@@ -67,13 +67,6 @@ def test_page_name_from_the_slug():
     assert A.page_name("gemini-carbon", markets + [{"name": "o", "output": "GeminiCarbon"}]) == "gemini-carbon-2"
     long = A.page_name("a" * 40, markets + [{"name": "a" * 32, "output": "A"}])
     assert long == "a" * 30 + "-2" and A.NAME.match(long)
-    tmp = tempfile.mkdtemp()
-    try:
-        os.makedirs(os.path.join(tmp, "data"))
-        open(os.path.join(tmp, "data", "GeminiCarbon_clean.csv"), "w").close()     # files of that output name
-        assert A.page_name("gemini-carbon", markets, root=tmp) == "gemini-carbon-2"
-    finally:
-        shutil.rmtree(tmp)
 
 
 def test_the_entry_of_a_new_market():
@@ -95,13 +88,6 @@ def test_the_entry_of_a_new_market():
     raises(lambda: A.plan("new-slug", "other-ship2", "Yes", markets, before), "output name 'OtherShip2' is taken")
     raises(lambda: A.plan("new-slug", "usiran", "Yes", markets), "taken")
     raises(lambda: A.plan("new-slug", "Bad_Name", "Yes", markets), "page name")
-    tmp = tempfile.mkdtemp()
-    try:
-        os.makedirs(os.path.join(tmp, "data"))
-        open(os.path.join(tmp, "data", "GeminiCarbon_clean.csv"), "w").close()     # files of that output name in data/
-        raises(lambda: A.plan("new-slug", "gemini-carbon", "Yes", markets, root=tmp), "in data/ already")
-    finally:
-        shutil.rmtree(tmp)
 
 
 def test_polymarket_must_match():
@@ -189,16 +175,4 @@ def test_the_command_needs_the_api():
 
 
 if __name__ == "__main__":
-    checks = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
-    failed = []
-    for fn in checks:
-        try:
-            fn()
-            print(f"PASS {fn.__name__}", flush=True)
-        except Exception as e:
-            failed.append(fn.__name__)
-            import traceback
-            traceback.print_exc()
-            print(f"FAIL {fn.__name__}: {e}", flush=True)
-    print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed")
-    sys.exit(1 if failed else 0)
+    run_checks(globals())

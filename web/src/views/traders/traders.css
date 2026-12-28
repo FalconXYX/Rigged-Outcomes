@@ -174,14 +174,8 @@
 
 /* ── Shared SVG chrome ─────────────────────────────────────────────── */
 
-.tr-chart {
-  border-radius: 0;
-}
-
 .tr-chart svg.tr-svg {
   overflow: hidden;
-  border-radius: 0;
-  font-family: var(--fontStack-sansSerif);
 }
 
 .tr-svg:focus {

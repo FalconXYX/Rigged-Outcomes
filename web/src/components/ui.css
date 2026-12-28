@@ -623,7 +623,6 @@
 }
 
 .tooltip .tip-title {
-  font-size: var(--text-body-size-small);
   font-weight: 600;
   color: var(--fgColor-default);
   margin-bottom: var(--base-size-4);
@@ -631,8 +630,6 @@
 }
 
 .tooltip .tip-sub {
-  font-size: var(--text-body-size-small);
-  color: var(--fgColor-muted);
   margin-top: var(--base-size-4);
 }
 
@@ -654,10 +651,6 @@
   font-weight: 600;
   color: var(--fgColor-default);
   font-variant-numeric: tabular-nums;
-}
-
-.tip-label {
-  color: var(--fgColor-muted);
 }
 
 .tip-nokey {
@@ -751,7 +744,6 @@
 
 /* a dot that stands for the bets, beside an axis */
 .look-dot {
-  fill: var(--look-2);
   stroke: var(--look-edge-2);
 }
 

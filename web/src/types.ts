@@ -14,8 +14,7 @@ export interface MarketEvent {
 
 /**
  * A timeline marker added on the page: by a visitor ("manual"), or later by a
- * model ("ai"). Kept by the site's API (lib/api.ts) and shown to everyone; with
- * no API, the local dev server keeps them in memory until the page reloads.
+ * model ("ai"). Kept by the site's API (lib/api.ts) and shown to everyone.
  * `t` follows the time convention above. Markers from markets.json
  * `importantDates` arrive in timeline.events.
  */
@@ -24,7 +23,7 @@ export interface AddedEvent {
   t: number;
   label: string;
   source: "manual" | "ai";
-  /** when it was added (epoch seconds); absent on the dev server's in-memory markers */
+  /** when it was added (epoch seconds); absent until the API has it */
   created_at?: number;
 }
 

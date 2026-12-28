@@ -6,7 +6,6 @@
 // and job token, the wake-up secret, a stand-in Gemini key (py/sitecustomize.py answers Gemini), their /tmp
 // folder in the state folder.
 
-import { join } from "node:path";
 import { cleanEnv, startProcess, until } from "./proc.mjs";
 
 export const WAKE_SECRET = "e2e-wake-secret";

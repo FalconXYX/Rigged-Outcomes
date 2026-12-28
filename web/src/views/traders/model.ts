@@ -49,18 +49,6 @@ export function categoryNames(th: TradersData["thresholds"]): Record<TraderCateg
   };
 }
 
-const usd = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  minimumFractionDigits: 0,
-  maximumFractionDigits: 0,
-});
-
-/** $12,345 */
-export function formatUSD(v: number): string {
-  return usd.format(v);
-}
-
 /** pandas nlargest(n, col) with keep="first": stable sort by value desc. Returns row indices. */
 export function topByPosition(traders: readonly Trader[], rows: readonly number[], n: number): number[] {
   return [...rows].sort((a, b) => traders[b].position - traders[a].position || a - b).slice(0, n);
@@ -80,7 +68,7 @@ export function rowsByWallet(t: TradersData): Map<string, number[]> {
 /* ── Constellation helpers (fig_threat_constellation) ──────────────── */
 
 /** Marker diameter in px: 8 + 40·√(position / max), with the 40 optionally scaled to the chart. */
-export function markerDiameter(position: number, maxPosition: number, spread = 40): number {
+export function markerDiameter(position: number, maxPosition: number, spread: number): number {
   const f = maxPosition > 0 ? Math.sqrt(Math.max(0, position) / maxPosition) : 0;
   return 8 + spread * f;
 }

@@ -63,7 +63,7 @@ export function useLinkedCharts(data: TradersData, grouping: Grouping) {
     if (!pin) return;
     const onClick = (e: MouseEvent) => {
       const el = e.target instanceof Element ? e.target : null;
-      if (el?.closest(".tr-pin, .ro-pop, .tr-svg, .tr-zoom")) return;
+      if (el?.closest(".ro-pop, .tr-svg, .tr-zoom")) return;
       setPin(null);
     };
     document.addEventListener("click", onClick);

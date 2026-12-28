@@ -1,122 +1,40 @@
 """
-The AI labeller: one Gemini answer per open market, read off its rules.
+The AI labeller: one Gemini answer per market, read off its rules.
 
-Keywords catch most games, price markets and weather, but not all ("What
-will Gold (GC) hit by end of December?", a valuation ladder settled by a
-secondary-market price index). They also cannot say WHEN a market's answer
-becomes known, which the open-list ranking needs (a scheduled reveal within
-14 days goes first on ties). So every pool market gets a label:
+Keywords catch most games, price markets and weather, but not all, and they cannot say when a market's answer becomes
+known. So a market gets a label (label_markets):
 
-  type         what decides the outcome, from the fixed list TYPES.
-               game_sport / price_level / weather are excluded from the pool
-               (EXCLUDED_TYPES): insider knowledge cannot explain them.
-  reveal_kind  scheduled (the answer comes out at a set moment that has not
-               passed yet), any_day (whenever it happens, up to a deadline),
-               unclear, or revealed_awaiting_resolution (scheduled, but the
-               date is before today: the election or meeting has happened
-               and the market waits for its result to be made official).
-               The model answers only the first three (REVEAL_KINDS); the
-               fourth is set by validate() from the date.
+  type         what decides the outcome, one of TYPES. EXCLUDED_TYPES are left out of the lists: insider knowledge
+               cannot explain them.
+  reveal_kind  scheduled, any_day or unclear (REVEAL_KINDS); validate() turns a scheduled date before today into
+               REVEALED (the event has happened and the market waits for its result to be made official).
   reveal_date  YYYY-MM-DD of a scheduled (or past scheduled) reveal, else null.
-  quote        the words of the rules that show when the answer comes out,
-               copied exactly.
+  quote        the words of the rules that show when the answer comes out, copied exactly: the evidence that the model
+               read this market's rules rather than guessing from the question.
 
-Valuation ladders ("Will Anthropic's valuation hit $2T by December 31?")
-are price_level, so excluded, for now: their rules resolve on the NPM Price
-that Nasdaq Private Market publishes from secondary-market trading on any
-day, not on a funding round. filters.py's keyword layer keeps them (its
-docstring gives the funding-round reading); which reading wins is the
-user's decision, still open. Changing it means editing the price_level line
-of INSTRUCTIONS and bumping PROMPT_VERSION.
+validate() checks the answer against the rules. The model once turned a fallback clause ("if the results aren't known
+by June 30, 2027 ...") into 2026-06-30 for an election held on November 28, 2026, hence its year and clause checks.
+Labels are cached by (market id, sha1 of the rules) and validated again from the model's own answer on every read, so
+a change to the validation costs no calls; a change to PROMPT_VERSION relabels.
 
-The quote is the evidence that the model read THIS market's rules rather
-than guessing from the question. validate() checks, per market:
-  - the quote is at least 3 words or 15 characters (a bare "2026" or
-    "June 30" proves nothing) and a substring of the rules after
-    normalise() (whitespace collapsed, typographic quotes/dashes folded to
-    ASCII, NFKC); otherwise reveal_kind "unclear" with no date. The type is
-    kept (it is checked against the list on its own).
-  - a scheduled date must be written in the quote or elsewhere in the rules
-    (date_source "quote" / "rules"); a date found only as the market's end
-    date or nowhere becomes "unclear". mentions_date() reads a year that
-    follows the day ("June 30, 2027") and refuses it when it differs from
-    the date's year: the model once turned a fallback clause ("if the
-    results aren't known by June 30, 2027 ...") into 2026-06-30 for an
-    election held on November 28, 2026.
-  - a scheduled answer whose quote sits in a fallback / extension clause
-    (a sentence starting "If ..." about something missing or late, one
-    starting "Otherwise", or one that keeps the market "open until" a date),
-    or whose date the rules write only in such clauses, becomes "unclear":
-    the prompt says such clauses are not the schedule, and
-    fallback_clause() / date_only_in_fallback() check that the model listened.
-  - a scheduled date before today becomes revealed_awaiting_resolution. The answers are strict JSON (the request carries a JSON
-schema with the two enums), parsed and validated per market even when
-several markets share one call.
+Valuation ladders ("Will Anthropic's valuation hit $2T by December 31?") are price_level, so excluded: they resolve on
+the NPM Price that Nasdaq Private Market publishes from secondary-market trading, not on a funding round. Which reading
+wins is the user's decision, still open; changing it means editing the price_level line of INSTRUCTIONS and bumping
+PROMPT_VERSION.
 
-Gemini (verified 2026-11-10, see ../memory note on the key):
-  POST https://generativelanguage.googleapis.com/v1beta/interactions with
-  {"model", "input", "response_mime_type": "application/json",
-  "response_format": <JSON schema>, "generation_config": {"temperature"},
-  "store": false} and the key in the x-goog-api-key header (never in the
-  URL, so it cannot leak into an exception message or a log line). The
-  answer is {"status": "completed", "model", "usage", "steps": [{"type":
-  "thought", "signature"}, {"type": "model_output", "content": [{"type":
-  "text", "text": "<the JSON>"}]}]}; output_text() reads the model_output
-  step(s). Unknown request fields are a 400 ("Unknown parameter …"), so
-  every field above is really applied. response_mime_type without
-  response_format is a 400. generateContent 404s for this key.
-  gemini-3.5-flash-lite answers a 10-market batch in a few seconds;
-  gemini-flash-lite-latest is an alias of it. The free tier allows it 15
-  requests a minute, hence MIN_INTERVAL (4.2 s between request starts,
-  across threads). The bigger models have timed out at 60 s before, hence
-  the 120 s timeout and the fallback chain MODELS.
-  Errors: 429 / 408 / 5xx are retried with backoff (Retry-After honoured);
-  a timeout moves this request to the next model. A model is skipped for
-  the rest of the process only when it is gone (404, or a 400 that says the
-  model is not found / not supported) or its daily quota is spent (a 429
-  that says per day). A gone model is also reported once as a problem of
-  the code (watchlist.problems: the run fails until another model takes its
-  place). Any other 4xx (a plain 400) is about the request, not
-  the model: generate() raises at once without skipping or falling back,
-  and _run_batch() splits the batch in two and asks each half once. 401 /
-  403 (key refused) stops the run.
-  stats["busy"] counts every busy failure (a timeout, a network error, 408,
-  a 429 that is not the daily quota, a 5xx). A client made with
-  wait_after_last=False skips the wait after a model's last try (a gated
-  step's client: it leaves the story and waits outside the step instead).
-  A client made with pass_over_s (the open list's step reading: Gemma, then
-  its fallback) asks a model whose every try of a request failed busy after
-  the chain's other models for that long (pass_over), then first again; a
-  passed-over model is still asked when no other is left.
-  Client.probe() sends PROBE_PROMPT once, with no retry and no wait, and
-  says whether the model is free now (an answer within PROBE_TIMEOUT_S),
-  busy, or unavailable (quota, refused, gone, error): watchlist.steps.Gate
-  makes one before an Open now step's first request (probe(model) checks a
-  given model of the chain: the gate's look at the step reading's fallback
-  while Gemma is busy). It carries no data.
+Gemini (verified 2026-11-10): POST /v1beta/interactions, the only endpoint this key answers (generateContent is a 404).
+The key goes in the x-goog-api-key header, never in the URL, so it cannot leak into an exception message or a log line.
+Unknown request fields are a 400, and so is response_mime_type without response_format. The free tier allows 15 requests
+a minute (MIN_INTERVAL), and the bigger models have timed out at 60 s (TIMEOUT). What Client does with a failure:
 
-Cache: the store's ai_labels table, keyed by (market id, sha1 of the
-normalised rules). A changed rules text gets a new label; an unchanged one
-is never sent again. The raw column keeps the model's own answer plus the
-prompt version, and labels are re-validated from it on every read (with
-that day's date, so a reveal that has passed turns into
-revealed_awaiting_resolution without a call); a change to the validation
-costs no calls; a change to PROMPT_VERSION relabels.
+  429, 408, 5xx     asked again with backoff (Retry-After honoured)
+  a timeout         the next model of the chain
+  404, or a 400 that says the model is gone, or a 429 that says per day
+                    the model is skipped for the rest of the process; a gone one is reported (watchlist.problems)
+  any other 4xx     about the request, not the model: raised at once, and _run_batch() splits the batch in two
+  401, 403          the key is refused: the run stops
 
-Public API:
-  label_markets(markets, conn=None, events=None, refresh=False, client=None,
-                batch_size=BATCH_SIZE, workers=WORKERS, budget=None, today=None)
-      -> {market_id: label}
-  EXCLUDED_TYPES / TYPES / REVEAL_KINDS / LABEL_REVEAL_KINDS
-  Client(models=MODELS).generate(prompt, schema=None) -> (text, model, payload)
-  Client(...).probe(model=None) -> {"model", "result", "status", "seconds", "retry_after", "why"}
-  Client(...).pass_over(model, seconds=None)
-  validate(answer, rules, end_ts, today) / normalise / quote_in_rules /
-  quote_long_enough / mentions_date / fallback_clause / date_only_in_fallback /
-  rules_text / rules_sha1 / output_text / parse_json / build_prompt
-
-CLI:
-  python3 -m watchlist.ai --slug SLUG [--refresh]   labels one market and prints the label
+    python3 -m watchlist.ai --slug SLUG [--refresh]   labels one market and prints the label
 """
 import hashlib
 import json
@@ -132,9 +50,9 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
-from backend.outcomes import submit
+from backend import outcomes
 from watchlist import filters, store
-from watchlist.common import (ROOT, clamp_timeout, iso, local_day, log, now_epoch, step_sleep, to_epoch)
+from watchlist.common import MONTH, MONTH_NUM, ROOT, iso, local_day, log, now_epoch, to_epoch
 
 URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 # First answer wins. flash-lite first (fast, ~1-5 s); the others are the
@@ -155,7 +73,6 @@ TYPES = ("military_gov_action", "person_leaves_role", "company_product", "predec
          "data_release", "person_behavior", "election_vote", "game_sport", "price_level", "weather", "other")
 REVEAL_KINDS = ("scheduled", "any_day", "unclear")     # what the model may answer (the schema's enum)
 REVEALED = "revealed_awaiting_resolution"             # set by validate(): a scheduled date before today
-LABEL_REVEAL_KINDS = REVEAL_KINDS + (REVEALED,)       # what a validated label may carry
 EXCLUDED_TYPES = frozenset({"game_sport", "price_level", "weather"})
 MIN_QUOTE_WORDS = 3         # a quote counts when it has this many words ...
 MIN_QUOTE_CHARS = 15        # ... or this many characters
@@ -211,24 +128,24 @@ class GeminiError(RuntimeError):
 
 # ── key ──────────────────────────────────────────────────────────────────────
 
-def _key_value():
-    """GEMINI_API_KEY from the environment, else from ../.env (the repo's parent), or ""."""
-    key = (os.environ.get("GEMINI_API_KEY") or "").strip()
-    if not key and os.path.exists(ENV_FILE):
+def setting(name):
+    """A setting from the environment, else from ../.env (the repo's parent), or "". Read at call time; never logged."""
+    v = (os.environ.get(name) or "").strip()
+    if not v and os.path.exists(ENV_FILE):
         with open(ENV_FILE, encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if line.startswith("export "):
                     line = line[7:].strip()
-                if line.startswith("GEMINI_API_KEY="):
-                    key = line.split("=", 1)[1].split(" #", 1)[0].strip().strip('"').strip("'")
-    return key
+                if line.startswith(f"{name}="):
+                    v = line.split("=", 1)[1].split(" #", 1)[0].strip().strip('"').strip("'")
+    return v
 
 
 def api_key():
     """GEMINI_API_KEY from the environment, else from ../.env (the repo's
     parent). Read at call time; never logged, printed or stored."""
-    key = _key_value()
+    key = setting("GEMINI_API_KEY")
     if not key:
         raise GeminiError(f"GEMINI_API_KEY is not set (environment or {ENV_FILE})", config=True)
     return key
@@ -236,7 +153,7 @@ def api_key():
 
 def _scrub(text):
     s = str(text)
-    k = _key_value()
+    k = setting("GEMINI_API_KEY")
     return s.replace(k, "<key>") if k else s
 
 
@@ -326,7 +243,6 @@ def _report_gone(model, status, msg):
     """A model the code names is gone (retired, renamed, or not one this key may use): a problem of the code for
     the run's report and verdict (watchlist.problems), once per model a step (a command: a process). Its lists
     go on with the other models."""
-    from backend import outcomes
     gone = outcomes.per_job("ai_gone", set, _GONE)
     with _GONE_LOCK:
         if model in gone:
@@ -360,7 +276,7 @@ class Client:
     the threads using this client). `stats` counts what happened (for run
     reports): requests (HTTP attempts), answered (by model), retries,
     timeouts, fallbacks, refused (requests a plain 4xx turned down), errors
-    (last few), seconds spent waiting on answers, busy (busy failures:
+    (last few), busy (busy failures:
     timeouts, network errors, 408, a 429 that is not the daily quota, 5xx)
     and probes (probe() requests, not counted in requests).
     wait_after_last=False: no wait after a model's last try (a gated step's
@@ -384,7 +300,7 @@ class Client:
         self._lock = threading.Lock()
         self._next_start = 0.0
         self.stats = {"requests": 0, "answered": Counter(), "retries": 0, "timeouts": 0, "fallbacks": 0,
-                      "refused": 0, "errors": [], "seconds": 0.0, "busy": 0, "probes": 0}
+                      "refused": 0, "errors": [], "busy": 0, "probes": 0}
 
     def pass_over(self, model, seconds=None):
         """Ask `model` after the chain's other models for `seconds` (default pass_over_s, else PASS_OVER_S): it is
@@ -444,17 +360,14 @@ class Client:
             tried += 1
             busy_only = True                               # every try of this model so far failed busy
             for attempt in range(self.retries):
-                timeout = clamp_timeout(self.timeout, f"a {model} request", floor=min(self.timeout, 30))
+                timeout = outcomes.clamp(self.timeout, min(self.timeout, 30), f"a {model} request")
                 self._space()
                 with self._lock:
                     self.stats["requests"] += 1
-                t0 = time.monotonic()
                 try:
                     resp = self.session.post(URL, json=self.body(model, prompt, schema),
                                              headers={"x-goog-api-key": key}, timeout=timeout)
                 except requests.Timeout:
-                    with self._lock:
-                        self.stats["seconds"] += time.monotonic() - t0
                     last = GeminiError(f"{model}: no answer within {self.timeout} s", model=model)
                     self._note("busy")
                     self._note("timeouts", str(last))
@@ -464,10 +377,8 @@ class Client:
                     self._note("busy")                     # counted before the wait, which the deadline may cut
                     self._note("retries", str(last))
                     if self.wait_after_last or attempt + 1 < self.retries:
-                        step_sleep(min(MAX_BACKOFF, 2.0 * 2 ** attempt), "a retry of the model", self.sleep)
+                        outcomes.sleep(min(MAX_BACKOFF, 2.0 * 2 ** attempt), "a retry of the model", self.sleep)
                     continue
-                with self._lock:
-                    self.stats["seconds"] += time.monotonic() - t0
                 status = resp.status_code
                 if status == 200:
                     try:
@@ -496,7 +407,7 @@ class Client:
                     self._note("busy")                     # counted before the wait, which the deadline may cut
                     self._note("retries", str(last))
                     if self.wait_after_last or attempt + 1 < self.retries:
-                        step_sleep(_retry_after(resp, attempt), "a retry of the model", self.sleep)
+                        outcomes.sleep(_retry_after(resp, attempt), "a retry of the model", self.sleep)
                     continue
                 # any other 4xx: this request is refused, not this model. Skipping the model would send
                 # every later batch down the slower fallbacks; the caller splits the batch instead.
@@ -531,7 +442,7 @@ class Client:
         self._space()
         with self._lock:
             self.stats["probes"] += 1
-        timeout = clamp_timeout(PROBE_TIMEOUT_S, f"a probe of {model}", floor=5)
+        timeout = outcomes.clamp(PROBE_TIMEOUT_S, 5, f"a probe of {model}")
         t0 = time.monotonic()
         try:
             resp = self.session.post(URL, json=self.body(model, PROBE_PROMPT), headers={"x-goog-api-key": key},
@@ -559,13 +470,6 @@ class Client:
         else:
             result = "error"
         return got(result, status, seconds, retry_after, msg)
-
-    def report(self):
-        s = dict(self.stats)
-        s["answered"] = dict(s["answered"])
-        s["seconds"] = round(s["seconds"], 1)
-        s["skipped_models"] = sorted(self.skip)
-        return s
 
 
 # ── rules text, normalisation, validation ────────────────────────────────────
@@ -627,11 +531,7 @@ def _date_forms(d):
     return day, [f"{d:%Y-%m-%d}", f"{d.month}/{d.day}/{d:%Y}", f"{d.month}/{d.day}/{d:%y}"]
 
 
-_MONTH_NUM = {name: i for i in range(1, 13)
-              for name in (datetime(2000, i, 1).strftime("%B").lower(), datetime(2000, i, 1).strftime("%b").lower())}
-_MONTH_NUM["sept"] = 9
-_DAY_RANGE = re.compile(r"\b(" + "|".join(sorted(_MONTH_NUM, key=len, reverse=True)) +
-                        r")\.?\s+(\d{1,2})\s*(?:-|to|and|&)\s*(\d{1,2})\b")
+_DAY_RANGE = re.compile(r"\b" + MONTH + r"\.?\s+(\d{1,2})\s*(?:-|to|and|&)\s*(\d{1,2})\b")
 # a year written right after a day: "June 30, 2027", "June 30th 2027", "30 June 2027", "December 8-9, 2026"
 _YEAR_AFTER = re.compile(r"(?:st|nd|rd|th)?\.?,?\s*((?:19|20)\d\d)\b")
 
@@ -659,7 +559,7 @@ def mentions_date(text, d, check_year=True):
                 continue
             return True
     for m in _DAY_RANGE.finditer(t):
-        if _MONTH_NUM[m.group(1)] == d.month and int(m.group(2)) <= d.day <= int(m.group(3)):
+        if MONTH_NUM[m.group(1)] == d.month and int(m.group(2)) <= d.day <= int(m.group(3)):
             if not check_year or _year_fits(t, m.end(), d):
                 return True
     return False
@@ -897,10 +797,10 @@ def build_prompt(items, today=None):
     return f"{INSTRUCTIONS}\n\nToday is {today}.\n\n" + "\n\n".join(blocks) + "\n"
 
 
-def answers_by_id(parsed):
-    """{id: answer item} from a decoded batch answer ({"labels": [...]} or a
+def answers_by_id(parsed, key="labels"):
+    """{id: answer item} from a decoded batch answer ({key: [...]} or a
     bare list). The first answer for an id wins."""
-    items = parsed.get("labels") if isinstance(parsed, dict) else parsed
+    items = parsed.get(key) if isinstance(parsed, dict) else parsed
     out = {}
     for a in items if isinstance(items, list) else []:
         if isinstance(a, dict) and a.get("id") is not None:
@@ -969,7 +869,7 @@ def ask_batch(client, items, today=None):
     return answers_by_id(parse_json(text)), model
 
 
-def _run_batch(client, conn, batch, today, save):
+def _run_batch(client, conn, batch, today):
     """Label one batch, every market in at most two calls.
 
     Round 1 asks the whole batch in one call. Then, once only:
@@ -1009,8 +909,7 @@ def _run_batch(client, conn, batch, today, save):
                 missing.append(it)
                 continue
             lab = _label(it, a, model, False, now_epoch(), today)
-            if save:
-                _save(conn, it, a, model, lab)
+            _save(conn, it, a, model, lab)
             got[it["id"]] = lab
         if missing:
             errors.append(f"answer left out {len(missing)} of {len(todo)} market(s)")
@@ -1022,11 +921,11 @@ def _run_batch(client, conn, batch, today, save):
 
 
 def label_markets(markets, conn=None, events=None, refresh=False, client=None, batch_size=BATCH_SIZE,
-                  workers=WORKERS, budget=None, today=None, save=True, on_batch=None):
+                  workers=WORKERS, budget=None, today=None):
     """{market_id: label} for Gamma market dicts. Cached labels (same id,
     same rules) are reused unless refresh=True; the rest are asked in
     batches of `batch_size`, `workers` calls at a time, and cached as they
-    arrive (save=False asks without touching the cache). events: optional {market_id: event} for markets nested in an
+    arrive. events: optional {market_id: event} for markets nested in an
     /events object (default: the market's events[0]). budget: a
     common.Budget; no new batch starts once it has expired. today:
     "YYYY-MM-DD" (default: the current UTC day), written into the prompt
@@ -1064,15 +963,13 @@ def label_markets(markets, conn=None, events=None, refresh=False, client=None, b
     def work(batch):
         if budget is not None and budget.expired():
             return {}, [it["id"] for it in batch], ["budget expired before this batch"]
-        got, failed, errs = _run_batch(client, conn, batch, today, save)
+        got, failed, errs = _run_batch(client, conn, batch, today)
         with lock:
             out.update(got)
-        if on_batch:
-            on_batch(batch, got, failed, errs)
         return got, failed, errs
 
     with ThreadPoolExecutor(max_workers=max(1, min(workers, len(chunks)))) as pool:
-        results = [f.result() for f in [submit(pool, work, c) for c in chunks]]
+        results = [f.result() for f in [outcomes.submit(pool, work, c) for c in chunks]]
     failed = [i for _, f, _ in results for i in f]
     if failed:
         log(f"  ai: {len(failed)} market(s) not labelled this run")

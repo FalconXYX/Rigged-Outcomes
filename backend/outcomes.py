@@ -78,22 +78,23 @@ def check(need_s=MIN_REQUEST_S):
         raise OutOfTime(f"{max(0.0, s):.0f} s left, {need_s:.0f} s needed")
 
 
-def clamp(timeout, floor=MIN_REQUEST_S):
+def clamp(timeout, floor=MIN_REQUEST_S, what="a request"):
     """A request timeout cut to the time left; OutOfTime when under floor seconds are left."""
     s = left()
     if s is None:
         return timeout
     if s < floor:
-        raise OutOfTime(f"{max(0.0, s):.0f} s left for a request")
+        raise OutOfTime(f"{what}: {max(0.0, s):.0f} s left to the step's deadline")
     return min(float(timeout), s)
 
 
-def sleep(seconds, floor=MIN_REQUEST_S):
-    """time.sleep, unless waiting would leave under floor seconds: then OutOfTime (the step goes out as partial)."""
+def sleep(seconds, what="a request", sleep=None):
+    """time.sleep (or the caller's), unless waiting would leave under MIN_REQUEST_S: then OutOfTime (the step goes out
+    as partial)."""
     s = left()
-    if s is not None and s - seconds < floor:
-        raise OutOfTime(f"a wait of {seconds:.0f} s does not fit in the {max(0.0, s):.0f} s left")
-    time.sleep(seconds)
+    if s is not None and s - seconds < MIN_REQUEST_S:
+        raise OutOfTime(f"{what}: a wait of {seconds:.0f} s does not fit in the {max(0.0, s):.0f} s left")
+    (sleep or time.sleep)(seconds)
 
 
 def per_job(name, factory, default=None):

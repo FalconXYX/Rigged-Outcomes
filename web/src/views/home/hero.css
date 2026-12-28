@@ -5,18 +5,14 @@
 }
 
 .hero-kicker {
-  font-size: var(--text-body-size-medium);
   font-weight: var(--base-text-weight-semibold);
-  line-height: var(--text-body-lineHeight-medium);
   color: var(--fgColor-accent);
 }
 
 .hero-title {
   margin-top: var(--base-size-8);
   font-size: var(--text-title-size-large);
-  font-weight: var(--base-text-weight-semibold);
   line-height: var(--base-text-lineHeight-tight);
-  color: var(--fgColor-default);
 }
 
 @media (min-width: 768px) and (min-height: 500px), (min-width: 1012px) {

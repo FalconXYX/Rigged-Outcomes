@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { setQuery, type Query } from "../../lib/router";
 import type { TimelineData } from "../../types";
-import { HOUR, clampDomain, sameDomain, type Domain, type SeriesKey, type View } from "./model";
+import { clampDomain, sameDomain, type Domain, type SeriesKey, type View } from "./model";
 
 export type ToggleKey = Exclude<SeriesKey, "odds">;
 export const TOGGLE_KEYS: ToggleKey[] = ["whales", "highlighted", "crowd", "crowdRaw", "events", "threshold"];
@@ -107,7 +107,7 @@ export function readTimelineQuery(
   const from = int(q.from);
   const to = int(q.to);
   if (from != null && to != null && to > from && from < full[1] && to > full[0]) {
-    const d = clampDomain([from, to], full, Math.min(HOUR, full[1] - full[0]));
+    const d = clampDomain([from, to], full);
     if (!sameDomain(d, presetDomain(range), 1)) domain = d;
   }
 
@@ -157,11 +157,11 @@ export const flushQuery = () => writePending?.();
 
 /**
  * Writes query patches with `setQuery` (replaceState), at most once every
- * `ms` (leading + trailing), so zooming does not thrash the address bar.
+ * 150 ms (leading + trailing), so zooming does not thrash the address bar.
  * Writes are tied to the route they were scheduled on: a pending write never
  * lands on the next market after navigation.
  */
-export function useQueryWriter(ms = 150) {
+export function useQueryWriter() {
   const pending = useRef<Record<string, string | null> | null>(null);
   const last = useRef(0);
   const timer = useRef(0);
@@ -182,11 +182,11 @@ export function useQueryWriter(ms = 150) {
     (patch: Record<string, string | null>) => {
       if (path.current == null) path.current = routePath();
       pending.current = patch;
-      const wait = last.current + ms - performance.now();
+      const wait = last.current + 150 - performance.now();
       if (wait <= 0) flush();
       else if (!timer.current) timer.current = window.setTimeout(flush, wait);
     },
-    [flush, ms],
+    [flush],
   );
 
   useEffect(() => {

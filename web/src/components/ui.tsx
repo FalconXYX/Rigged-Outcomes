@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { Banner, IconButton, SegmentedControl, Select as PrimerSelect, ToggleSwitch } from "@primer/react";
 import { AlertFillIcon, CheckIcon, ChevronRightIcon, InfoIcon, XIcon } from "@primer/octicons-react";
 import { fmtInt, fmtPct, fmtUSD } from "../lib/format";
@@ -54,23 +54,16 @@ export function Select<T extends string>({
   options,
   onChange,
   label,
-  placeholder,
 }: {
-  value: T | "";
+  value: T;
   options: { value: T; label: string }[];
   onChange: (v: T) => void;
   label: string;
-  placeholder?: string;
 }) {
   return (
     <label className="ro-select">
       <span className="visually-hidden">{label}</span>
       <PrimerSelect size="small" className="ro-field" value={value} onChange={(e) => onChange(e.target.value as T)}>
-        {placeholder && (
-          <option value="" disabled>
-            {placeholder}
-          </option>
-        )}
         {options.map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}
@@ -614,9 +607,31 @@ export function TipRow({ color, value, label, shape = "line" }: { color?: string
         <span className="tip-nokey" />
       )}
       <span className="tip-value">{value}</span>
-      <span className="tip-label">{label}</span>
+      <span>{label}</span>
     </div>
   );
+}
+
+/* ── Pinned cards ──────────────────────────────────────────────────────── */
+
+/**
+ * Moves focus into a pinned card, so the keyboard lands on its actions, and with `show` brings it into view. As it
+ * closes, focus goes back to what opened it (the chart, a tile), not to <body>. Again for another `of`.
+ */
+export function useCardFocus(ref: RefObject<HTMLElement | null>, of: unknown, docked: boolean | undefined, show = true) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const prev = document.activeElement as HTMLElement | SVGElement | null;
+    el.focus({ preventScroll: true });
+    if (show) el.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    return () => {
+      const active = document.activeElement;
+      if (prev && prev !== el && prev.isConnected && (!active || active === document.body || el.contains(active))) {
+        prev.focus({ preventScroll: true });
+      }
+    };
+  }, [of, docked]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 /* ── How to zoom ───────────────────────────────────────────────────────── */

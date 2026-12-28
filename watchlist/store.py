@@ -41,7 +41,7 @@ import sqlite3
 import threading
 from contextlib import contextmanager
 
-from watchlist.common import DB_PATH, iso, now_epoch, to_epoch
+from watchlist.common import DB_PATH, now_epoch, to_epoch
 
 LOCK = threading.RLock()
 _DEFAULT = {}
@@ -142,14 +142,8 @@ def connect(path=DB_PATH):
             conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.executescript(SCHEMA)
-        for table, column, decl in _ADDED_COLUMNS:          # columns added after a table was first made
-            if column not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
-                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
         conn.commit()
     return conn
-
-
-_ADDED_COLUMNS = (("open_pool", "capped", "TEXT"),)
 
 
 def default_conn():
@@ -441,8 +435,3 @@ def open_listed_since(conn, event_id_or_slug):
         r = conn.execute(f"SELECT MIN(day) AS d FROM open_listed WHERE ident IN ({','.join('?' * len(idents))})",
                          idents).fetchone()
     return r["d"] if r and r["d"] else None
-
-
-def stamp(epoch=None):
-    """ISO time for log lines and JSON outputs."""
-    return iso(epoch if epoch is not None else now_epoch())

@@ -24,7 +24,7 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launch } from "../lib/browser.mjs";
-import { secs, sleep, until } from "../lib/proc.mjs";
+import { secs, sleep } from "../lib/proc.mjs";
 import { Report, addButton, addRuns, callsLine, cardOf, faceOf, hedges, onMainLink, openWatchlist, runLine, watch } from "../lib/scenario.mjs";
 import { dayShift, toronto, torontoAt } from "../lib/toronto.mjs";
 import { parseArgs, stackOptions, startStack } from "../stack.mjs";

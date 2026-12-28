@@ -148,10 +148,6 @@ h1[tabindex="-1"]:focus {
 
 /* ── Type ──────────────────────────────────────────────────────────── */
 
-.section-title {
-  font: var(--text-title-shorthand-medium);
-}
-
 .lede {
   font-size: var(--text-body-size-large);
   line-height: var(--text-body-lineHeight-large);
@@ -216,11 +212,59 @@ h1[tabindex="-1"]:focus {
 
 /* ── Shared looks (their motion is in motion.css) ──────────────────── */
 
-/* Pinned whale, trader and score cards. */
+/* Pinned whale, trader and score cards: a box that floats over its chart. */
 .ro-pop {
+  position: absolute;
+  z-index: 30;
+  width: 22rem; /* the full address fits one mono line */
+  max-width: calc(100% - var(--base-size-16));
+  padding: var(--base-size-12) var(--base-size-16) var(--base-size-16);
   background: var(--overlay-bgColor);
   box-shadow: var(--shadow-floating-small);
   border-radius: var(--borderRadius-medium);
+  font-size: var(--text-body-size-small);
+  font-weight: var(--base-text-weight-medium);
+  color: var(--fgColor-muted);
+}
+
+.ro-pop:focus {
+  outline: none;
+}
+
+/* narrow screens: in flow under the chart, with a border instead of the shadow */
+.ro-pop.docked {
+  position: relative;
+  width: auto;
+  max-width: none;
+  margin-top: var(--base-size-12);
+  border: var(--borderWidth-thin) solid var(--borderColor-default);
+  box-shadow: none;
+}
+
+.ro-pop .ro-pop-close {
+  flex: none;
+  margin-right: var(--base-size-negative-8);
+}
+
+/* the full address in a muted well; one click selects all of it */
+.ro-pop-addr {
+  display: block;
+  margin-top: var(--base-size-8);
+  padding: var(--base-size-4) var(--base-size-8);
+  background: var(--bgColor-muted);
+  border-radius: var(--borderRadius-small);
+  color: var(--fgColor-default);
+  overflow-wrap: anywhere;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+.ro-pop a.ro-pop-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--base-size-4);
+  margin-top: var(--base-size-12);
+  font-weight: var(--base-text-weight-semibold);
 }
 
 /* <Details className="ro-details">: the summary row. */
@@ -257,12 +301,7 @@ h1[tabindex="-1"]:focus {
 
 .chart .grid line {
   stroke: var(--borderColor-muted);
-  stroke-width: 1;
   shape-rendering: crispEdges;
-}
-
-.chart .grid .domain {
-  display: none;
 }
 
 .chart .axis text {
@@ -288,7 +327,6 @@ h1[tabindex="-1"]:focus {
 /* solid: a dashed line is an event */
 .chart .crosshair {
   stroke: var(--fgColor-muted);
-  stroke-width: 1;
   pointer-events: none;
   shape-rendering: crispEdges;
 }

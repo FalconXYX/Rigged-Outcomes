@@ -39,7 +39,7 @@ import subprocess
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HEADER = "x-ro-wake"
@@ -57,13 +57,18 @@ EDGE = _edge_rule()
 DROP_HOLD_S = 10                   # a lost wake-up is held this long unanswered (the Worker gives up at 8 s)
 
 
-def _instance():
-    """Instance mode: api/step.py's handler on threads, on a free port; the port is the first line on stdout."""
+def _handler():
+    """api/step.py's handler class."""
     sys.path.insert(0, ROOT)
     spec = importlib.util.spec_from_file_location("step", os.path.join(ROOT, "api", "step.py"))
     step = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(step)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), step.handler)
+    return step.handler
+
+
+def _instance():
+    """Instance mode: api/step.py's handler on threads, on a free port; the port is the first line on stdout."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _handler())
     server.daemon_threads = True
     print(json.dumps({"port": server.server_address[1]}), flush=True)
     server.serve_forever()
@@ -183,7 +188,7 @@ class Fluid:
 
 
 def make_handler(fluid, control):
-    class Handler(BaseHTTPRequestHandler):
+    class Handler(_handler()):
         protocol_version = "HTTP/1.1"
 
         def do_POST(self):
@@ -235,20 +240,6 @@ def make_handler(fluid, control):
 
         def _log(self, record):
             print(json.dumps(record), flush=True)
-
-        def _answer(self, status, body):
-            data = json.dumps(body).encode("utf-8")
-            try:
-                self.send_response(status)
-                self.send_header("content-type", "application/json")
-                self.send_header("content-length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-            except (BrokenPipeError, ConnectionResetError):  # the Worker stopped waiting
-                pass
-
-        def log_message(self, fmt, *args):
-            pass
 
     return Handler
 

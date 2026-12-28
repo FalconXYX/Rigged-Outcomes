@@ -25,12 +25,11 @@ from datetime import datetime, timezone
 
 from pipeline.polymarket_api import bare_slug  # noqa: F401  (callers read it as add_market.bare_slug)
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the repo root (markets.json, data/)
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the repo root (markets.json)
 MAX_FILLS = 400_000                                     # about twice US x Iran's, inside the 2 GB step (its clean: 377 MB)
 MAX_PAGE_BYTES = 10_000_000                             # the exported page, as the site loads it
 MAX_DATA_BYTES = 40_000_000                             # its clean and insiders CSVs
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{1,31}$")         # a page name (the site's API checks the same)
-SUFFIXES = ("", "_clean", "_insiders")                  # the data files of an output name
 MARKET_FIELDS = ("conditionId", "question", "closed", "outcomePrices")   # what a fill's row reads of the market
 
 
@@ -53,10 +52,10 @@ def _cut(name, n):
     return head.strip("-")
 
 
-def page_name(slug, markets, root=ROOT):
+def page_name(slug, markets):
     """A free page name for a slug: its market part in lower case, each run of other characters one dash, cut to
     32 characters at a word's end ("market-x" when that leaves one character); "-2", "-3"... when another entry
-    has the name or its output name, or data files of that output name are there."""
+    has the name or its output name."""
     base = _cut(re.sub(r"[^a-z0-9]+", "-", bare_slug(slug).lower()).strip("-"), 32)
     if len(base) < 2:
         base = f"market-{base}".strip("-")
@@ -64,9 +63,7 @@ def page_name(slug, markets, root=ROOT):
     outputs = {str(m.get("output") or "").lower() for m in markets}
     for i in itertools.count(1):
         name = base if i == 1 else f"{_cut(base, 31 - len(str(i)))}-{i}"
-        out = pascal(name)
-        if name not in names and out.lower() not in outputs and \
-                not any(os.path.exists(os.path.join(root, "data", f"{out}{s}.csv")) for s in SUFFIXES):
+        if name not in names and pascal(name).lower() not in outputs:
             return name
 
 
@@ -86,12 +83,12 @@ def check_gamma(market, condition_id, outcome):
     return win[1]
 
 
-def read_markets(root=ROOT):
-    with open(os.path.join(root, "markets.json"), encoding="utf-8") as f:
+def read_markets():
+    with open(os.path.join(ROOT, "markets.json"), encoding="utf-8") as f:
         return json.load(f)
 
 
-def plan(slug, name, winner, markets, added=(), root=ROOT):
+def plan(slug, name, winner, markets, added=()):
     """(entry, None) for a market to build, or (None, result) when it is on the main page already. markets:
     markets.json's entries; added: the markets added before. Raises AddError."""
     added = [m for m in added or () if isinstance(m, dict)]
@@ -102,7 +99,7 @@ def plan(slug, name, winner, markets, added=(), root=ROOT):
                       "changed": False}
     every = markets + added
     if name is None:
-        name = page_name(mine, every, root)
+        name = page_name(mine, every)
     if not NAME.match(str(name)):
         raise AddError("the page name must be 2 to 32 lower-case letters, digits or dashes")
     if any(m.get("name") == name for m in every):
@@ -110,8 +107,6 @@ def plan(slug, name, winner, markets, added=(), root=ROOT):
     out = pascal(name)
     if any(str(m.get("output") or "").lower() == out.lower() for m in every):
         raise AddError(f"the output name {out!r} is taken by another market")
-    if any(os.path.exists(os.path.join(root, "data", f"{out}{s}.csv")) for s in SUFFIXES):
-        raise AddError(f"data files named {out} are in data/ already; give it another name")
     return {"name": name, "slug": mine, "output": out, "correct_outcome": winner}, None
 
 

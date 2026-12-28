@@ -27,6 +27,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from helpers import run_checks  # noqa: E402
 import pandas as pd  # noqa: E402
 
 import test_backend_fakeworker as F  # noqa: E402
@@ -287,7 +288,7 @@ def test_originals_after_a_repair_changes_nothing():
     with polymarket({A.bare_slug(m["slug"]): TAGS[m["name"]][1] for m in two}):
         assert site.repair(c, now=M.NOW + 60)["rebuilt"] == ["openai", "oscars"]
         before = {h["name"]: h["version"] for h in blobs.heads(c)}
-        A.read_markets = lambda root=None: two
+        A.read_markets = lambda: two
         try:
             got = site.put_originals(c, csvs.__getitem__, now=M.NOW + 120)
         finally:
@@ -354,16 +355,4 @@ def test_an_answer_in_another_shape_is_no_market_gone():
 
 
 if __name__ == "__main__":
-    checks = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
-    failed = []
-    for fn in checks:
-        try:
-            fn()
-            print(f"PASS {fn.__name__}", flush=True)
-        except Exception as e:
-            failed.append(fn.__name__)
-            import traceback
-            traceback.print_exc()
-            print(f"FAIL {fn.__name__}: {e}", flush=True)
-    print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed")
-    sys.exit(1 if failed else 0)
+    run_checks(globals())

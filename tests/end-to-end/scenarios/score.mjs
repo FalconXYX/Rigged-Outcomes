@@ -697,7 +697,7 @@ async function pinFirst(page, { tap = false } = {}) {
   const pin = page.locator(".tr-pin").first();
   if (!(await shows(pin, 10_000))) return { addr: null };
   return {
-    addr: norm(await pin.locator(".tr-pin-addr").innerText()),
+    addr: norm(await pin.locator(".ro-pop-addr").innerText()),
     rows: await pin.locator(".tr-q").count(),
     score: norm(await pin.locator(".tr-score-value").innerText().catch(() => "")),
   };

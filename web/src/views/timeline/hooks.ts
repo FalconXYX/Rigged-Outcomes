@@ -4,10 +4,10 @@ import { duration, ease } from "../../lib/motion";
 import { sameDomain, zoomDomain, type Domain } from "./domain";
 
 /**
- * Animates a small vector of numbers toward `target` over the duration token, on the move easing. The token is
+ * Animates a small vector of numbers toward `target` over --ro-duration-chart, on the move easing. The token is
  * 0ms under reduced motion, so the change is then instant. The first value is the first target.
  */
-export function useTweened(target: readonly number[], token = "--ro-duration-chart"): number[] {
+export function useTweened(target: readonly number[]): number[] {
   const [value, setValue] = useState<number[]>(() => [...target]);
   const cur = useRef<number[]>([...target]);
   const key = target.map((v) => (isFinite(v) ? v.toFixed(4) : String(v))).join(",");
@@ -16,7 +16,7 @@ export function useTweened(target: readonly number[], token = "--ro-duration-cha
     const from = cur.current;
     const to = [...target];
     if (from.length === to.length && from.every((v, i) => Math.abs(v - to[i]) < 1e-9)) return;
-    const ms = duration(token);
+    const ms = duration("--ro-duration-chart");
     if (ms <= 0 || from.length !== to.length) {
       cur.current = to;
       setValue(to);
@@ -33,7 +33,7 @@ export function useTweened(target: readonly number[], token = "--ro-duration-cha
     });
     return () => timer.stop();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, token]);
+  }, [key]);
 
   return value;
 }

@@ -181,7 +181,7 @@ function TimelineInner({
   }, [replay, opens, market.name]);
 
   /* ── URL: the query mirrors what is on screen (throttled, replaceState) ── */
-  const writeQuery = useQueryWriter(150);
+  const writeQuery = useQueryWriter();
   const hiddenKeys = TOGGLE_KEYS.filter((k) => !vis[k]);
   const queryPatch = JSON.stringify(
     timelineQueryPatch(

@@ -26,6 +26,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from helpers import run_checks  # noqa: E402
 import fake_api  # noqa: E402
 from backend.contract import BACKGROUND_KINDS, CONTRACT, JOB_KINDS, LIMITS, RUN_GRAPHS  # noqa: E402
 from watchlist import sync  # noqa: E402
@@ -449,9 +450,4 @@ def test_a_waiting_later_has_its_own_floor_and_cap():
 
 
 if __name__ == "__main__":
-    test_claim_follows_the_contract()
-    print("PASS test_claim_follows_the_contract")
-    test_a_background_job_waits_and_gives_way()
-    print("PASS test_a_background_job_waits_and_gives_way")
-    test_a_waiting_later_has_its_own_floor_and_cap()
-    print("PASS test_a_waiting_later_has_its_own_floor_and_cap")
+    run_checks(globals())

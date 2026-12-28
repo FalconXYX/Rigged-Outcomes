@@ -68,7 +68,6 @@ next run reads.
 """
 import argparse
 import glob
-import hashlib
 import json
 import os
 import sqlite3
@@ -105,8 +104,9 @@ CHECKS_DAYS = 45                  # closed checks kept this long (a market close
 RUN_NOTES_DAYS = 16               # open-list days older than this lose their bulky notes
 BULKY_INFO = ("searched", "held_back_stories",              # the open list reads "searched" 14 days back
               "awaiting", "seen_step_headlines")             # older days' notes
-# a reading that found a story answered is kept: it keeps the story off the open list for good
-KEEP_ANSWERED = "COALESCE(json_extract(data, '$.answered'), 0) = 0"
+# a reading that found a story answered is kept: it keeps the story off the open list for good (store.open_answered;
+# a step reading's "answered" is a list of headlines, which keeps nothing)
+NOT_ANSWERED = "COALESCE(json_extract(data, '$.answered'), 0) != 1"
 PATIENT_WAITS = (2, 8, 30, 60, 120, 300, 300)  # seconds before each retry of a call here (sync.Client): ~14 min
 NO_API = "No API configured (WATCHLIST_API_URL, WATCHLIST_JOB_TOKEN): the job's memory is in the database"
 MOVED = "the saved state changed since this run's pull (another run saved first); nothing was saved"
@@ -128,10 +128,6 @@ def _api_kind(e):
 
 
 # ── files: dump, verify, load ───────────────────────────────────────────────
-
-def _sha256(data):
-    return hashlib.sha256(data).hexdigest()
-
 
 def table_bytes(conn, table):
     """(bytes, rows) of one table as its JSONL file: keys sorted, rows in primary key order."""
@@ -187,7 +183,7 @@ def dump_files(conn, by="local", made_at=None, site_dir=SITE_DATA_DIR):
     for t in TABLES:
         data, n = table_bytes(conn, t)
         files[f"{t}.jsonl"] = data
-        tables[t] = {"rows": n, "sha256": _sha256(data)}
+        tables[t] = {"rows": n, "sha256": blobs.sha256(data)}
     manifest = dict({"format": FORMAT, "made_at": iso(made_at if made_at is not None else now_epoch()),
                      "by": by}, **_site_meta(site_dir))
     manifest["latest"] = latest_stamps(conn)
@@ -220,7 +216,7 @@ def verify(files):
         data = files.get(f"{t}.jsonl")
         if want is None or data is None:
             raise StateError(2, f"the saved state has no {t} table")
-        if _sha256(data) != want.get("sha256"):
+        if blobs.sha256(data) != want.get("sha256"):
             raise StateError(2, f"state/{t}.jsonl does not match the manifest's sha256")
         if data.count(b"\n") != want.get("rows"):
             raise StateError(2, f"state/{t}.jsonl holds {data.count(chr(10).encode())} rows, the manifest says "
@@ -239,7 +235,8 @@ def load_files(conn, files, allow_empty=False):
     with store.transaction(conn):
         for t in TABLES:
             have = {r[1] for r in conn.execute(f"PRAGMA table_info({t})")}
-            rows = [json.loads(line) for line in files[f"{t}.jsonl"].decode("utf-8").splitlines() if line]
+            # not splitlines(): it also breaks a row at a U+2028 or U+0085 inside a headline
+            rows = [json.loads(line) for line in files[f"{t}.jsonl"].split(b"\n") if line]
             cols = sorted(set().union(*[r.keys() for r in rows])) if rows else []
             unknown = [c for c in cols if c not in have]
             if unknown:
@@ -265,7 +262,7 @@ def prune(conn, now=None, dry_run=False, answers_days=ANSWERS_DAYS, max_answer_b
                                                "WHERE created_at >= ?", (cutoff,)).fetchone()[0] > max_answer_bytes):
             cutoff += DAY
         out["open_answers"] = conn.execute("SELECT COUNT(*) FROM open_answers WHERE created_at < ? AND "
-                                           + KEEP_ANSWERED, (cutoff,)).fetchone()[0]
+                                           + NOT_ANSWERED, (cutoff,)).fetchone()[0]
         checks_cut = now - CHECKS_DAYS * DAY
         out["closed_checks"] = conn.execute("SELECT COUNT(*) FROM closed_checks WHERE created_at < ?",
                                             (checks_cut,)).fetchone()[0]
@@ -283,7 +280,7 @@ def prune(conn, now=None, dry_run=False, answers_days=ANSWERS_DAYS, max_answer_b
     if dry_run or not any(out.values()):
         return out
     with store.transaction(conn):
-        conn.execute("DELETE FROM open_answers WHERE created_at < ? AND " + KEEP_ANSWERED, (cutoff,))
+        conn.execute("DELETE FROM open_answers WHERE created_at < ? AND " + NOT_ANSWERED, (cutoff,))
         conn.execute("DELETE FROM closed_checks WHERE created_at < ?", (checks_cut,))
         conn.executemany("UPDATE open_runs SET info = ? WHERE day = ?", notes)
     return out
@@ -430,7 +427,7 @@ def _start_fresh(conn, c, lists, site_dir, job_dir, now):
                   + ", and its save becomes the first state")
     for name, data in lists.items():
         _write(os.path.join(site_dir, name), data)
-    _pulled(job_dir, None, None, {t: _sha256(table_bytes(conn, t)[0]) for t in TABLES}, now)
+    _pulled(job_dir, None, None, {t: blobs.sha256(table_bytes(conn, t)[0]) for t in TABLES}, now)
     log(f"state: a fresh start; lists: {', '.join(lists) or 'none saved'}")
     return {"fresh": True}
 

@@ -1,265 +1,50 @@
 """
-The "Open now" list: each day, the 3 open markets whose answer a few people
-will know before the public (the user's kinds: kinds.CORE_KINDS) and that
-end soonest. It follows the approved open-list proposal (2026-11-13; the
-user: "ok try to implement this"): its pool and kinds, embargoed releases
-left out, no wallet analysis in this build; the watchlist spec (2026-11-26;
-the user: "Cap sections at three ... figure out ... someway to make the
-quality better"): three places in one ranking, one card a story,
-Polymarket's own question; and the user's words of 2026-11-30: "three that
-are coming up in the future that could be ending soon that are candidates
-for [insider trading] ... I want timings to be right". So a card no longer
-needs a step in the news: the places go to the insider kinds whose answer
-is due soonest (within SOON_DAYS first, the horizon widening only when the
-places are not filled), and a live step the news backs up moves a story
-up within that horizon (select). On Nov 29 the step-only rule found 2
-stories among 43 read, one of them weak.
+The "Open now" list: each day, the 3 open markets of the user's kinds (kinds.CORE_KINDS) whose answer a few people
+will know before the public and that is due soonest. A step in the news moves a story up; none is needed: on Nov 29
+a step-only rule found 2 stories among 43 read, one of them weak.
 
-The step reading. The first reading (the model copying step headlines,
-open-copy-1 on gemini-3.5-flash-lite) failed the step reading's bars in
-the approved open-list proposal (2026-11-13) on 2026-11-13: its two
-readings agreed on step or no step for 86% of 155 stories (the bar is 9
-in 10) and about 3 in 10 of its copied steps were real (the bar is 8 in
-10), so it was replaced. The
-step reading that replaced it (PROMPT_VERSION, on kinds.STEP_MODEL, a free
-Gemma model) passed both bars on a frozen yardstick of 63 stories and 397
-hand-graded headline pairs from that day's run: its two readings (the
-headlines numbered in the given order, then in reverse) agreed on step or no
-step for 63 of 63 stories; 83% of the headlines either reading marked were
-real steps (95% of those both marked, the rule the list uses), and it found
-12 of the 13 stories with a real step (Lutnick, Tesla-SpaceX and Nvidia's
-next chief executive among them). But that yardstick is the set the prompt
-was chosen on. An independent check on 2026-11-14 graded the headlines no
-gold label covers, from the same day's live run and from a second pass
-that read the headlines the 8-headline cap had left out: on stories outside
-the yardstick only 23 of 37 headlines both readings marked were real steps
-(62%), and 52 of 68 (76%) of all of them. So a step counts only when both
-readings mark it (the second runs for the stories that would take the
-places, a handful of requests a day) and a fixed rule finds the news backs
-it up (step_tier). The readings and those rules decide: no review step (the
-user, 2026-11-19). Since 2026-11-30 a step only ranks: no card needs one,
-and a story no reading has reached yet can take a place, so a busy step
-model never empties the list.
+Nothing statistical chooses or orders a card. Volume and the 99c check only build the pool; no price, odds, volume,
+trade or wallet reaches a model, and headlines that report odds or come from betting sites are removed before it
+reads anything. The models only read (names, steps, "already out"); the code checks every answer, and fixed rules
+written by a person choose the cards.
 
-Nothing statistical chooses or orders a card. Volume >= $10,000 and the 99c
-check at an event's first entry only build the pool; no price, odds,
-volume, trade or wallet reaches a model, and headlines that report odds or
-come from betting sites are removed before it reads anything. The models
-only read: names from the market's own words for the fixed sentences
-(kinds.OPEN_MODEL), which numbered headlines report a step and who acts in
-each (kinds.STEP_MODEL), and an "already out" headline, copied word for
-word, or "none" (kinds.OPEN_MODEL). The code checks every answer, and fixed
-rules written by a person choose the cards.
+One run (Run), from 04:00 Toronto time:
 
-One run, from 04:00 Toronto time:
+1. Pool (walk_pool, kinds.file_event). Every open event with $10,000+ traded that passes the word rules. The 99c
+   check is made when an event first enters, stored and never run again: a later jump to 99c may be the very case the
+   list is for.
+2. Stories (split_event, make_stories). Events one piece of news would settle share a story, so one piece of news
+   never fills two cards. An event whose outcomes can each happen ("Who will Trump pardon?") is one story per
+   outcome; any other is asked about as a whole, by its title, never by one outcome's question.
+3. Names (Run.name_stories, check_names). The model fills the kind's slots once per event text, from the market's own
+   words, and picks the kind of an unfiled event. A person's filing always wins.
+4. News (Run.news_plan, Run.gather_news). One Google News search per story, or one shared by the outcomes of an event,
+   up to the day's cap: the current cards first, then the stories that would take a place.
+5. Steps (Run.read_all_steps, step_verdicts, step_tier). They rank, never qualify. A step counts only when two
+   readings of the same headlines, the second in reverse order, both mark it and a fixed rule finds the news backs it
+   up. On a frozen yardstick of 63 stories (2026-11-13) the readings agreed on every story and 95% of the headlines
+   both marked were real steps; on stories outside it (2026-11-14) only 62% were, hence the second rule.
+6. "Already out" (Run.build, Run.read, Run.released_works). No card shows without such a reading made that day over the
+   week's on-topic headlines. A story read as out never comes back; an "unclear" one is held back.
+7. The list (select, _rank). One ranking for every candidate, the last list's cards included; three whenever three
+   candidates exist, never padded with another kind.
+8. Cards (build_card, open_doc). Stored per day (open_runs, open_cards, open_listed) and published as open.json
+   (web/src/types.ts OpenData).
 
-1. Pool. Every open Gamma event with $10,000+ traded (net.walk_open_events).
-   A market stays when it has $10,000+ traded, is not due within 12 hours,
-   is not a game, a price or weather (filters.exclusion) and passes the
-   closed list's word rules after the approved changes
-   (kinds.closed_exclusion: embargoed releases, public counts, unscripted
-   mention markets, nature, elections). An event enters the pool the first
-   time a market of it passes with no outcome at 99c or more; that check,
-   and which of its markets were at 99c or more then (they never enter), is
-   stored (store.record_pool_entry) and never run again: a later jump to 99c
-   may be the very case the list is for. Then the event's own words
-   (kinds.file_event) leave it out or file it: an any-day kind, a dated
-   kind, or unfiled (the model files it from the same list, or a person).
-   An event whose outcomes can each happen ("Who will Trump pardon?") is one
-   story per outcome; one where exactly one wins ("Next James Bond actor?"),
-   or one reveal settles all (a dated answer), is asked about as a whole,
-   by its title, never by one outcome's question.
-2. Stories. Events one piece of news would settle share a story: a
-   person's merge (kinds.STORY_MERGES), the same title once dates and
-   question words are stripped (story_key), or the same kind and names.
-   The list counts stories, so one piece of news never fills two cards.
-3. Names. A story's sentences take names from its market (kinds.SLOTS):
-   the model fills them once per event text, with two news queries (the
-   main names; the names plus the event that would settle it), and picks
-   the kind of an unfiled event. The subject must be written in the
-   market's own words, and who decides or else knows must be a person or a
-   body those words back (verify_people), or the kind's usual one stands
-   in. Cached in open_filings; a person's filing always wins.
-4. News. Google News RSS (watchlist.news), last 14 days: one search per
-   story (its names with the event that would settle it), and one per
-   Polymarket event whose outcomes are stories of their own, shared by them
-   (the event's words and its outcomes' names joined by OR: "Trump pardon
-   "Jensen Huang" OR Diddy ..."; an event with more outcomes than one search
-   can name takes a few). Only the stories that could take a place are
-   searched (Run.due_of: an insider kind with names, its answer due; a dated
-   story by its reveal date from ai.label_markets, on the open model). Up to
-   the day's cap (the budget's open_searches), in this order (news_plan):
-   the day's cards; then the horizon's rings (SOON_DAYS, then each twice as
-   wide), within each the stories with a live step first, then the day the
-   answer is due, sooner first (only a story searched that day can be listed
-   or read for a place); then the stories searched longest ago, never first
-   (each day's record notes the stories searched), the groups taking turns.
-   Odds and betting headlines are dropped, and a
-   headline must name the story's subject (kinds.match_names: a short
-   all-capitals name only beside a word of the event, a product's own word
-   for a launch, a token word and the project acting for a crypto kind), and
-   one outcome of an event must be named itself (kinds.names_outcome).
-   Stories that share a headline from the last 7 days are one news thread.
-5. Steps (the step reading, PROMPT_VERSION): they rank, never qualify. Each
-   any-day story that could take a place, with an
-   on-topic headline no earlier reading had (the shortlist), or on the last
-   list, whose news could meet the corroboration rule (may_take_a_place),
-   is read once per request: Polymarket's own question, its deadline, the
-   sentence of its rules that resolves it, who decides it by name, the
-   start of its rules, and up to 12 of its on-topic headlines of the last 7
-   days (ones no earlier reading had first, then ones an earlier reading
-   had but was not given, then ones read; within each, a step word or a
-   word of a no (kinds.has_step_words, kinds.has_against_words: they only
-   order the headlines), a leak, news
-   agencies and national outlets, the newest), numbered, with time and
-   source. A reading keeps every headline it picked from, so a re-run on the
-   same news asks nothing. For every number the model says who acts (words
-   of that headline), what happened in 12 words or fewer, and one category:
-   "step", or one of ten kinds of not a step (a step away: considered but
-   not done, no rush, without committing; a plan past the deadline; a
-   retold earlier report; another event, criticism or gossip among them;
-   another thing with the same name; already out; a denial; a no from the
-   other side of a deal or offer; not the deciders; a rumour with no inside
-   source). The code keeps a step only for a number it gave, once, whose
-   "who acts" words are in that headline. The day's cards are read first,
-   then the stories that would take the places (the best PER_DAY and
-   CONFIRM_SPARE more of the ranking: a card's evidence), then the horizon's
-   nearest ring, within it the stories whose new headlines carry the most
-   signals (a leak word, a news agency or national outlet, two or more
-   outlets: a step would move them up), the core kinds first (step_order),
-   up to the day's cap (open_reads). Then the
-   stories that would take the places on those readings (the best PER_DAY
-   and CONFIRM_SPARE more) are read again, the same headlines in reverse
-   order (confirm_places, at most SECOND_READINGS a run, one a story: the
-   first reading that holds its best step): a step counts only when both
-   mark it. Stored per (story, headlines given, PROMPT_VERSION,
-   reading) with the event it was asked about; a headline's verdict is set
-   by the first reading given it, so nothing flips overnight by chance, and
-   a story with no new headline is not asked again. A denial, a no from
-   the other side, a step away or a plan past the deadline goes against
-   the step: after the story's newest step that counts, the step moves it
-   up no more and it ranks after the stories with nothing against them due
-   the same day; the card shows one as "the other side". Dated stories are
-   not read for steps.
-6. "Already out" (OUT_VERSION). Every day each current card is read again
-   first, then the stories the list would take (the best PER_DAY and
-   OUT_SPARE more, in rounds as some are held back), up to the day's cap
-   (open_out): the model gets Polymarket's question, the sentence of its
-   rules that resolves it, the start of its rules, the story's own step
-   headlines and every on-topic headline of today's search from the last 7
-   days (up to 40), and copies one that reports the answer is out (or
-   "unclear"), five stories to a request, once. The event a market of
-   what someone says at it is about (a keynote, a speech) being called off
-   for them counts as out. A copy must match a given
-   headline word for word and name the subject. No card shows without such
-   a reading made that day; an any-day story whose reading would have
-   nothing to read (no on-topic headline this week and no live step: quiet)
-   takes no place, while a current card with a live step, or a dated
-   answer, is read even when today's search found nothing. A work
-   being out (a game playable, a film or show aired, an album or book
-   published) counts as out, since what happens in it is public; the code
-   also finds that itself (kinds.released_work), and an appearance called
-   off (kinds.called_off_headline: "unclear" when it only may be). A story
-   read as out is dropped and recorded (data "answered"), so it never comes
-   back.
-7. The list (select): three places, one ranking for every candidate, the
-   last list's cards included (no place is kept for a stay). A candidate
-   (Run.due_of, Run.rows) is a story of an insider kind (insider_kind:
-   kinds.CORE_KINDS, the user's: military or government action, firings,
-   picks, launches, undated rulings, pardons, charges, mergers, one
-   person's decision, and the dated answers a small crew holds; never
-   padded with another kind) that the pool's and the word rules let in,
-   not answered, with no "already out" or "unclear" headline from the last
-   7 days, and its "already out" check made that day; an any-day one not
-   quiet (an on-topic headline this week or a live step). No step is needed,
-   but for a story the code cannot trust without one (needs_step): the
-   model filed its kind, or its "who would know first" sentence names no
-   one who can know (knower_named: a film or show, an act, a place, "a
-   European country", someone the market acts on); a step that counts gives
-   it a place. The day its answer is due: an any-day story's card market's
-   own deadline (card_market, named_day), a dated story's reveal date; the card's market
-   must still be open after the list's own Toronto day, but a dated answer
-   keeps its reveal day while its market is open at the run (the day most
-   dated leaks happened). The ranking: the horizon's ring first (due
-   within SOON_DAYS, then rings each twice as wide: the horizon widens when
-   the places are not filled inside it); then a live step that counts
-   (step_tier: a news agency or national outlet, or two outlets within 72
-   hours, a known repost aggregator never counting, and both readings)
-   with nothing against it since, those ranking by the step's strength and
-   source, then the due day, then the step's day; the others by the due
-   day, sooner first, then nothing against before something against; then
-   the group (a few people decide first), the kind, the news signals
-   (step_signals), the market's exact end (sooner first), the newest news,
-   the story key. One card per Polymarket event, per story
-   family (a shared country, person, company or tag: story_family) and per
-   decider (a bare role, "The Board", is no one: the subject counts); one
-   dated answer at most. Three whenever three candidates exist.
-8. Cards: Polymarket's own question, tidied (clean_question), for an
-   any-day story its nearest deadline at least 3 days away (else the
-   nearest still open after the list's day, else the nearest; a dated
-   answer's nearest: card_market, which the ranking's due day and the
-   readings read too), its timing (card_timing: that market's own deadline
-   as the market words it, Polymarket's endDate of that market in UTC and
-   Toronto time, a dated answer's reveal date and the start of that day in
-   Toronto, when the list is written and the time left from then to the
-   market's end, or for a dated answer to its reveal day), the kind's "who would
-   know first" sentence, the step on the card only when a step that counts
-   moved the story up (the best: kinds.card_headline, news agencies first;
-   else none, never a headline that is no step), Polymarket's dates, 14
-   days of headlines, each report once, by its original (no retelling and
-   no aggregator's copy, but a step's retelling the card's place rests on:
-   card_headlines). Stored per day (open_runs, open_cards, open_listed) and
-   written to web/public/data/open.json (web/src/types.ts OpenData),
-   newest day first, each day cut to three.
+When something is down:
 
-When the "already out" model is down (every try of a reading request
-failed, the key was refused or the day's allowance is spent), the day keeps
-the last list's cards that are still candidates and not held back, adds
-none, and is stored as "not updated today"; but a list already made that
-day stands as it was (and the run's report says so, watchlist.problems).
-The step readings go to kinds.STEP_FALLBACK_MODEL while Gemma is busy
-(make_step_client). Both being down (three step readings in a row failed,
-every step reading failed, or the gated step gave up waiting for them: 2
-hours at most, watchlist.steps.GATE_WAIT_MAX_S) only stops the step readings
-(Run.steps_down): the list is made without new ones, and each card of the
-last list that held its place by a step keeps that step while its market is
-open (Run.keep_step_cards), so a day with no readings never drops a step
-card for the stories due soonest. When
-Polymarket does not answer the pool's walk, the run stops before it changes
-anything, and open.json and the stored days stay as they were. The news feed
-counts as down after NEWS_DOWN_AFTER searches in a row failed every try (a feed that
-refuses the machine would otherwise take hours of retries): the day is kept
-the same way, no model is asked
-after it, and a card that stays keeps the headlines it had. One step
-reading that fails while the model answers others
-only leaves that story unread: its headlines count as new at the next
-run. A naming request the
-model gives up on only stops the naming: the unnamed stories wait for the
-next run.
+- The "already out" model or the news: the day keeps the last list's cards that can still take a place, adds none and
+  is "not updated today"; a list already made that day stands.
+- The step model and its fallback: only the step readings stop (Run.steps_down). The list is made without them, and a
+  card that held its place by a step keeps it (Run.keep_step_cards).
+- Polymarket's walk: the run stops before it changes anything.
+- The time budget: no new request starts. Every reading is stored as it arrives, so the next run asks only the rest.
 
-The daily run (watchlist.steps) runs this list in steps on Vercel, each to
-its own deadline: the walk, the names, the news, the step readings, the
-"already out" readings and the publish are separate jobs, and a Run built
-for one (make_run) reads what the earlier ones stored. A Run's time budget
-(a common.Budget, or the step's) stops it: no step reading starts in its
-last out_reserve_minutes, which are kept for the "already out" readings,
-and no model request at all starts once it is spent. Every reading is stored as it arrives, so nothing read is lost and
-the next run does not ask it again; the stories left unread wait for the
-next run (their headlines count as new then), and the day's list
-is made from what was read: a step only the first step reading reached
-does not count yet, and a story whose "already out" check was not reached
-that day is not listed. Such a day
-is still "updated". No news search starts once the budget is spent either:
-the news then counts as down for the day, as above. A daily-run step's Run is
-gated (Run.gate, watchlist.steps.Gate): before its first request it checks that its model is
-free (ai.Client.probe), and a busy model makes it stop asking, keep every
-reading stored and leave the rest (Run.wait, Run.busy_left) instead of
-calling the model down, so the step waits outside and its next claim asks
-only what is still missing. A Run with no gate behaves as above. A catch-up
-run (the daily run's catch-up, watchlist.steps) reads only the steps and "already out" checks the day's run
-left unread and rebuilds that day's list from its stored searches, with no
-news search, no naming and no new pool entry. Searches not stored, or
-nothing read that changes the list: it stays as it was.
+The daily run (watchlist.steps) runs the walk, the names, the news, the readings and the publish as separate jobs; a
+Run built for one (make_run) reads what the earlier ones stored. A gated Run (Run.gate, watchlist.steps.Gate) checks
+that its model is free before its first request and stops asking while it is busy, so the step waits outside. A
+catch-up run reads only what the day's run left unread and rebuilds the list from the stored searches; when they are
+not stored, or nothing read changes the list, it stays as it was.
 """
 import hashlib
 import json
@@ -276,7 +61,8 @@ from datetime import datetime, timedelta, timezone
 from backend.contract import LISTS
 from backend.outcomes import submit
 from watchlist import ai, filters, kinds as K, news, store
-from watchlist.common import DAY, Budget, iso, local_bounds, local_day, local_iso, log, now_epoch, to_epoch
+from watchlist.common import (DAY, MONTH, MONTH_NUM, Budget, iso, local_bounds, local_day, local_iso, log, now_epoch,
+                              to_epoch)
 
 # Days kept in open.json (2026-12-04, the user: "publish one or two days"): the page reads the newest list and the
 # last updated list's run time (OpenNow.tsx), the catalog the newest two days' cards (sync.OPEN_DAYS: a card a
@@ -376,12 +162,7 @@ LEFT_FOR = (("names", "to name"), ("steps 1", "first step reading(s)"), ("steps 
 
 # ── pool ─────────────────────────────────────────────────────────────────────
 
-_MONTH_NUM = {m: i for i, names in enumerate(
-    (("jan", "january"), ("feb", "february"), ("mar", "march"), ("apr", "april"), ("may",), ("jun", "june"),
-     ("jul", "july"), ("aug", "august"), ("sep", "sept", "september"), ("oct", "october"), ("nov", "november"),
-     ("dec", "december")), 1) for m in names}
-_MONTH_DAY = re.compile(r"\b(" + "|".join(sorted(_MONTH_NUM, key=len, reverse=True)) +
-                        r")\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s*((?:19|20)\d\d)\b)?", re.I)
+_MONTH_DAY = re.compile(r"\b" + MONTH + r"\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s*((?:19|20)\d\d)\b)?", re.I)
 # A time of day right after a written date ("December 17, 2026, 11:59 PM ET", "Dec 31, 2026 at 12 PM ET"): the
 # rules' deadline carries one; a release date or the start of a range they also write does not
 _TIME_AFTER = re.compile(r"(?:,\s*|\s+)(?:at\s+)?(?:\d{1,2}(?::\d{2})?\s*[ap]\.?\s?m\b\.?|\d{1,2}:\d{2}\b|noon\b|"
@@ -395,7 +176,7 @@ def _written_day(text, end, timed=False):
     for m in _MONTH_DAY.finditer(text):
         if timed and not _TIME_AFTER.match(text, m.end()):
             continue
-        month, day = _MONTH_NUM[m.group(1).lower()], int(m.group(2))
+        month, day = MONTH_NUM[m.group(1).lower()], int(m.group(2))
         years = [int(m.group(3))] if m.group(3) else [end.year, end.year - 1]
         for y in years:
             try:
@@ -1166,15 +947,6 @@ def make_step_client(gated=False):
                      min_interval=STEP_INTERVAL, wait_after_last=not gated, pass_over_s=STEP_PASS_OVER_S)
 
 
-def answers_by_id(parsed, key):
-    items = parsed.get(key) if isinstance(parsed, dict) else parsed
-    out = {}
-    for a in items if isinstance(items, list) else []:
-        if isinstance(a, dict) and a.get("id") is not None:
-            out.setdefault(str(a["id"]).strip(), a)
-    return out
-
-
 def _hhmm(h):
     """A headline's time as the model reads it; a report its source dated but did not time says so."""
     t = to_epoch(h.get("published"))
@@ -1603,9 +1375,8 @@ def story_headlines(raw, names, queries, now):
     for h in raw:
         ts = K.effective_ts(h.get("published"))
         title = h.get("title") or ""
-        if ts is None or not (lo <= ts <= now) or K.is_odds(title, h.get("source")):
-            continue
-        if not on_topic(title, names, queries):
+        if ts is None or not (lo <= ts <= now) or not on_topic(title, names, queries) or \
+                K.is_odds(title, h.get("source")):
             continue
         k = K.normalise_title(title).lower()
         cand = dict(_bare(h), ts=ts)
@@ -2619,7 +2390,7 @@ class Run:
                  news_cache=None, news_limit=None, sleep=time.sleep, step_client=None, workers=STEP_WORKERS,
                  read_steps=True, budget=None, catch_up=False, cached_news=False, naming=True,
                  label_cache_only=False, reads_left=None, out_left=None, on_answer=None,
-                 out_reserve_minutes=OUT_RESERVE_MINUTES, record_pool=True, gate=None, written_at=None):
+                 out_reserve_minutes=OUT_RESERVE_MINUTES, pool=None, gate=None, written_at=None):
         self.conn = conn
         self.written_at = written_at     # when the cards are written (the publish's clock): their time left counts
                                          # from it (card_timing); None: from the run's time
@@ -2638,7 +2409,7 @@ class Run:
         self.out_left = out_left         # "already out" readings the day's cap leaves (None: no cap)
         self.on_answer = on_answer       # called with each reading stored: (story, sha1, version, run, data, model)
         self.out_reserve_minutes = out_reserve_minutes
-        self.record_pool = record_pool   # False: an event entering the pool is not recorded (the walk step did it)
+        self.pool = pool                 # the pool as the walk step made it ({"counts", "events"}): no walk of its own
         self.answered = set()            # stories read as out: never listed again (read_as_out)
         self.catch_up = catch_up         # a catch-up run: no news search, no new pool entry
         self.unsearched = set()          # catch-up or cached_news: stories none of whose searches the day stored
@@ -2671,7 +2442,6 @@ class Run:
         self._due = {}                   # {story: due_of()}, read once a run (since the stories were built)
         self.news_down = False           # the news feed was given up on (NEWS_DOWN_AFTER failures in a row)
         self.searched = set()            # stories whose searches all ran this run
-        self.label_client = None         # the labeller's own client (reveal dates)
         self.names_down = None           # why naming stopped part way, when it did
         self.requests = Counter()        # model requests made, by purpose
         self.counts = Counter()
@@ -2720,18 +2490,21 @@ class Run:
 
     # 1-3: pool, stories, names
     def build_pool(self):
+        if self.pool is not None:
+            self.events = self.pool["events"]
+            self.counts.update(self.pool["counts"])
+            self.first_seen = {k: v["first_seen_ts"] for k, v in store.pool_entries(self.conn).items()}
+            return self.events
         events = self.walk()
         self.counts["walked events ($10k+)"] = len(events)
         entries = store.pool_entries(self.conn)
-        pool, entering, why = walk_pool(events, self.now, entries)
+        pool, entering, _ = walk_pool(events, self.now, entries)
         if self.catch_up:                      # an event new since the day's run enters at the next one
             new = {str(e.get("id")) for e, _ in entering}
             pool, entering = [p for p in pool if p["id"] not in new], []
-        if self.record_pool:
-            for e, capped in entering:
-                store.record_pool_entry(self.conn, e.get("id"), e.get("slug"), e.get("title"), True, self.now,
-                                        capped=capped)
-            entries = store.pool_entries(self.conn)
+        for e, capped in entering:
+            store.record_pool_entry(self.conn, e.get("id"), e.get("slug"), e.get("title"), True, self.now, capped=capped)
+        entries = store.pool_entries(self.conn)
         self.counts["events in the pool (pass the closed list's rules)"] = len(pool)
         self.counts["of them entering the pool today"] = len(entering)
         self.left_out = Counter()
@@ -2751,7 +2524,6 @@ class Run:
                     self.left_out[x["filing"].kind] += 1
                 else:
                     kept.append(x)
-        self.pool_why = why
         self.counts["events left out by their words"] = sum(self.left_out.values())
         self.counts["any-day events (word rules)"] = sum(1 for e in kept if e["filing"].place == "any_day")
         self.counts["dated events (word rules)"] = sum(1 for e in kept if e["filing"].place == "dated")
@@ -2845,7 +2617,7 @@ class Run:
                 continue
             finally:
                 self.requests["names"] += 1
-            got = answers_by_id(parsed, "names")
+            got = ai.answers_by_id(parsed, "names")
             for it, s in zip(items, chunk):
                 kind, names = check_names(s["kind"], got.get(it["id"]), story_text(s), story_rules(s))
                 if not names:
@@ -2878,7 +2650,6 @@ class Run:
         client = self.client if self.client is not None and not isinstance(self.client, ai.Client) else \
             ai.Client(models=(K.OPEN_MODEL,))
         before = client.stats["requests"] if isinstance(client, ai.Client) else None
-        self.label_client = client
         try:
             labels = ai.label_markets(heads, conn=self.conn, events=events, today=self.today, client=client,
                                       budget=Budget(0) if self.label_cache_only else self.budget, workers=1)
@@ -3639,7 +3410,7 @@ class Run:
                 if len(chunk) > 1:
                     queue += [[j] for j in chunk]
                 continue
-            got = answers_by_id(parsed, "answers")
+            got = ai.answers_by_id(parsed, "answers")
             missing = []
             for it, j in zip(items, chunk):
                 a = got.get(it["id"])
@@ -3948,7 +3719,7 @@ def make_run(conn, now=None, client=None, walk=None, search=None, news_limit=Non
     searches' store (default a NewsCache); before_news(run): called just before the news is gathered (the daily run's
     steps load the stored searches then). gate: a daily-run step's watchlist.steps.Gate (Run's; its default clients
     are then the gated ones). knobs: Run's other settings (cached_news, naming, label_cache_only, reads_left,
-    out_left, on_answer, out_reserve_minutes, record_pool, written_at)."""
+    out_left, on_answer, out_reserve_minutes, pool, written_at)."""
     g = {"gated": True} if gate is not None else {}
     names_client = client or open_client(**g)
     steps_client = step_client if step_client is not None else client if client is not None else make_step_client(**g)

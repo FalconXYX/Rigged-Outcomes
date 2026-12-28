@@ -30,6 +30,7 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from helpers import raises, run_checks  # noqa: E402
 import requests  # noqa: E402
 
 from watchlist import ai, store  # noqa: E402
@@ -125,14 +126,6 @@ def answer(mid, type_="predecided_reveal", kind="scheduled", date="2027-03-15",
 
 def batch_reply(answers, model="gemini-3.5-flash-lite"):
     return FakeResp(200, interaction(json.dumps({"labels": answers}), model=model))
-
-
-def raises(fn, exc):
-    try:
-        fn()
-    except exc as e:
-        return e
-    raise AssertionError(f"{fn} did not raise {exc.__name__}")
 
 
 # ── response parsing ─────────────────────────────────────────────────────────
@@ -360,7 +353,7 @@ def test_validate_a_past_reveal_is_awaiting_resolution():
     from datetime import date, datetime, timezone
     assert ai.validate(a, rules, today=date(2026, 11, 4))["reveal_kind"] == ai.REVEALED
     assert ai.validate(a, rules, today=datetime(2026, 11, 4, 1, tzinfo=timezone.utc))["reveal_kind"] == ai.REVEALED
-    assert ai.REVEALED not in ai.REVEAL_KINDS and ai.REVEALED in ai.LABEL_REVEAL_KINDS  # never asked of the model
+    assert ai.REVEALED not in ai.REVEAL_KINDS  # never asked of the model
 
 
 def test_validate_a_quote_too_short_to_count():
@@ -809,18 +802,16 @@ def test_label_markets_caches_by_id_and_rules():
         assert len(c.session.calls) == 4
 
 
-def test_label_markets_save_false_and_prompt_version():
+def test_label_markets_prompt_version():
     conn = store.connect(":memory:")
     with fake_key():
         c = client(replier())
-        ai.label_markets([market("1")], conn=conn, client=c, save=False)
-        assert store.get_ai_label(conn, "1", ai.rules_sha1(RULES)) is None
         ai.label_markets([market("1")], conn=conn, client=c)
         old = ai.PROMPT_VERSION
         try:
             ai.PROMPT_VERSION = "older"
             ai.label_markets([market("1")], conn=conn, client=c)             # stale cached label -> asked again
-            assert len(c.session.calls) == 3
+            assert len(c.session.calls) == 2
         finally:
             ai.PROMPT_VERSION = old
 
@@ -930,16 +921,4 @@ def no_network(*a, **k):
 
 if __name__ == "__main__":
     requests.Session.post = no_network       # belt and braces: the fakes never get here
-    checks = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
-    failed = []
-    for fn in checks:
-        try:
-            fn()
-            print(f"PASS {fn.__name__}", flush=True)
-        except Exception as e:
-            failed.append(fn.__name__)
-            import traceback
-            traceback.print_exc()
-            print(f"FAIL {fn.__name__}: {e}", flush=True)
-    print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed")
-    sys.exit(1 if failed else 0)
+    run_checks(globals())

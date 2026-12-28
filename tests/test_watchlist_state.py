@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from fake_api import FakeApi  # noqa: E402
+from helpers import run_checks  # noqa: E402
 from watchlist import ai, blobs, state as S, store  # noqa: E402
 from watchlist.common import DAY, iso, to_epoch  # noqa: E402
 
@@ -39,7 +40,7 @@ def filled(conn=None):
     conn = conn or store.connect(":memory:")
     store.save_ai_label(conn, "m1", "r1", {"type": "other", "reveal_kind": "none"}, "fake", True, {"a": 1})
     store.save_closed_check(conn, "0xabc", "closed-check-5", {"verdict": "weak", "headlines": [{"title": "é ✓"}]})
-    store.record_pool_entry(conn, "e1", "ev-1", "Jane Roe out?", True, NOW - 3 * DAY, capped=["9"])
+    store.record_pool_entry(conn, "e1", "ev-1", "Jane Roe\u2028out?", True, NOW - 3 * DAY, capped=["9"])
     store.save_filing(conn, "e1", "us_official", {"subject": "Jane Roe"}, "rule", story="jane roe")
     store.save_open_answer(conn, "jane roe", "sha1", "open-step-1", 1, {"steps": [], "given": []}, "gemma",
                            created_at=NOW - DAY)
@@ -119,14 +120,14 @@ def test_unknown_columns_are_left_out():
     line["new_column"] = "x"
     data = (json.dumps(line, sort_keys=True) + "\n").encode()
     m = json.loads(files["manifest.json"])
-    m["tables"]["open_filings"]["sha256"] = S._sha256(data)
+    m["tables"]["open_filings"]["sha256"] = S.blobs.sha256(data)
     conn = store.connect(":memory:")
     with quiet():
         S.load_files(conn, dict(files, **{"open_filings.jsonl": data, "manifest.json": json.dumps(m).encode()}))
     assert rows(conn, "open_filings")[0]["kind"] == "us_official"
     # a state saved before a table left the format still loads (the extra table is left alone)
     m = json.loads(files["manifest.json"])
-    m["tables"]["open_reviews"] = {"rows": 1, "sha256": S._sha256(b"{}\n")}
+    m["tables"]["open_reviews"] = {"rows": 1, "sha256": S.blobs.sha256(b"{}\n")}
     with quiet():
         S.load_files(store.connect(":memory:"), dict(files, **{"open_reviews.jsonl": b"{}\n",
                                                                "manifest.json": json.dumps(m).encode()}))
@@ -431,6 +432,8 @@ def test_prune():
     conn = filled()
     old = NOW - 70 * DAY
     store.save_open_answer(conn, "jane roe", "old", "open-out-1", 1, {"x": 1}, created_at=old)
+    store.save_open_answer(conn, "jane roe", "old step", "open-step-2", 1, {"answered": ["a headline"]}, created_at=old)
+    store.save_open_answer(conn, "acme", "read as out", "open-out-2", 1, {"answered": True}, created_at=old)
     store.save_open_answer(conn, "jane roe", "recent", "open-out-1", 1, {"x": 1}, created_at=NOW - 30 * DAY)
     with store.transaction(conn):
         conn.execute("INSERT INTO closed_checks VALUES ('0xold', 'v', '{}', ?)", (NOW - 50 * DAY,))
@@ -438,10 +441,10 @@ def test_prune():
         store.save_open_day(conn, day, status, to_epoch(f"{day}T04:00:00Z"), [],
                             info={"awaiting": [1], "seen_step_headlines": ["a"], "held_back_stories": ["b"],
                                   "searched": ["c"], "new_today": 2})
-    assert S.prune(conn, NOW, dry_run=True) == {"open_answers": 1, "closed_checks": 1, "open_runs notes": 2}
-    assert len(rows(conn, "open_answers")) == 3                          # a dry run removes nothing
-    assert S.prune(conn, NOW) == {"open_answers": 1, "closed_checks": 1, "open_runs notes": 2}
-    assert {r["headlines_sha1"] for r in rows(conn, "open_answers")} == {"sha1", "recent"}
+    assert S.prune(conn, NOW, dry_run=True) == {"open_answers": 2, "closed_checks": 1, "open_runs notes": 2}
+    assert len(rows(conn, "open_answers")) == 5                          # a dry run removes nothing
+    assert S.prune(conn, NOW) == {"open_answers": 2, "closed_checks": 1, "open_runs notes": 2}
+    assert {r["headlines_sha1"] for r in rows(conn, "open_answers")} == {"sha1", "recent", "read as out"}
     assert {r["condition_id"] for r in rows(conn, "closed_checks")} == {"0xabc"}
     infos = {r["day"]: json.loads(r["info"]) for r in rows(conn, "open_runs")}
     assert infos["2026-10-20"] == {"new_today": 2} and infos["2026-10-21"] == {"new_today": 2}
@@ -496,16 +499,4 @@ def test_prune_leaves_the_next_days_cards_as_they_were():
 
 
 if __name__ == "__main__":
-    checks = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
-    failed = []
-    for fn in checks:
-        try:
-            fn()
-            print(f"PASS {fn.__name__}", flush=True)
-        except Exception as e:
-            failed.append(fn.__name__)
-            import traceback
-            traceback.print_exc()
-            print(f"FAIL {fn.__name__}: {e}", flush=True)
-    print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed")
-    sys.exit(1 if failed else 0)
+    run_checks(globals())

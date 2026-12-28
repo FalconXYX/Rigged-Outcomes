@@ -17,20 +17,17 @@
 .mt-plot svg {
   position: absolute;
   inset: 0;
-  display: block;
   overflow: visible;
 }
 
 .mt-guide {
   stroke: var(--borderColor-muted);
-  stroke-width: 1;
   stroke-dasharray: 3 4;
   shape-rendering: crispEdges;
 }
 
 .mt-base {
   stroke: var(--borderColor-default);
-  stroke-width: 1;
   shape-rendering: crispEdges;
 }
 
@@ -38,12 +35,10 @@
   fill: none;
   stroke: var(--c-crowd);
   stroke-opacity: 0.5;
-  stroke-width: 1;
 }
 
 .mt-event-line {
   stroke: var(--c-event);
-  stroke-width: 1;
   stroke-dasharray: 2 3;
   opacity: 0.75;
 }
@@ -59,7 +54,6 @@
 /* Proportional figures: MiniChart measures these labels on a canvas, which has no tabular-nums. */
 .mt-ticks text {
   fill: var(--fgColor-muted);
-  font-family: var(--fontStack-sansSerif);
   font-size: var(--ro-chart-text);
   font-weight: 500;
 }
@@ -73,7 +67,6 @@
   border-radius: var(--borderRadius-small);
   border: var(--borderWidth-thin) solid var(--borderColor-emphasis);
   background: var(--bgColor-default);
-  font-family: var(--fontStack-sansSerif);
   font-size: var(--ro-chart-text);
   font-weight: 600;
   line-height: 1.5;
@@ -118,7 +111,6 @@
 
 .mt-cross {
   stroke: var(--fgColor-muted);
-  stroke-width: 1;
   shape-rendering: crispEdges;
 }
 

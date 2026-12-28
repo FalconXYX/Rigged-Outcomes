@@ -349,7 +349,7 @@ export const tabularWidth = (text: string, font: string) => textWidth(text.repla
  * Time ticks for a UTC scale, thinned so their (multi-scale) labels never
  * collide: ask d3 for ~one tick per `target` px, then keep every k-th.
  */
-export function timeTicks(scale: d3.ScaleTime<number, number>, width: number, font: string, target = 110): Date[] {
+export function timeTicks(scale: d3.ScaleTime<number, number>, width: number, font: string, target: number): Date[] {
   let ticks = scale.ticks(Math.max(3, Math.round(width / target)));
   if (ticks.length < 2) return ticks;
   let maxW = 0;
@@ -378,8 +378,8 @@ export function pinCorner(
   card: { w: number; h: number },
   W: number,
   H: number,
-  inset = { x: 10, y: 8 },
 ): { corner: Corner; rect: Rect } {
+  const inset = { x: 10, y: 8 };
   const rectOf = (c: Corner): Rect => {
     const x0 = c[1] === "l" ? inset.x : W - inset.x - card.w;
     const y0 = c[0] === "t" ? inset.y : H - inset.y - card.h;

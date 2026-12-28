@@ -33,6 +33,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from helpers import raises, run_checks  # noqa: E402
 import test_backend_fakeworker as F  # noqa: E402
 import test_site_migrate as M  # noqa: E402
 
@@ -43,14 +44,6 @@ from watchlist import blobs, steps, sync  # noqa: E402
 OTHER = "0123456789ab"                       # a fingerprint other code stamped
 RUN = "daily:2026-11-19"                     # M.NOW is 04:00 in Toronto that day
 TMP = tempfile.TemporaryDirectory(prefix="ro-repair-")      # every step's folder, removed at exit
-
-
-def raises(fn, exc):
-    try:
-        fn()
-    except exc as e:
-        return e
-    raise AssertionError(f"{fn} did not raise {exc.__name__}")
 
 
 def versions(c, name=None):
@@ -308,16 +301,4 @@ def test_daily_begin_gives_the_repair_its_time_at_most():
 
 
 if __name__ == "__main__":
-    checks = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
-    failed = []
-    for fn in checks:
-        try:
-            fn()
-            print(f"PASS {fn.__name__}", flush=True)
-        except Exception as e:
-            failed.append(fn.__name__)
-            import traceback
-            traceback.print_exc()
-            print(f"FAIL {fn.__name__}: {e}", flush=True)
-    print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed")
-    sys.exit(1 if failed else 0)
+    run_checks(globals())

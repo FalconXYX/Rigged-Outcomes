@@ -1,11 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import { IconButton, Link } from "@primer/react";
 import { LinkExternalIcon, XIcon } from "@primer/octicons-react";
 import type { Whale } from "../../types";
-import { TipRow } from "../../components/ui";
+import { TipRow, useCardFocus } from "../../components/ui";
 import { BetMark } from "../../components/who";
 import { fmtInt, fmtOdds, fmtT, fmtUSD, polymarketProfile, shortAddr } from "../../lib/format";
-import { prefersReducedMotion } from "../../lib/useSize";
 import { useExit } from "../../lib/motion";
 
 /** Hover tooltip body for one whale position (same fields as the Dash hover). */
@@ -15,7 +14,7 @@ export function WhaleTip({ w, flags, hint = "click to pin" }: { w: Whale; flags:
       <div className="tip-title tl-tip-title">
         <BetMark flags={flags} />
         {/* mono: the UI font's contextual alternates would draw "0x" as "0×" */}
-        {w.label ? <span>{w.label}</span> : <span className="mono tl-tip-addr">{shortAddr(w.id)}</span>}
+        {w.label ? <span>{w.label}</span> : <span className="mono">{shortAddr(w.id)}</span>}
       </div>
       <TipRow value={fmtUSD(w.dollar)} label="Bet" />
       <TipRow value={fmtOdds(w.odds * 100)} label="Odds" />
@@ -69,22 +68,7 @@ export function PinnedWhale({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Focus moves into the card so keyboard users land on its actions (as in the
-  // traders view); a docked card is brought into view. Closing returns focus
-  // to whatever opened it (the chart), not <body>.
-  useLayoutEffect(() => {
-    const el = own.current;
-    if (!el) return;
-    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    el.focus({ preventScroll: true });
-    if (docked) el.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
-    return () => {
-      const activeEl = document.activeElement;
-      if (prev && prev !== el && prev.isConnected && (!activeEl || activeEl === document.body || el.contains(activeEl))) {
-        prev.focus({ preventScroll: true });
-      }
-    };
-  }, [w, docked]);
+  useCardFocus(own, w, docked, docked);
 
   const setRefs = (el: HTMLDivElement | null) => {
     own.current = el;
@@ -95,7 +79,7 @@ export function PinnedWhale({
   return (
     <div
       ref={setRefs}
-      className={`tl-pin ro-pop${docked ? " docked" : ""}${closing ? " is-closing" : ""}`}
+      className={`ro-pop${docked ? " docked" : ""}${closing ? " is-closing" : ""}`}
       style={style}
       tabIndex={-1}
       role="dialog"
@@ -107,9 +91,9 @@ export function PinnedWhale({
         <BetMark flags={flags} />
         {/* mono for the short address: the UI font's alternates would draw "0x" as "0×" */}
         <div className="tl-pin-name">{w.label ?? <span className="mono">{shortAddr(w.id)}</span>}</div>
-        <IconButton variant="invisible" size="small" className="tl-pin-close" icon={XIcon} onClick={() => setOpen(false)} aria-label="Close details" description="Esc" />
+        <IconButton variant="invisible" size="small" className="ro-pop-close" icon={XIcon} onClick={() => setOpen(false)} aria-label="Close details" description="Esc" />
       </div>
-      <code className="mono tl-pin-addr">{w.id}</code>
+      <code className="mono ro-pop-addr">{w.id}</code>
 
       <dl className="tl-pin-grid">
         <div>
@@ -133,7 +117,7 @@ export function PinnedWhale({
         </div>
       </dl>
 
-      <Link className="tl-pin-link" href={polymarketProfile(w.id)} target="_blank" rel="noopener noreferrer">
+      <Link className="ro-pop-link" href={polymarketProfile(w.id)} target="_blank" rel="noopener noreferrer">
         Polymarket
         <LinkExternalIcon size={12} />
         <span className="visually-hidden"> (opens in a new tab)</span>

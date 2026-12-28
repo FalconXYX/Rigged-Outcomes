@@ -19,6 +19,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from helpers import raises, run_checks  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
@@ -51,14 +52,6 @@ def fake_feed(pages):
 
 def page(rows, has_more, cursor):
     return {"data": rows, "pagination": {"limit": 1000, "offset": 0, "has_more": has_more, "next_cursor": cursor}}
-
-
-def raises(fn, exc):
-    try:
-        fn()
-    except exc as e:
-        return e
-    raise AssertionError(f"{fn} did not raise {exc.__name__}")
 
 
 # ── v2_pages ─────────────────────────────────────────────────────────────────
@@ -205,16 +198,4 @@ def test_scoring_a_wrong_sided_market_is_refused():
 
 
 if __name__ == "__main__":
-    checks = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
-    failed = []
-    for fn in checks:
-        try:
-            fn()
-            print(f"PASS {fn.__name__}", flush=True)
-        except Exception as e:
-            failed.append(fn.__name__)
-            import traceback
-            traceback.print_exc()
-            print(f"FAIL {fn.__name__}: {e}", flush=True)
-    print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed")
-    sys.exit(1 if failed else 0)
+    run_checks(globals())

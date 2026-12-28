@@ -9,8 +9,8 @@
 // if the API refuses it. One the API can't take right now (it doesn't
 // answer) stays, kept
 // in this browser, then sent once the API takes it (when the page asks again,
-// every half minute while one waits, or when the browser is back online). With
-// no API in the build the editor keeps markers in this browser.
+// every half minute while one waits, or when the browser is back online). A
+// build with no API reads as one that doesn't answer.
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Button, SkeletonBox, TextInput, Tooltip } from "@primer/react";
 import { CalendarIcon } from "@primer/octicons-react";
@@ -18,7 +18,7 @@ import { InlineError, PopUp } from "../../components/ui";
 import { duration, useDelayed } from "../../lib/motion";
 import type { AddedEvent, MarketData, MarketEvent } from "../../types";
 import { dayAfter, fmtT, torontoDay } from "../../lib/format";
-import { OFFLINE, WORDS, apiConfigured, apiGet, apiSend, dropUndo, localMarkers, saveUndo, setLocalMarkers, undoOf, type Marker } from "../../lib/api";
+import { OFFLINE, WORDS, apiGet, apiSend, dropUndo, localMarkers, saveUndo, setLocalMarkers, undoOf, type Marker } from "../../lib/api";
 import { byTime, merged, unsent, type Waiting } from "../../lib/retry";
 import { ToolButton } from "./ToolButton";
 import "./events.css";
@@ -39,13 +39,10 @@ export function withAddedEvents(market: MarketData, added: AddedEvent[], bounds:
   return { ...market, timeline: { ...market.timeline, events } };
 }
 
-/** "off": no API in the build (the markers are kept in this browser); "loading"; "ready": the API has answered. */
-export type MarkerStatus = "off" | "loading" | "ready";
-
 type MarkersReply = { listed: boolean; markers: Marker[] };
 type Kept = { events: AddedEvent[] };
 
-/** This page's markers per market as the API last gave them, so switching views shows them at once (the dev server's only copy without an API). */
+/** This page's markers per market as the API last gave them, so switching views shows them at once. */
 const session = new Map<string, Kept>();
 /** Markers added here that the API is taking now, per market: shown at once, taken off again if it refuses one. */
 const adding = new Map<string, Waiting[]>();
@@ -59,7 +56,8 @@ const waiting = (name: string) => localMarkers<Waiting>(name).filter((e) => type
 
 export type AddedEvents = {
   events: AddedEvent[];
-  status: MarkerStatus;
+  /** "ready": the API has answered, or didn't in time */
+  status: "loading" | "ready";
   /** add a marker; an error in words, or null once it is added */
   add: (t: number, label: string, slot?: HTMLElement | null) => Promise<string | null>;
   /** remove one of this browser's markers; an error in words, or null once it is gone */
@@ -69,8 +67,7 @@ export type AddedEvents = {
 };
 
 export function useAddedEvents(name: string): AddedEvents {
-  const first = (): { name: string; status: MarkerStatus } & Kept => {
-    if (!apiConfigured) return { name, status: "off", events: session.get(name)?.events ?? localMarkers<AddedEvent>(name) };
+  const first = (): { name: string; status: AddedEvents["status"] } & Kept => {
     const kept = session.get(name);
     return { name, status: kept ? "ready" : "loading", events: merged(kept?.events ?? [], waiting(name)) };
   };
@@ -89,10 +86,6 @@ export function useAddedEvents(name: string): AddedEvents {
   };
 
   useEffect(() => {
-    if (!apiConfigured) {
-      setState({ name, status: "off", events: session.get(name)?.events ?? localMarkers<AddedEvent>(name) });
-      return;
-    }
     api.current = session.get(name)?.events ?? [];
     setState(first());
     let live = true;
@@ -163,29 +156,17 @@ export function useAddedEvents(name: string): AddedEvents {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [name]);
 
-  /** A marker kept in this browser: with no API, its only copy; else one waiting to be sent. */
-  const keepHere = (t: number, label: string) => {
-    const e: Waiting = { id: `ev_${Date.now().toString(36)}`, t, label, source: "manual" };
-    if (current.status === "off") {
-      const events = [...current.events, e].sort(byTime);
-      session.set(name, { events });
-      setLocalMarkers(name, events.filter((x) => x.id.startsWith("ev_")));
-      setState((s) => (s.name === name ? { ...s, events } : s));
-    } else {
-      setLocalMarkers(name, [...waiting(name), e]);
-      show();
-    }
-    return null;
-  };
-
   const add = async (t: number, label: string, slot?: HTMLElement | null): Promise<string | null> => {
-    if (current.status === "off") return keepHere(t, label);
     const mine: Waiting = { id: `ev_${Date.now().toString(36)}`, t, label, source: "manual" };
     adding.set(name, [...(adding.get(name) ?? []), mine]);
     show();
     const r = await apiSend<{ marker: Marker; undo: string }>("POST", "/api/markers", { market: name, t, label }, { bot: "marker", slot });
     adding.set(name, (adding.get(name) ?? []).filter((x) => x !== mine));
-    if (!r.ok && OFFLINE.has(r.code)) return keepHere(t, label);
+    if (!r.ok && OFFLINE.has(r.code)) {
+      setLocalMarkers(name, [...waiting(name), mine]); // it waits in this browser to be sent
+      show();
+      return null;
+    }
     if (!r.ok || !r.data?.marker) {
       show();
       return r.ok ? WORDS.other : r.words;
@@ -199,13 +180,6 @@ export function useAddedEvents(name: string): AddedEvents {
   };
 
   const remove = async (id: string): Promise<string | null> => {
-    if (current.status === "off") {
-      const events = current.events.filter((e) => e.id !== id);
-      session.set(name, { events });
-      setLocalMarkers(name, events.filter((x) => x.id.startsWith("ev_")));
-      setState((s) => (s.name === name ? { ...s, events } : s));
-      return null;
-    }
     if (id.startsWith("ev_")) {
       setLocalMarkers(name, waiting(name).filter((e) => e.id !== id));
       show();
@@ -222,7 +196,7 @@ export function useAddedEvents(name: string): AddedEvents {
     return null;
   };
 
-  const canRemove = (id: string) => current.status === "off" || id.startsWith("ev_") || undoOf(id) != null;
+  const canRemove = (id: string) => id.startsWith("ev_") || undoOf(id) != null;
 
   return { events: current.events, status: current.status, add, remove, canRemove };
 }

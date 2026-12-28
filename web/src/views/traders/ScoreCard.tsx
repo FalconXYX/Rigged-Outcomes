@@ -2,12 +2,11 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode }
 import { IconButton, Link } from "@primer/react";
 import { LinkExternalIcon, XIcon } from "@primer/octicons-react";
 import type { RubricDisplay, Trader, TraderSpectrum } from "../../types";
-import { TipRow } from "../../components/ui";
+import { TipRow, useCardFocus } from "../../components/ui";
 import { WhoIcon } from "../../components/who";
 import { fmtInt, fmtPct, fmtUSD, polymarketProfile, shortAddr } from "../../lib/format";
 import type { Group } from "./groups";
 import { answerOf, bandColor, bandOf, formatFact, levelSegments, likeliestLevel, spokenFact } from "./spectrum";
-import { prefersReducedMotion } from "../../lib/useSize";
 import { useExitCopy } from "./TraderCard";
 import "./cards.css";
 
@@ -132,23 +131,8 @@ export function PinCard({
     if (Math.abs(r.width - box.w) > 0.5 || Math.abs(r.height - box.h) > 0.5) setBox({ w: r.width, h: r.height });
   });
 
-  // Move focus into the card so keyboard users land on its actions, and bring
-  // it into view: a docked card (narrow screens) sits below the chart, and a
-  // card pinned from the spectrum strip opens on the chart under it.
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const prev = document.activeElement instanceof HTMLElement || document.activeElement instanceof SVGElement ? document.activeElement : null;
-    el.focus({ preventScroll: true });
-    el.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
-    return () => {
-      // Closing returns focus to whatever opened the card (chart or tile), not <body>.
-      const active = document.activeElement;
-      if (prev && prev !== el && prev.isConnected && (!active || active === document.body || el.contains(active))) {
-        prev.focus({ preventScroll: true });
-      }
-    };
-  }, [trader, docked]);
+  // a card pinned from the spectrum strip opens on the chart under it, so it is brought into view too
+  useCardFocus(ref, trader, docked);
 
   const style: CSSProperties = {};
   if (!docked && anchor && container) {
@@ -180,11 +164,11 @@ export function PinCard({
           <GroupKey group={group} />
           {group.label}
         </span>
-        <IconButton variant="invisible" size="small" className="tr-pin-close" icon={XIcon} onClick={onClose} aria-label="Close details" description="Esc" />
+        <IconButton variant="invisible" size="small" className="ro-pop-close" icon={XIcon} onClick={onClose} aria-label="Close details" description="Esc" />
       </div>
 
       {/* One click selects the whole address. */}
-      <code className="mono tr-pin-addr">{trader.id}</code>
+      <code className="mono ro-pop-addr">{trader.id}</code>
 
       {s ? (
         <SpectrumBreakdown rubric={rubric} s={s} trader={trader} share={pctLabel(share)} />
@@ -206,7 +190,7 @@ export function PinCard({
         </div>
       )}
 
-      <Link className="tr-pin-link" href={polymarketProfile(trader.id)} target="_blank" rel="noopener noreferrer">
+      <Link className="ro-pop-link" href={polymarketProfile(trader.id)} target="_blank" rel="noopener noreferrer">
         Polymarket
         <LinkExternalIcon size={12} />
         <span className="visually-hidden"> (opens in a new tab)</span>

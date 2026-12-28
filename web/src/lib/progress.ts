@@ -6,8 +6,7 @@ import { useSyncExternalStore } from "react";
 let pending = 0;
 const subs = new Set<() => void>();
 
-// Deferred: React.lazy starts its load during a render, where a synchronous store update is not allowed.
-const emit = () => queueMicrotask(() => subs.forEach((f) => f()));
+const emit = () => subs.forEach((f) => f());
 
 /** Counts `p` as a pending load until it settles, either way; returns `p` itself. */
 export function trackLoad<T>(p: Promise<T>): Promise<T> {

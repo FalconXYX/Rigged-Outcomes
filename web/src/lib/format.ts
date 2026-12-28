@@ -130,14 +130,13 @@ export const httpsOnly = (url: unknown): string | null => (typeof url === "strin
 
 /**
  * Typographic quotes for display text: apostrophes become ’, double quotes
- * become “…”, or ‘…’ when the text is itself shown inside “…” (`nested`).
+ * become “…”.
  * For on-screen titles only; leave data and document.title as they are.
  */
-export function smartQuotes(text: string, { nested = false }: { nested?: boolean } = {}): string {
-  const [open, close] = nested ? ["‘", "’"] : ["“", "”"];
+export function smartQuotes(text: string): string {
   return text
-    .replace(/(^|[\s([{\u2014\u2013-])"/g, `$1${open}`)
-    .replace(/"/g, close)
+    .replace(/(^|[\s([{\u2014\u2013-])"/g, "$1“")
+    .replace(/"/g, "”")
     .replace(/(^|[\s([{\u2014\u2013-])'/g, "$1‘")
     .replace(/'/g, "’");
 }

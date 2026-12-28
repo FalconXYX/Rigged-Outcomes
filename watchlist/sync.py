@@ -51,7 +51,6 @@ from watchlist.common import ROOT, SITE_DATA_DIR, iso, local_day, local_iso, loc
 TIMEOUT = 20
 RETRY_WAITS = (2, 8, 30)          # seconds before each retry of a 429, a 5xx or a network error
 OPEN_DAYS = 2                     # open-list days whose cards visitors may watch
-ADDED_PREFIX = "market:"          # the added markets' blobs (watchlist.blobs)
 MARKETS_FILE = os.path.join(ROOT, "markets.json")
 CLOSED_JSON = os.path.join(SITE_DATA_DIR, "closed.json")
 OPEN_JSON = os.path.join(SITE_DATA_DIR, "open.json")
@@ -74,22 +73,6 @@ class ApiError(Exception):
     def outage(self):
         """The API is down or busy (a network error, a 429 or a 5xx), not refusing."""
         return not self.refused and (self.status is None or self.status == 429 or self.status >= 500)
-
-
-def _env(name):
-    """A setting from the environment, else from ../.env (the repo's parent), read the way ai.api_key reads
-    the Gemini key. Never logged."""
-    v = (os.environ.get(name) or "").strip()
-    if v or not os.path.exists(ai.ENV_FILE):
-        return v
-    with open(ai.ENV_FILE, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line.startswith("export "):
-                line = line[7:].strip()
-            if line.startswith(f"{name}="):
-                v = line.split("=", 1)[1].split(" #", 1)[0].strip().strip('"').strip("'")
-    return v
 
 
 class Client:
@@ -139,7 +122,7 @@ class Client:
 
 def client(retry_waits=RETRY_WAITS):
     """The Client for WATCHLIST_API_URL and WATCHLIST_JOB_TOKEN, or None when either is unset."""
-    url, token = _env("WATCHLIST_API_URL"), _env("WATCHLIST_JOB_TOKEN")
+    url, token = ai.setting("WATCHLIST_API_URL"), ai.setting("WATCHLIST_JOB_TOKEN")
     return Client(url, token, retry_waits=retry_waits) if url and token else None
 
 
@@ -382,7 +365,7 @@ def catalog_payload(markets_path=MARKETS_FILE, closed_path=CLOSED_JSON, open_pat
     return out
 
 
-def run_summary(conn, closed_path=CLOSED_JSON, started_at=None, added=0, failed=0):
+def run_summary(conn, closed_path=CLOSED_JSON, started_at=None):
     """One line for the run's report."""
     from watchlist import opennow
     parts = []
@@ -396,8 +379,6 @@ def run_summary(conn, closed_path=CLOSED_JSON, started_at=None, added=0, failed=
     parts.append("closed list: " + ("updated" if gen and started_at and (to_epoch(gen) or 0) >= int(started_at)
                                     else f"as of {local_iso(to_epoch(gen))[:16].replace('T', ' ')}" if gen
                                     else "none yet"))
-    if added or failed:
-        parts.append(f"{added} market(s) added" + (f", {failed} failed" if failed else ""))
     return "; ".join(parts)
 
 

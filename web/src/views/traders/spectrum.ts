@@ -160,7 +160,6 @@ export interface SpectrumDot {
   x: number;
   y: number;
   r: number;
-  band: RubricBand;
 }
 
 /** x in px of a score on a strip `width` px wide, inset by `pad` on both ends. */
@@ -181,21 +180,19 @@ export function layoutSpectrum(
   rubric: RubricDisplay,
   traders: readonly Trader[],
   width: number,
-  opts: { rMin?: number; rMax?: number; gap?: number; pad?: number; maxHeight?: number } = {},
-): { dots: SpectrumDot[]; height: number; scale: number } {
-  const gap = opts.gap ?? 1;
-  const pad = opts.pad ?? (opts.rMax ?? 11);
-  const maxHeight = opts.maxHeight ?? Infinity;
+  { rMin, rMax, pad, maxHeight }: { rMin: number; rMax: number; pad: number; maxHeight: number },
+): { dots: SpectrumDot[]; height: number } {
   let scale = 1;
-  let out = beeswarm(rubric, traders, width, (opts.rMin ?? 2.5) * scale, (opts.rMax ?? 11) * scale, gap, pad);
+  let out = beeswarm(rubric, traders, width, rMin, rMax, pad);
   for (let i = 0; i < 6 && out.height > maxHeight; i++) {
     scale *= Math.max(0.35, Math.sqrt(maxHeight / out.height) * 0.97);
-    out = beeswarm(rubric, traders, width, Math.max(1.2, (opts.rMin ?? 2.5) * scale), Math.max(2, (opts.rMax ?? 11) * scale), gap, pad);
+    out = beeswarm(rubric, traders, width, Math.max(1.2, rMin * scale), Math.max(2, rMax * scale), pad);
   }
-  return { ...out, scale };
+  return out;
 }
 
-function beeswarm(rubric: RubricDisplay, traders: readonly Trader[], width: number, rMin: number, rMax: number, gap: number, pad: number) {
+function beeswarm(rubric: RubricDisplay, traders: readonly Trader[], width: number, rMin: number, rMax: number, pad: number) {
+  const gap = 1;
   const rows: number[] = [];
   let maxPos = 0;
   traders.forEach((t, i) => {
@@ -223,7 +220,7 @@ function beeswarm(rubric: RubricDisplay, traders: readonly Trader[], width: numb
         break;
       }
     }
-    placed.push({ row, x, y, r, band: bandOf(rubric, s.score) });
+    placed.push({ row, x, y, r });
     height = Math.max(height, y + r);
   }
   placed.sort((a, b) => b.r - a.r || a.row - b.row); // draw big first, so small dots stay visible on top
@@ -235,8 +232,7 @@ function beeswarm(rubric: RubricDisplay, traders: readonly Trader[], width: numb
 export interface LevelSegment {
   level: number;
   label: string;
-  /** Start and width, as fractions of the bar. */
-  from: number;
+  /** Its share of the bar. */
   width: number;
   /** The band colour of the level's place on the scale (lowest level = lowest band). */
   color: string;
@@ -248,14 +244,11 @@ export function levelSegments(rubric: RubricDisplay, q: RubricQuestion, p: reado
   const n = levels.length;
   const [lo, hi] = rubric.scale;
   const sum = levels.reduce((a, _, i) => a + Math.max(0, p[i] ?? 0), 0) || 1;
-  let from = 0;
   return levels.map((label, level) => {
     const width = Math.max(0, p[level] ?? 0) / sum;
     // The level's place on the scale: the lowest level at the bottom band, the top level at the top band.
     const at = n > 1 ? lo + ((hi - lo) * level) / (n - 1) : lo;
-    const seg = { level, label, from, width, color: bandColor(bandOf(rubric, at)) };
-    from += width;
-    return seg;
+    return { level, label, width, color: bandColor(bandOf(rubric, at)) };
   });
 }
 

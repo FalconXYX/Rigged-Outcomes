@@ -33,6 +33,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from helpers import run_checks  # noqa: E402
 from watchlist import kinds as K  # noqa: E402
 from watchlist import upsets as up  # noqa: E402
 
@@ -497,11 +498,11 @@ def test_closed_exclusion_after_the_factual_changes():
         == K.EMBARGO_REASON
     # a company's own year-end list is no longer a public count, though the old count rule's words match it
     wrapped = "Will Taylor Swift be Spotify Wrapped's top artist of 2026?"
-    assert K.closed_exclusion(wrapped) is None and up.PUBLIC_COUNT.search(wrapped)
+    assert K.closed_exclusion(wrapped) is None and K.PUBLIC_COUNT.search(wrapped)
     assert K.closed_exclusion("Will Charlie Kirk be a top 5 most searched person on Google in 2026?") is None
     # the words of a scripted, scheduled speech are no longer a public-speech market
     sotu = 'Will Trump say "tariff" during the State of the Union?'
-    assert K.closed_exclusion(sotu) is None and up.MENTION.search(sotu)
+    assert K.closed_exclusion(sotu) is None and K.MENTION.search(sotu)
     assert K.closed_exclusion('Will Trump say "Bibi" this week?') == "words said in public (mention market)"
     assert K.closed_exclusion("Will MrBeast's next video get at least 100 million views on week 1?").startswith("counted")
     assert K.closed_exclusion("Will the Democrats win the Ohio Senate race in 2026?") == "election or vote"
@@ -510,9 +511,7 @@ def test_closed_exclusion_after_the_factual_changes():
         assert K.closed_exclusion(q) is None, q
 
 
-def test_upsets_uses_the_shared_rules():
-    for name in ("PUBLIC_COUNT", "MENTION", "NATURE", "ELECTION", "CONTINUES", "NEGATED", "happened_side"):
-        assert getattr(up, name) is getattr(K, name), name
+def test_happened_side():
     assert K.happened_side("US x Iran ceasefire continues through November 8?") == "no"
     assert K.happened_side("Will there be no next Google Gemini Pro model release by November 1, 2026?") == "no"
     assert K.happened_side("Maduro out by January 31, 2026?") == "yes"
@@ -1025,16 +1024,4 @@ def test_story_merges_and_deciders():
 
 
 if __name__ == "__main__":
-    checks = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
-    failed = []
-    for fn in checks:
-        try:
-            fn()
-            print(f"PASS {fn.__name__}", flush=True)
-        except Exception as e:
-            failed.append(fn.__name__)
-            import traceback
-            traceback.print_exc()
-            print(f"FAIL {fn.__name__}: {e}", flush=True)
-    print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed")
-    sys.exit(1 if failed else 0)
+    run_checks(globals())

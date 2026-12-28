@@ -82,7 +82,6 @@ state the caller can save and resume from; history_totals adds a wallet's
 prior history up page by page, never holding its rows.
 """
 import re
-import time
 from urllib.parse import quote
 
 import requests

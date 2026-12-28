@@ -12,7 +12,6 @@
 /* the one sentence under the header: what the list is */
 .op-lede {
   margin-top: var(--base-size-8);
-  font: var(--text-body-shorthand-medium);
   color: var(--fgColor-muted);
   text-wrap: pretty;
 }
@@ -41,7 +40,6 @@
   min-width: 0;
   padding-left: var(--base-size-12);
   border-left: var(--borderWidth-thick) solid var(--fgColor-accent);
-  color: var(--fgColor-default);
   overflow-wrap: anywhere;
 }
 
@@ -54,7 +52,6 @@ a.op-quote:hover {
 .op-quote-text {
   font: var(--text-body-shorthand-medium);
   font-weight: var(--base-text-weight-medium);
-  color: var(--fgColor-default);
   text-wrap: pretty;
 }
 
@@ -129,7 +126,6 @@ a.op-quote:hover .op-quote-text {
 
 /* "Known first by: the President, Lutnick and a few aides" */
 .op-who {
-  font: var(--text-body-shorthand-medium);
   color: var(--fgColor-muted);
   text-wrap: pretty;
 }

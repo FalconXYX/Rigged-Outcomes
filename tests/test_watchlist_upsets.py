@@ -1,44 +1,9 @@
 #!/usr/bin/env python3
 """
-Offline tests for the closed list (watchlist.upsets): no network.
+Offline tests for the closed list (watchlist.upsets): the word rules, the labels, one check an event and one card a
+story, the ranking, the lists a run makes again, and what a count keeps of an earlier list. No network.
 
     python3 tests/test_watchlist_upsets.py
-
-Covers each Polymarket event checked once (the shortest-dated market that
-happened; else one that settled more than a day early; else "nothing
-happened", left out whole, open card or not, deadline words or not), public
-counts and charts, mention markets, nature, the election keyword, the pool's
-word rules (live votes and pageants, front lines, live trivia, a jury's
-sports award kept, and a decision about a team or a person under a sports
-tag: a punishment, a firing, a transfer, in the words such markets use, never
-a game, a stat, a standing or a season's outcome, and still a price or
-weather market when it is one), the AI labels (an official statistic or count left out
-unless it is a company's own list), markets settled by the same news, the
-lists: one a Toronto day, holding the markets that closed on it (the 6 days
-before only fold an event's losing outcomes under its winner), never padded
-with "not a case", at most 3, one card a story, ranked by verdict, who holds
-the answer and the newest close; the 3-hour wait before a check, so the 04:00
-run checks all of the day before (a market closed at 23:00 shows on that
-day's list), a list made again while it has markets still to check (not
-checked, waiting, or a check that found no report) or once a later walk
-finds more markets on its day than it counted (a market one walk missed),
-lists of other rules made again under these, a settled-late market left out, the main page's 7
-cases kept by every rule; that every closed market is counted once, checked
-or under one reason. And the approved
-factual changes (2026-11-13): embargoed releases dropped before any model
-call, a company's year-end list and a scripted speech's words checked, the
-"On the open list from" link to the open list, the site's watchlist, the
-lists a run makes again (markets not checked, a list never
-made), and what a count keeps of earlier lists: a pick whose market could not
-be checked again stays as it was, a market sent to the main page keeps its
-place, and no pick is carried into the list of another day.
-One card a story by the open list's filings too, a bare role ("the board")
-or the President joining no two stories; an event closed across a midnight
-is one candidate, its winner's, on the winner's day's list, while two
-outcomes that happened on two days are both checked; live trivia is a person joining a leader or a trip, never
-a country joining an accord or a bloc. A market closed on or after the day
-its question names ended on its deadline, not early, and a pick whose market
-the rules now leave out is not kept (one not checked or watched is).
 """
 import os
 import sys
@@ -46,8 +11,9 @@ import types
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from helpers import run_checks  # noqa: E402
 from watchlist import kinds, store, upsets as up  # noqa: E402
-from watchlist.common import DAY, to_epoch  # noqa: E402
+from watchlist.common import to_epoch  # noqa: E402
 
 
 def _bin(mid, question, winner, end=None, closed=None, vol=200_000, eid=None):
@@ -106,27 +72,24 @@ def test_ladder_choice():
 
 
 def test_nothing_happened_with_or_without_deadline_words():
-    assert up.nothing_happened("NATO x Russia military clash by August 31, 2026?", "No")
-    assert up.nothing_happened("US x Iran effective ceasefire continues through November 8, 2026?", "Yes")
-    assert up.nothing_happened("Plague pandemic in 2026?", "No")
-    assert not up.nothing_happened("Putin meets with Iranian officials by August 31?", "Yes")          # it happened
-    assert up.nothing_happened("Will GPT Astra 6.1+ be released between November 2 and November 8, 2026?", "No")
-    assert up.nothing_happened("Will there be no next Google Gemini Pro model release by November 1, 2026?", "Yes")
-    assert not up.nothing_happened("Will there be no next Google Gemini Pro model release by November 1, 2026?", "No")
-    assert not up.nothing_happened("US x Iran effective ceasefire continues through November 8, 2026?", "No")  # it broke
+    def happened(q, winner):
+        return up.happened(_bin("q", q, winner))
+    assert not happened("NATO x Russia military clash by August 31, 2026?", "No")
+    assert not happened("US x Iran effective ceasefire continues through November 8, 2026?", "Yes")
+    assert happened("Putin meets with Iranian officials by August 31?", "Yes")
+    assert not happened("Will there be no next Google Gemini Pro model release by November 1, 2026?", "Yes")
+    assert happened("Will there be no next Google Gemini Pro model release by November 1, 2026?", "No")
+    assert happened("US x Iran effective ceasefire continues through November 8, 2026?", "No")        # it broke
     # no deadline words: the "did not happen" side is still nothing happened
-    for q in ("Will Elon Musk join Trump at APEC in China?", "GTA 6 launch postponed again?",
-              "Will the chopsticks catch SpaceX Starship Flight Test 14 Starship?"):
-        assert up.nothing_happened(q, "No"), q
+    assert not happened("GTA 6 launch postponed again?", "No")
     # ... unless the market settled more than a day before its own end date
-    assert not up.nothing_happened(REHEARING["question"], "No", REHEARING)
-    assert not up.nothing_happened(NVIDIA[0]["question"], "Yes", NVIDIA[0])
-    assert up.nothing_happened(MUSK["question"], "No", MUSK)          # "at APEC": settled once APEC was over
-    assert not up.nothing_happened("Who wins?", "Trump")              # a named answer
+    assert not up.happened(REHEARING) and up.settled_early(REHEARING)
+    assert not up.happened(NVIDIA[0]) and up.settled_early(NVIDIA[0])
+    assert not up.happened(MUSK) and not up.settled_early(MUSK)       # "at APEC": settled once APEC was over
     # an end date days after the day the question names is only time to resolve it: closed on or after that day,
     # the deadline passed and nothing happened (an early close keeps counting as early)
     snow = _bin("sn", "Will it snow in Detroit by November 15?", "No", "2026-11-19T04:59:00Z", "2026-11-16 14:00:00+00")
-    assert not up.settled_early(snow) and up.nothing_happened(snow["question"], "No", snow)
+    assert not up.settled_early(snow) and not up.happened(snow)
     assert up.ladder_choice([snow])[2] == "nothing"
     assert up.settled_early(dict(snow, closedTime="2026-11-12 14:00:00+00"))         # three days before the 15th
     before = dict(snow, question="Will it snow in Detroit before November 16?")
@@ -142,8 +105,8 @@ def test_nothing_happened_with_or_without_deadline_words():
 
 
 def test_public_counts():
-    assert up.PUBLIC_COUNT.search("Will Elon Musk post 160-179 tweets from August 25 to September 1, 2026?")
-    assert up.PUBLIC_COUNT.search("Will MrBeast's next video get at least 100 million views on week 1?")
+    assert kinds.PUBLIC_COUNT.search("Will Elon Musk post 160-179 tweets from August 25 to September 1, 2026?")
+    assert kinds.PUBLIC_COUNT.search("Will MrBeast's next video get at least 100 million views on week 1?")
     for q in ('Will "Wildwood" 2nd Weekend Box Office be between 7m and 9m?',
               'Will "Housewife - Tate McRae" be the #1 US song this week?',
               'Will "Choosin\' Texas - Ella Langley" be the Billboard Hot 100 #1 song this week?',
@@ -151,19 +114,19 @@ def test_public_counts():
               "Will there be at least 5000 measles cases in the U.S. in 2026?",
               "Will there be between 0 and 5 average daily transits of the Strait of Hormuz on October 31?",
               "Will Kai Cenat finish his GTA marathon by November 11, 7:59 AM ET?"):
-        assert up.PUBLIC_COUNT.search(q), q
+        assert kinds.PUBLIC_COUNT.search(q), q
     for q in ("Will Trump post about Iran?", "Trump renames AI by September 30?", "Will 1win launch a token by October 31, 2026?",
               "Will Susie Wiles leave the Trump administration before 2027?"):
-        assert not up.PUBLIC_COUNT.search(q), q
-    assert up.MENTION.search('Will Trump say "Bibi" this week?') and not up.MENTION.search("Will Trump say he will run?")
-    assert up.NATURE.search("Will there be between 35 and 59 tornadoes in the US in October 2026?")
+        assert not kinds.PUBLIC_COUNT.search(q), q
+    assert kinds.MENTION.search('Will Trump say "Bibi" this week?') and not kinds.MENTION.search("Will Trump say he will run?")
+    assert kinds.NATURE.search("Will there be between 35 and 59 tornadoes in the US in October 2026?")
 
 
 def test_election_keyword():
-    assert up.ELECTION.search("Will the Democrats win the Ohio Senate race in 2026?")
-    assert up.ELECTION.search("Taipei Mayor Election Winner")
-    assert not up.ELECTION.search("US strikes Iran by February 28, 2026?")
-    assert not up.ELECTION.search("Maduro out by January 31, 2026?")
+    assert kinds.ELECTION.search("Will the Democrats win the Ohio Senate race in 2026?")
+    assert kinds.ELECTION.search("Taipei Mayor Election Winner")
+    assert not kinds.ELECTION.search("US strikes Iran by February 28, 2026?")
+    assert not kinds.ELECTION.search("Maduro out by January 31, 2026?")
 
 
 def test_same_news():
@@ -927,10 +890,6 @@ def test_a_market_one_walk_missed_is_listed_once_a_later_walk_finds_it():
     assert up.grown({"2026-11-18": dict(l18, counted_at=l19["counted_at"]), "2026-11-19": l19}) == set()
     bare = {k: v for k, v in l19.items() if k not in ("look_back", "closed_by_day")}
     assert up.grown({"2026-11-18": l18, "2026-11-19": bare}) == set()
-    # a list made before closed_by_day: a one-day list's closed_markets is its day's count
-    old18 = {k: v for k, v in l18.items() if k != "closed_by_day"}
-    assert up.grown({"2026-11-18": old18, "2026-11-19": l19}) == \
-        ({"2026-11-18"} if up.list_window("2026-11-18") == ["2026-11-18"] else set())
     # only within the last week (CATCH_UP_DAYS)
     assert up.list_days({"days": [l19, l18]}, to_epoch("2026-11-26T09:05:00Z")) == ["2026-11-20", "2026-11-21",
                                                                                      "2026-11-22", "2026-11-23",
@@ -1149,15 +1108,6 @@ def test_the_lists_a_run_makes():
     assert up.list_days(None, now) == ["2026-11-15"]          # yesterday's: today's closes are never counted
     assert up.list_days(None, now, 3) == ["2026-11-13", "2026-11-14", "2026-11-15"]
     assert up.list_days(None, to_epoch("2026-11-16T04:59:00Z")) == ["2026-11-14"]   # 23:59 on Nov 15 in Toronto
-    # lists made under other rules are not kept: their days of the last week are made again under these, the
-    # older ones dropped (the per-day lists from before windows, published by the site in November 2026, and the
-    # 7-day lists)
-    old = {"days": [{"day": "2026-11-15", "checked": 1, "picks": []},
-                    {"day": "2026-11-14", "checked": 1, "dropped": {up.UNCHECKED: 3}, "picks": []},
-                    {"day": "2026-11-12", "window_days": 7, "window_from": "2026-11-06", "checked": 9, "picks": []},
-                    {"day": "2026-11-08", "checked": 1, "picks": []}]}
-    assert up.list_days(old, now) == ["2026-11-12", "2026-11-14", "2026-11-15"] and up.window_lists(old) == []
-    assert up.make_doc({d["day"]: d for d in old["days"]}, now)["days"] == []
     # within the last week: a list with markets still to check (not checked, closed under 3 hours before the
     # count, a check that found no report) and a list no run made are made again
     doc = {"days": [_list("2026-11-14", unchecked=2), _list("2026-11-12"), _list("2026-11-11")]}
@@ -1172,17 +1122,6 @@ def test_the_lists_a_run_makes():
     assert later == [f"2026-11-{d}" for d in range(18, 25)], later
     # a first list has no gap before it
     assert up.list_days({"days": [_list("2026-11-15")]}, to_epoch("2026-11-17T09:20:00Z")) == ["2026-11-16"]
-
-
-def test_lists_published_before_the_winner_rule_make_the_last_week_again():
-    # a list published before upsets.WINNER dropped every v2 market as "no single winner": the first run after makes
-    # every day of the last week again, once; a list with the marker (make_doc's) makes only what it would anyway
-    now = to_epoch("2026-11-16T09:20:00Z")
-    doc = {"days": [_list("2026-11-14", unchecked=2), _list("2026-11-12"), _list("2026-11-11")]}
-    stale = dict(doc, rules={"window_days": up.WINDOW_DAYS})
-    assert up.list_days(stale, now) == [f"2026-11-{d:02d}" for d in range(9, 16)]
-    rules = up.make_doc({}, now)["rules"]
-    assert rules["winner"] == up.WINNER and up.list_days(dict(doc, rules=rules), now) == up.list_days(doc, now)
 
 
 def _check(verdict, said, surprise="yes"):
@@ -1271,8 +1210,7 @@ def test_no_pick_is_carried_into_a_list_whose_window_does_not_hold_it():
         d = _run_day(after, [gw], store.connect(":memory:"), before=[p], requested=frozenset({"gw"}))
     assert d["picks"] == [] and d["closed_markets"] == 0              # sent to the main page, still not that list's
     # earlier lists' picks, the newest list's first, each market once
-    doc = {"days": [_list("2026-11-19", picks=[dict(p, what_happened="newer")]), _list("2026-11-18", picks=[p]),
-                    {"day": "2026-11-17", "checked": 1, "picks": [{"condition_id": "0xold"}]}]}
+    doc = {"days": [_list("2026-11-19", picks=[dict(p, what_happened="newer")]), _list("2026-11-18", picks=[p])]}
     assert [x["what_happened"] for x in up.earlier_picks(doc)] == ["newer"]
 
 
@@ -1313,11 +1251,9 @@ def test_markets_sent_to_the_main_page_keep_their_place():
 
 
 def test_a_list_published_with_more_than_three_keeps_its_first_three():
-    # a list an older count published with extra picks: the list never shows more than 3; days from before
-    # windows are dropped
+    # a list an older count published with extra picks: the list never shows more than 3
     days = {"2026-11-18": dict(_list("2026-11-18"), picks=[{"condition_id": f"0x{i}"} for i in range(5)]),
-            "2026-11-19": dict(_list("2026-11-19"), picks=[{"condition_id": "0xa"}, {"condition_id": "0xb"}]),
-            "2026-11-17": {"day": "2026-11-17", "checked": 5, "picks": [{"condition_id": "0xold"}]}}
+            "2026-11-19": dict(_list("2026-11-19"), picks=[{"condition_id": "0xa"}, {"condition_id": "0xb"}])}
     doc = up.make_doc(days, to_epoch("2026-11-20T15:00:00Z"))
     got = {d["day"]: [p["condition_id"] for p in d["picks"]] for d in doc["days"]}
     assert got == {"2026-11-18": ["0x0", "0x1", "0x2"], "2026-11-19": ["0xa", "0xb"]}, got
@@ -1329,16 +1265,4 @@ def test_a_list_published_with_more_than_three_keeps_its_first_three():
 
 
 if __name__ == "__main__":
-    checks = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
-    failed = []
-    for fn in checks:
-        try:
-            fn()
-            print(f"PASS {fn.__name__}", flush=True)
-        except Exception as e:
-            failed.append(fn.__name__)
-            import traceback
-            traceback.print_exc()
-            print(f"FAIL {fn.__name__}: {e}", flush=True)
-    print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed")
-    sys.exit(1 if failed else 0)
+    run_checks(globals())

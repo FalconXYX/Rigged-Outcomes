@@ -6,7 +6,7 @@ saves what it wrote to the stack's database the way the job does: `python3 -m wa
   closed.json  real Polymarket markets that closed in the --days complete Toronto days before today
                (net.closed_markets, the closed list's own walk; a list ends on yesterday, today's closes are never
                counted), past the closed list's word rules (upsets.word_rules) with one winner and something that
-               happened (upsets.nothing_happened), not on the main page, one per event, with --min to --max
+               happened (upsets.happened, upsets.settled_early), not on the main page, one per event, with --min to --max
                dollars traded (small, so add_market builds one in seconds; --min is the closed list's own floor,
                $5,000, by default, so a daily run in the stack counts the same markets again and keeps the picks,
                their checks being saved); --picks of them, at most 3 a list, each made with upsets.pick from a
@@ -181,7 +181,7 @@ def main(argv=None):
             continue
         if not upsets.word_rules([m], None)[0]:            # the closed list's own word rules
             continue
-        if upsets.nothing_happened(m.get("question"), win[1], m):
+        if not upsets.happened(m) and not upsets.settled_early(m):
             continue
         key = str(ev.get("id") or m.get("id"))
         if key in seen_events:
@@ -299,7 +299,8 @@ def main(argv=None):
     if args.crowd:                               # the crowded day as an older count published it: every pick
         for d in doc["days"]:
             d["picks"] = days[d["day"]]["picks"]
-    upsets._write(doc, os.path.join(args.out, "closed.json"))
+    with open(os.path.join(args.out, "closed.json"), "wb") as f:
+        f.write(upsets.dumps(doc))
 
     # ── open cards ──
     open_day, run_at = day_shift(today, -args.open_days_ago), local_iso(now - args.open_days_ago * DAY)

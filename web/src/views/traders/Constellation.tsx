@@ -7,7 +7,7 @@ import { useSize } from "../../lib/useSize";
 import { cssVar, duration, ease } from "../../lib/motion";
 import { plural } from "../../lib/format";
 import { markerDiameter, ringRadius } from "./model";
-import { groupOf, type ChartCard, type Focus, type Group, type Grouping, type Pin, type RingGuide } from "./groups";
+import { groupOf, lightsOf, type ChartCard, type Focus, type Group, type Grouping, type Pin, type RingGuide } from "./groups";
 import { font, textWidth, useFontVersion } from "./paint";
 import "./constellation.css";
 
@@ -326,17 +326,9 @@ export function Constellation({
 
   /* ── Highlight state ─────────────────────────────────────────────── */
 
-  const isOn = useMemo<((d: Dot) => boolean) | null>(() => {
-    if (!focus) return null;
-    if (focus.kind === "wallet") {
-      const row = focus.row;
-      return (d) => d.row === row;
-    }
-    const cat = focus.category;
-    if (focus.kind === "category") return (d) => d.g.id === cat;
-    const rows = restRows.get(cat);
-    return (d) => d.g.id === cat && !!rows?.has(d.row);
-  }, [focus, restRows]);
+  // One account pointed at: the whole layer steps back at once, and the overlay below draws that account over it.
+  const one = focus?.kind === "wallet";
+  const lights = useMemo(() => lightsOf(focus, restRows), [focus, restRows]);
 
   const focusDot = focus?.kind === "wallet" ? byRow.get(focus.row) : undefined;
   const pinDot = pin ? byRow.get(pin.row) : undefined;
@@ -423,7 +415,17 @@ export function Constellation({
   /* ── Render ─────────────────────────────────────────────────────── */
 
   const docked = W > 0 && W < 520;
-  const pinTrader = pinDot?.tr;
+  const pinCard = pinDot && pin?.source === "constellation" && (docked || !hidden.has(pinDot.g.id)) && (
+    <card.PinCard
+      trader={pinDot.tr}
+      group={pinDot.g}
+      totalVolume={totalVolume}
+      docked={docked}
+      anchor={{ x: sx(pinDot), y: sy(pinDot) }}
+      container={{ width: W, height: H }}
+      onClose={() => onPin(null)}
+    />
+  );
   const anyHover = !!focusDot && !dragging;
   const cursor = anyHover ? "pointer" : zoomed ? (dragging ? "grabbing" : "grab") : "default";
 
@@ -439,9 +441,6 @@ export function Constellation({
     );
   };
 
-  // One account pointed at: the whole layer steps back at once, and the overlay below draws that account over it.
-  const one = focus?.kind === "wallet";
-  const lights = one ? null : isOn;
   const dotsEl = useMemo(
     () =>
       grouping.groups.map((g) => (
@@ -573,28 +572,11 @@ export function Constellation({
 
             <ZoomHint shown={hintShown} style={{ left: 0, width: W, height: H }} />
 
-            {pinTrader && pinDot && pin?.source === "constellation" && !docked && !hidden.has(pinDot.g.id) && (
-              <card.PinCard
-                trader={pinTrader}
-                group={pinDot.g}
-                totalVolume={totalVolume}
-                anchor={{ x: sx(pinDot!), y: sy(pinDot!) }}
-                container={{ width: W, height: H }}
-                onClose={() => onPin(null)}
-              />
-            )}
+            {!docked && pinCard}
           </>
         )}
       </div>
-      {pinTrader && pinDot && pin?.source === "constellation" && docked && (
-        <card.PinCard
-          trader={pinTrader}
-          group={pinDot.g}
-          totalVolume={totalVolume}
-          docked
-          onClose={() => onPin(null)}
-        />
-      )}
+      {docked && pinCard}
     </div>
   );
 }

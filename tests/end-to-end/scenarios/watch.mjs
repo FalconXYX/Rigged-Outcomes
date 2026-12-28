@@ -657,7 +657,6 @@ async function main(browser) {
     await A.locator("article.op-card").first().waitFor({ timeout: 30_000 });
     const w1Closed = closedCard(A, picks[0].question);
     const beforeRun = { w1Face: await face(w1Closed), w1Open: await face(openCard(A, w1.question)) };
-    const idx0 = await siteIndex(stack);
     const blobs0 = await addedBlobs(stack);
     log(`before the daily run: W1's closed card "${beforeRun.w1Face}", its open card "${beforeRun.w1Open}"; ${blobs0.length} added market(s)`);
     const addsBefore = new Set((await addRunsAll(stack)).map((r) => r.id));

@@ -314,11 +314,6 @@
   }
 }
 
-.mc-title {
-  font: var(--text-title-shorthand-small);
-  color: var(--fgColor-default);
-}
-
 /* Stretched link: the title's ::after covers the card, so the whole card opens the timeline. The link is the
    clamped block itself, so it stays one box for the title glide. One line with an ellipsis where a card is wide enough,
    else two. */
@@ -361,16 +356,13 @@ a.mc-link::after {
 
 a.mc-link:focus-visible {
   text-decoration-line: underline;
+  outline: none;
 }
 
 @media (hover: hover) {
   a.mc-link:hover {
     text-decoration-line: underline;
   }
-}
-
-a.mc-link:focus-visible {
-  outline: none;
 }
 
 a.mc-link:focus-visible::after {

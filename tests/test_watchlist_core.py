@@ -21,24 +21,10 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from helpers import raises, run_checks  # noqa: E402
 from pipeline import polymarket_api  # noqa: E402
 from watchlist import filters, net, store  # noqa: E402
-from watchlist.common import DAY, to_epoch  # noqa: E402
-
-NOW = 1_794_300_000  # 2026-11-10T08:40:00Z, fixed so the tests never depend on the clock
-
-
-def W(n):
-    """A valid wallet address."""
-    return "0x" + f"{n:040x}"
-
-
-def raises(fn, exc):
-    try:
-        fn()
-    except exc as e:
-        return e
-    raise AssertionError(f"{fn} did not raise {exc.__name__}")
+from watchlist.common import to_epoch  # noqa: E402
 
 
 def market(q="Will X happen?", tags=(), event=None, **kw):
@@ -59,10 +45,6 @@ def patched(obj, name, value):
         yield
     finally:
         setattr(obj, name, orig)
-
-
-def no_network(*a, **k):
-    raise AssertionError(f"network call in an offline test: {a[:1]}")
 
 
 # ── filters: exclusions ──────────────────────────────────────────────────────
@@ -327,16 +309,4 @@ def test_install_routes_legacy_calls_through_the_buckets():
 
 
 if __name__ == "__main__":
-    checks = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
-    failed = []
-    for fn in checks:
-        try:
-            fn()
-            print(f"PASS {fn.__name__}", flush=True)
-        except Exception as e:
-            failed.append(fn.__name__)
-            import traceback
-            traceback.print_exc()
-            print(f"FAIL {fn.__name__}: {e}", flush=True)
-    print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed")
-    sys.exit(1 if failed else 0)
+    run_checks(globals())

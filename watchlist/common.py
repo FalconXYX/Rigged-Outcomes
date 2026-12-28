@@ -9,10 +9,6 @@ Everything here turns them into epoch seconds, so comparisons never mix
 strings and datetimes. The lists' days are Toronto calendar days
 (local_day, backend.contract: docs/BACKEND.md); utc_day stays for
 /v2/user-volume, which floors its bounds to UTC days.
-
-A step on Vercel runs to a deadline (backend.outcomes.DEADLINE, a
-time.monotonic() value); out_of_time() raises the runtime's OutOfTime.
-Outside a step there is no deadline.
 """
 import os
 import re
@@ -37,7 +33,12 @@ if ROOT not in sys.path:
 
 from backend import contract as _contract  # noqa: E402  (standard library only)
 
-TZ = _contract.TZ
+# A month's names as questions, rules and headlines write them, and MONTH, a pattern group matching any (longest first)
+MONTH_NUM = {m: i for i, names in enumerate(
+    (("jan", "january"), ("feb", "february"), ("mar", "march"), ("apr", "april"), ("may",), ("jun", "june"),
+     ("jul", "july"), ("aug", "august"), ("sep", "sept", "september"), ("oct", "october"), ("nov", "november"),
+     ("dec", "december")), 1) for m in names}
+MONTH = "(" + "|".join(sorted(MONTH_NUM, key=len, reverse=True)) + ")"
 
 _BARE_OFFSET = re.compile(r"([+-]\d\d)$")
 
@@ -132,33 +133,6 @@ def days_from(first, last):
         out.append(d)
         d = day_shift(d, 1)
     return out
-
-
-# ── the step's deadline (Vercel) ────────────────────────────────────────────
-
-def out_of_time(what):
-    """Raise the runtime's OutOfTime: what cannot end before the step's deadline does not start."""
-    from backend.outcomes import OutOfTime
-    raise OutOfTime(what)
-
-
-def clamp_timeout(timeout, what, floor=5.0):
-    """A request's timeout clamped to the step's deadline (unchanged outside a step); OutOfTime when fewer than
-    floor seconds would be left for it."""
-    from backend import outcomes
-    left = outcomes.left()
-    if left is not None and left < floor:
-        out_of_time(f"{what}: {max(0.0, left):.0f} s left to the step's deadline")
-    return outcomes.clamp(timeout, floor)
-
-
-def step_sleep(seconds, what, sleep=time.sleep):
-    """sleep(seconds), or OutOfTime at once when the wait would run past the step's deadline."""
-    from backend import outcomes
-    left = outcomes.left()
-    if left is not None and left - seconds < outcomes.MIN_REQUEST_S:
-        out_of_time(f"{what}: a wait of {seconds:.0f} s does not fit in the {max(0.0, left):.0f} s left")
-    sleep(seconds)
 
 
 class Budget:

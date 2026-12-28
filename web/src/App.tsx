@@ -1,4 +1,4 @@
-import { Component, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ErrorInfo, type ReactNode } from "react";
+import { Component, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ErrorInfo, type ReactNode } from "react";
 import { BaseStyles, Button, LinkButton, SkeletonBox } from "@primer/react";
 import { ThemeProvider } from "@primer/react/next";
 import { href, redirectOldPaths, useRoute } from "./lib/router";
@@ -20,12 +20,10 @@ const SITE = "Rigged Outcomes";
 // only what it draws, and the rest is fetched during idle time right after
 // first paint (see `preloadRoutes`), so navigating later needs no round-trip.
 //
-// `React.lazy` alone would still flash the Suspense fallback for a frame the
-// first time a route renders, even with its chunk in cache. `routeChunk`
-// renders the component directly once its module has resolved and only
-// suspends on a genuinely cold load; the choice is fixed per mount so a page
-// never remounts (and loses its state) while in use. Only that cold load,
-// which a render is waiting on, shows the top bar; the idle preload doesn't.
+// `React.lazy` would flash the skeleton for a frame even with the chunk in
+// cache, and keep it up for 300 ms once shown. `routeChunk` renders the
+// component as soon as its module has resolved. Only a load that a render is
+// waiting on shows the top bar; the idle preload doesn't.
 function routeChunk<P extends object>(load: () => Promise<ComponentType<P>>) {
   let ready: ComponentType<P> | null = null;
   let promise: Promise<ComponentType<P>> | null = null;
@@ -33,14 +31,23 @@ function routeChunk<P extends object>(load: () => Promise<ComponentType<P>>) {
     (promise ??= load().then(
       (c) => (ready = c),
       (e: unknown) => {
-        promise = null; // a failed fetch (offline, mid-deploy) is retried on the next render
+        promise = null; // a failed fetch (offline, mid-deploy) is retried on the next mount
         throw e;
       },
     ));
-  const Lazy = lazy(() => trackLoad(preload()).then((c) => ({ default: c }))) as unknown as ComponentType<P>;
   const Route = (props: P) => {
-    const [C] = useState(() => ready ?? Lazy);
-    return <C {...props} />;
+    const [C, setC] = useState(() => ready);
+    useLayoutEffect(() => {
+      if (C) return;
+      trackLoad(preload()).then(
+        (c) => setC(() => c),
+        (e: unknown) =>
+          setC(() => {
+            throw e; // for ViewBoundary
+          }),
+      );
+    }, [C]);
+    return C ? <C {...props} /> : <PageSkeleton />;
   };
   return { Route, preload };
 }
@@ -291,17 +298,15 @@ export default function App() {
         <TopProgress />
         <Main>
           <ViewBoundary resetKey={routeKey}>
-            <Suspense fallback={<PageSkeleton />}>
-              {route.page === "home" ? (
-                <Home index={index} />
-              ) : route.page === "market" ? (
-                <MarketPage name={route.name} view={route.view} index={index} />
-              ) : route.page === "watchlist" ? (
-                <WatchlistPage />
-              ) : (
-                <NotFound />
-              )}
-            </Suspense>
+            {route.page === "home" ? (
+              <Home index={index} />
+            ) : route.page === "market" ? (
+              <MarketPage name={route.name} view={route.view} index={index} />
+            ) : route.page === "watchlist" ? (
+              <WatchlistPage />
+            ) : (
+              <NotFound />
+            )}
           </ViewBoundary>
         </Main>
         <SiteFooter />

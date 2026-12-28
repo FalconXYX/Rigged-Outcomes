@@ -20,7 +20,6 @@
   display: flex;
   align-items: baseline;
   gap: var(--base-size-8);
-  font: var(--text-title-shorthand-medium);
 }
 
 .wl-sec-icon {
@@ -219,8 +218,6 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   overflow: hidden;
-  font: var(--text-title-shorthand-small);
-  color: var(--fgColor-default);
   text-wrap: pretty;
   overflow-wrap: anywhere;
 }
@@ -233,9 +230,7 @@
 
 /* "Resolved Yes · news broke 17 h before the market closed" */
 .cl-outcome {
-  font-size: var(--text-body-size-medium);
   font-weight: var(--base-text-weight-medium);
-  line-height: var(--text-body-lineHeight-medium);
   color: var(--fgColor-muted);
   text-wrap: balance;
 }
@@ -251,9 +246,6 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
-  font-size: var(--text-body-size-medium);
-  line-height: 1.5;
-  color: var(--fgColor-default);
 }
 
 /* ── the three checks: filled yes, half partly, dashed can't tell, empty no */
@@ -292,7 +284,6 @@
   gap: var(--base-size-4);
   margin: 0;
   font-weight: var(--base-text-weight-semibold);
-  color: var(--fgColor-default);
   white-space: nowrap;
 }
 
@@ -373,7 +364,6 @@ a.cl-ext {
   display: inline-flex;
   align-items: center;
   gap: var(--base-size-4);
-  font-size: var(--text-body-size-small);
   font-weight: var(--base-text-weight-medium);
 }
 
@@ -453,7 +443,6 @@ a.cl-ext {
   overflow: hidden;
   font-size: var(--text-body-size-medium);
   font-weight: var(--base-text-weight-medium);
-  line-height: var(--text-body-lineHeight-medium);
   color: var(--fgColor-muted);
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -506,7 +495,6 @@ a.cl-ext {
 .wl-panel-lead {
   max-width: 36em;
   font: var(--text-title-shorthand-small);
-  color: var(--fgColor-default);
   text-wrap: pretty;
   overflow-wrap: anywhere;
 }
@@ -527,8 +515,6 @@ a.cl-ext {
 .wl-panel-text {
   max-width: 72ch;
   margin-top: var(--base-size-4);
-  font-size: var(--text-body-size-medium);
-  line-height: 1.5;
   color: var(--fgColor-muted);
   text-wrap: pretty;
 }
@@ -547,7 +533,6 @@ a.cl-ext {
   font-size: var(--text-body-size-small);
   font-weight: var(--base-text-weight-semibold);
   line-height: var(--text-body-lineHeight-small);
-  color: var(--fgColor-default);
 }
 
 .cl-h-aside {
@@ -564,8 +549,6 @@ a.cl-ext {
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: var(--text-body-size-medium);
-  line-height: var(--text-body-lineHeight-medium);
 }
 
 .cl-ledger li {
@@ -582,7 +565,6 @@ a.cl-ext {
 
 .cl-ledger b {
   font-weight: var(--base-text-weight-semibold);
-  color: var(--fgColor-default);
 }
 
 .cl-ledger-ans {
@@ -625,8 +607,6 @@ a.cl-ext {
   gap: var(--base-size-4);
   margin: 0;
   padding-left: var(--base-size-16);
-  font-size: var(--text-body-size-medium);
-  line-height: 1.5;
   color: var(--fgColor-muted);
 }
 
@@ -641,8 +621,6 @@ a.cl-ext {
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: var(--text-body-size-medium);
-  line-height: var(--text-body-lineHeight-medium);
   overflow-wrap: anywhere;
 }
 

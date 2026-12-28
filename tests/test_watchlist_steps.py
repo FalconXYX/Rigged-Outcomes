@@ -1,46 +1,13 @@
 #!/usr/bin/env python3
 """
-Offline tests for the daily run's steps (watchlist.steps) against a fake
-step context over the fake API (tests/fake_api.py). No network, no model:
-Polymarket, Google News and Gemini are stand-ins.
+Offline tests for the daily run's steps (watchlist.steps) against a fake step context over the fake API
+(tests/fake_api.py). Polymarket, Google News and Gemini are stand-ins, and a guard fails any request that reaches the
+network.
 
     python3 tests/test_watchlist_steps.py
 
-Covers every job kind of the contract having its handler; the state saved
-with compare-and-swap, merged again onto a fresh copy when another job
-saved first, and Later("state_moved") after 3 tries; the rows a step writes
-going out as results and folded into a later job's copy; the closed list's
-chain (scan, labels, queries, news, judge, publish) making yesterday's list
-in site:closed.json from the markets that closed on its own Toronto day (at
-15:00, 23:30 and 23:59:59, each checked once 3 hours past its close), its
-walk reading the 6 days before too (a losing outcome settled on the list's
-day counted under its winner of an earlier day; a market one walk missed
-checked and listed once a later walk finds it), labels asked only for the
-lists' own days, at most 3 picks, two news searches a market stored as rows,
-a check that found no report searched once more on the next run, its list
-made again while that search fails and not after it is made, every market
-it could not check counted once in the run's report, and a model step
-stopping at its deadline; Toronto days across both
-changes of clocks; one news search, one step reading and one "already out" reading a
-story, with the day's caps and the current cards first; the GTA VI market
-dropped from an existing list once the game is out, and never shown again;
-open.read going on to the places' second readings when its time runs out
-after the first ones, and what it left reaching the day's record. And Open
-now's model steps waiting for a free model (steps.Gate): no probe with
-nothing to ask, a busy probe sending the step to wait (Later "waiting", the
-lane never paused), a waiting step probing before it loads anything, a busy
-spell part way keeping its readings (the list the same as an uninterrupted
-run's), one busy failure ending the claim waiting, claims that read nothing
-backing off and one that stores readings starting that count again, the
-backend's deadline caught, open.out and open.name waiting for a busy model
-too (the readings and names stored kept, no reveal date asked while
-waiting), waiting stopping at 22:00 (22:50 for "already out"; the step
-readings, which only rank, 2 hours after their first check), a quota /
-refused / gone / error probe going on as today, open.publish keeping the
-last cards when readings did not finish, the closed list's picks sent to the
-catalog when it publishes, and the report's wait and problem lines (one when
-the Worker runs an older contract than the step function). A guard fails any
-request that reaches the network.
+In order: the state's compare-and-swap; the closed list's chain, from the scan to the publish; Open now's steps and
+their caps; the steps waiting for a free model (steps.Gate); and the run's report.
 """
 import contextlib
 import io
@@ -53,6 +20,7 @@ import threading
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from helpers import raises, run_checks  # noqa: E402
 import requests  # noqa: E402
 
 from fake_api import FakeApi  # noqa: E402
@@ -65,7 +33,6 @@ from watchlist.common import day_shift, days_from, local_bounds, local_day, to_e
 
 _TMP = tempfile.TemporaryDirectory(prefix="ro-steps-")      # every step's folder, removed at exit
 NOW = to_epoch("2026-11-19T09:05:00Z")          # 04:05 in Toronto: the daily run's start
-TODAY = "2026-11-19"
 
 
 class FakeWorker:
@@ -141,14 +108,6 @@ class Patch:
     def __exit__(self, *exc):
         for o, n, v in reversed(self.saved):
             setattr(o, n, v)
-
-
-def raises(fn, exc):
-    try:
-        fn()
-    except exc as e:
-        return e
-    raise AssertionError(f"{fn} did not raise {exc.__name__}")
 
 
 def _no_gemini(*a, **k):
@@ -879,25 +838,15 @@ def test_open_read_goes_on_to_the_places_second_readings():
             assert not info["left_for_next_run"]
         else:
             assert info["left_for_next_run"] == {"steps 2": 3} and ctx.meta_sent["left"] == 3, info
-    # a row an older open.read wrote (its "left" a list of first readings) still reaches the day's record
-    api, w = FakeApi(), FakeWorker()
-    ctx = Ctx(api, w, "open.publish")
-    ctx.checkpoint(results=[("open.read:left", {"left": ["a"], "step_failed": [], "step_failed_busy": [],
-                                                "down": None, "down_busy": False, "found": 0})])
-    assert steps._carry(ctx)["left"] == {"steps 1": ["a"], "steps 2": []}
 
 
 def test_the_carry_keeps_the_step_model_apart_from_the_checks():
     # open.read's model being down only stops the step readings (steps_down: the list is made without them);
-    # open.out's means no new cards today (down). A row written before the step readings only ranked said "down"
-    # for open.read's step model: it is read as steps_down
+    # open.out's means no new cards today (down)
     api, w = FakeApi(), FakeWorker()
     ctx = Ctx(api, w, "open.publish")
-    ctx.checkpoint(results=[("open.read:left", {"left": {"steps 1": ["a"]}, "step_failed": [], "step_failed_busy": [],
-                                                "down": O.WAITED_OUT, "down_busy": True, "found": 0})])
-    c = steps._carry(ctx)
-    assert (c["steps_down"], c["steps_down_busy"], c["down"], c["down_busy"]) == (O.WAITED_OUT, True, None, False)
-    ctx.checkpoint(results=[("open.read:left", {"left": {}, "step_failed": [], "step_failed_busy": [], "down": None,
+    ctx.checkpoint(results=[("open.read:left", {"left": {"steps 1": ["a"], "steps 2": []}, "step_failed": [],
+                                                "step_failed_busy": [], "down": None,
                                                 "down_busy": False, "steps_down": "step reading: refused",
                                                 "steps_down_busy": False, "found": 1}),
                             ("open.out:left", {"left": {"already out": ["b"]}, "step_failed": [],
@@ -906,7 +855,12 @@ def test_the_carry_keeps_the_step_model_apart_from_the_checks():
     c = steps._carry(ctx)
     assert (c["steps_down"], c["steps_down_busy"], c["down"], c["down_busy"]) == ("step reading: refused", False,
                                                                                   "readings: busy", True)
-    assert c["left"] == {"steps 1": [], "steps 2": [], "already out": ["b"]} and c["found"] == 3
+    assert c["left"] == {"steps 1": ["a"], "steps 2": [], "already out": ["b"]} and c["found"] == 3
+    # a day whose news was down: open.read made no step readings either (its "down"), so the step cards are kept
+    ctx.checkpoint(results=[("open.read:left", {"left": {"steps 1": [], "steps 2": []}, "step_failed": [],
+                                                "step_failed_busy": [], "down": O.NEWS_DOWN, "down_busy": False,
+                                                "steps_down": None, "steps_down_busy": False, "found": 0})])
+    assert (steps._carry(ctx)["steps_down"], steps._carry(ctx)["steps_down_busy"]) == (O.NEWS_DOWN, False)
 
 
 # ── Open now waits for a free model (steps.Gate) ────────────────────────────
@@ -1884,16 +1838,4 @@ def test_the_report_says_how_long_open_now_waited():
 
 
 if __name__ == "__main__":
-    checks = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
-    failed = []
-    for fn in checks:
-        try:
-            fn()
-            print(f"PASS {fn.__name__}", flush=True)
-        except Exception as e:
-            failed.append(fn.__name__)
-            import traceback
-            traceback.print_exc()
-            print(f"FAIL {fn.__name__}: {e}", flush=True)
-    print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed")
-    sys.exit(1 if failed else 0)
+    run_checks(globals())

@@ -1,123 +1,39 @@
 """
-The closed list: closed markets worth a person's look as a possible insider
-case (someone knew the answer before the public and bet on it). A light
-first filter, by the user's design (2026-11-12): market text, how it
-resolved and the news, no prices, trades or wallets. The trade data is the
-next stage, for the markets people add to the main page (add_market).
+The closed list: closed markets worth a person's look as a possible insider case (someone knew the answer before the
+public and bet on it). A light first filter, by the user's design (2026-11-12): market text, how it resolved and the
+news, no prices, trades or wallets. The trade data is the next stage, for the markets people add to the main page
+(add_market).
 
-Each list is the best 3 checked markets that closed on its own Toronto day
-(America/Toronto, like every day the backend keeps; WINDOW_DAYS is 1): the
-04:00 run on day R makes the list for R-1 from the markets that closed on
-R-1, so from the moment it publishes (about 04:05, later when the model is
-busy) to midnight the page's newest list holds the last day's closes (the
-user, 2026-11-30: "three that have finished in the last 24 hours"; the 7-day
-windows of 2026-11-26 showed week-old markets). From midnight until that
-publish the newest list is still R-2's: R-1's cannot be made before R-1 is
-over and its last markets are CHECK_AFTER_HOURS closed. A list is never
-padded: a day with fewer good cases shows fewer. Today's closes are never
-counted.
+Each list is the best 3 checked markets that closed on its own Toronto day, never padded: the 04:00 run on day R makes
+R-1's, so the page's newest list always holds the last day's closes (the user, 2026-11-30: "three that have finished
+in the last 24 hours").
 
-1. The pool, by fixed text rules (no model): closedTime on the list's day,
-   volumeNum >= $5k, one winner. Left out, because nobody knows them early or
-   the answer builds up in public: games, price markets and weather
-   (filters.exclusion; a jury's award, the MVP or the Ballon d'Or, is kept
-   although it carries a sports tag, and so is a decision about a team or a
-   person: a punishment, a sanction, a ban or a suspension, a coach or
-   manager fired or hired, a player traded, transferred, signed or joining
-   another club, sports_decision; either still goes through the price and
-   weather rules, past_the_game); the shared closed rules
-   (kinds.closed_exclusion: elections, embargoed releases, public counts,
-   among them approval ratings, review and benchmark scores and a streamer
-   playing a game through, mention markets, nature); the open pool's
-   left-out reasons (live votes, ground taken in a war, jokes and speeches,
-   public counts and rankings, prices and valuations, nature and disease,
-   games but a jury's award or such a decision); and the closed list's own: pageants and shows
-   judged or voted on live, front-line captures, polls, currency pairs and
-   odds, and live trivia (a handshake, a hug, who joins a trip). A market
-   that was ever on an "Open now" card skips these word
-   rules, but for weather and the embargo. Then the AI type label: games,
-   prices, weather, elections and official statistics or counts are left
-   out. Each Polymarket event is checked once a close day, its markets of
-   the LOOK_BACK_DAYS before the list's day taken with the day's own
-   (window_candidates): on each day, the shortest-dated market whose answer
-   means it happened, with the event's markets that did not happen folded
-   under it whatever their day (a losing actor's market of a Bond event,
-   settled after midnight; GTA VI radio songs that missed the list, settled
-   days after the ones that made it), on the list of the winner's day; else
-   one that settled more than a day before its own end date and before the
-   day its question names (something settled the event early: "no new
-   NVIDIA CEO by 2028" resolved Yes the day Huang was reinstated; an end date
-   after "by November 15" is only time to resolve it); else the event is
-   "nothing happened" and left out whole, open card or not. Only the list's
-   own day's markets are candidates and counted on it.
-   Markets of one close day settled by the same news (sharing a name such as
-   "Gemini Carbon") count once, under the one with the most money traded.
-2. The check (watchlist.judge), once a market is CHECK_AFTER_HOURS past its
-   close, so the 04:00 run checks every market of the day before (the last
-   closed 4 hours earlier, 3 on the night the clocks go forward; of Nov 16-28's
-   checks, 20 of 22 timed first reports were out before the close and the
-   other 2 within 3 hours of it): two Google News searches, and Gemini says
-   what happened, when it became public, who could have known first and a
-   verdict: potential case, weak, or not a case. A check that found no report
-   is made once more on the next run, which makes its list again (list_days).
-   A market whose answer was public more
-   than three days before it closed, whatever its end date, is old news and
-   left out (judge.settled_late, in code), unless it was sent to the main
-   page or is watched.
-3. The list: at most 3, never padded. First a market sent to the main page,
-   then a watched one, whatever their verdicts; then potential cases and
-   weak ones, by the bigger surprise (an unknown one last), the fewer public
-   signs, who holds the answer (the shared vocabulary's group: a few people,
-   a formal process, nobody), then the newest close. One card a story: markets that share
-   a Polymarket event, a name that is not a common one ("Huang", "Astra",
-   "Bilytske") or the open list's story or decider keys (a bare role, "the
-   board", counts by the story's subject; the President and the US join no
-   two stories, as no common name does). A pick whose
-   market was ever on an "Open now" card carries the first day it was
-   (on_open_list_from) and that card's "who would know first" sentence; a
-   pick whose card is on the site's watchlist is marked ("watched": true).
-4. What a count keeps of an earlier version of a list: a pick whose market is
-   still a candidate this count could not check (the model or the news did
-   not answer, the time ran out) stays in the list of its close day, as it
-   was, and so does one whose card is on the site's watchlist; a market sent
-   to the main page keeps its place first in the list of its close day. A
-   pick whose market the rules now leave out is not kept, and a pick is never
-   carried into the list of another day.
+1. The pool, by fixed text rules (word_rules, closed_reason) and then the AI type label (after_labels). Left out,
+   because nobody knows them early or the answer builds up in public: games, prices, weather, elections, official
+   statistics, public counts, live votes. A market that was ever on an "Open now" card skips the word rules, but for
+   weather and the embargo. Each Polymarket event is checked once a close day (ladder_choice), and markets of one day
+   settled by the same news count once (fold_same_news).
+2. The check (watchlist.judge), once a market is CHECK_AFTER_HOURS past its close: of Nov 16-28's checks, 20 of 22
+   timed first reports were out before the close and the other 2 within 3 hours of it. A check that found no report is
+   made once more on the next run. An answer public more than three days before the close is old news
+   (judge.settled_late).
+3. The list (choose, rank_key): first a market sent to the main page, then a watched one, whatever their verdicts;
+   then the potential cases and weak ones. One card a story (story_keys).
+4. What a count keeps of an earlier version of a list: kept_picks. A pick is never carried into another day's list.
 
-The daily run (watchlist.steps) makes the lists in steps and publishes them
-to the site's data (site:closed.json), keeping the last KEEP_DAYS lists, all
-made under these rules: a list from before windows, or of another window's
-length (the 7-day lists), is not kept.
-A run also makes again, within the last CATCH_UP_DAYS: a list with markets
-still to check (to_check: one not checked, one closed under CHECK_AFTER_HOURS
-before the count, a check that found no report and is searched once more), a
-day no run made since the oldest kept list, a day whose list was made under
-other rules, and a list that counted fewer closed markets on a day it holds than
-a later run's walk found there (grown: each list records how many markets closed
-on each day its count read, its own, closed_by_day, and the ones before them,
-look_back), so a market one walk missed is not lost with that run. The checks
-already made are cached, so only the markets not checked yet cost requests. So
-no market of a day is lost: a
-market that closed at 23:00 is checked by the 04:00 run 5 hours later and
-shows on that day's list, the page's newest from that run on; when its check
-found no report, the next 04:00 run searches it once more and makes that
-day's list again. Each list says when it was counted (counted_at).
-
+The daily run (watchlist.steps) publishes the last KEEP_DAYS lists as site:closed.json, and makes again a list of the
+last CATCH_UP_DAYS with markets still to check, a missed day's, and one whose count missed markets (list_days). The
+checks already made are cached, so only the markets not checked yet cost requests.
 """
 import json
-import os
 import re
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
 from backend.contract import LISTS
 from watchlist import ai, filters, judge, kinds, news, store
-from watchlist.common import DAY, day_shift, days_from, iso, local_day, local_iso, log, to_epoch
-# The word rules both lists share live in watchlist.kinds (one vocabulary for the closed and the open
-# list, 2026-11-13): the embargo, public counts, mention markets, nature, the election keyword,
-# "continues through". word_rules() applies them through kinds.closed_exclusion; the old names stay
-# importable from here, unchanged.
-from watchlist.kinds import CONTINUES, ELECTION, MENTION, NATURE, NEGATED, PUBLIC_COUNT, happened_side  # noqa: F401
+from watchlist.common import DAY, MONTH, MONTH_NUM, day_shift, days_from, iso, local_day, local_iso, log, to_epoch
+from watchlist.kinds import happened_side
 
 MIN_VOLUME = 5_000        # $5k adds about half a clearly good case a day over $10k; $1k only borderline ones
 PER_DAY = LISTS["closed_per_day"]          # 3 a list, never more
@@ -126,7 +42,7 @@ WINDOW_DAYS = 1           # a list covers its own Toronto day: the markets that 
 LOOK_BACK_DAYS = 6        # ... and its count reads the 6 days before it, for the events whose markets closed on them
 KEEP_DAYS = 14            # lists kept
 CATCH_UP_DAYS = 7         # a list of the last week with markets still to check, or never made, is made again
-WINNER = "paid_out"       # the winner rule the published rules name; lists made before it dropped every v2 market
+WINNER = "paid_out"       # the winner rule the published rules name
 CHECK_AFTER_HOURS = 3     # a market is checked once it is this long past its close: the 04:00 run checks all of yesterday
 TYPE_REASONS = {"game_sport": "game or sport", "price_level": "price market", "weather": "weather",
                 "election_vote": "election or vote", "data_release": "official statistic, count or ranking"}
@@ -147,12 +63,7 @@ EVENT_DEADLINE = re.compile(r"\bby\s+(the\s+)?end\s+of\s+(the\s+|his\s+|her\s+|t
                             + r"\b", re.I)
 # The day a question's deadline names ("by November 15", "on October 4", "before Dec 1, 2026"): a market that closed
 # on or after it ended on its deadline, whatever later end date Polymarket gave it for resolving (settled_early)
-_MONTH_NUM = {m: i for i, names in enumerate(
-    (("jan", "january"), ("feb", "february"), ("mar", "march"), ("apr", "april"), ("may",), ("jun", "june"),
-     ("jul", "july"), ("aug", "august"), ("sep", "sept", "september"), ("oct", "october"), ("nov", "november"),
-     ("dec", "december")), 1) for m in names}
-NAMED_DATE = re.compile(r"\b(by|before|on)\s+(" + "|".join(sorted(_MONTH_NUM, key=len, reverse=True)) +
-                        r")\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s*(20\d\d)\b)?", re.I)
+NAMED_DATE = re.compile(r"\b(by|before|on)\s+" + MONTH + r"\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s*(20\d\d)\b)?", re.I)
 # Names that mark two of a day's markets as the same news (Gemini Carbon, Susie Wiles), not these.
 _NAME = re.compile(r"\b([A-Z][\w.+-]*(?:\s+[A-Z0-9][\w.+-]*)+)")
 COMMON_NAMES = frozenset({"donald trump", "white house", "united states", "us x", "x iran", "will the", "will donald"})
@@ -330,7 +241,7 @@ def deadline_day(question, end_ts):
     if m is None or end_ts is None:
         return None
     end = datetime.fromtimestamp(int(end_ts), timezone.utc)
-    month, day = _MONTH_NUM[m.group(2).lower()], int(m.group(3))
+    month, day = MONTH_NUM[m.group(2).lower()], int(m.group(3))
     days = []
     for y in ([int(m.group(4))] if m.group(4) else [end.year - 1, end.year, end.year + 1]):
         try:
@@ -393,17 +304,6 @@ def counted_under(kept, folded):
     for f in folded:
         under[id(home.get(_close_day(f), kept[0]))].append(f)
     return [(m, under[id(m)]) for m in kept]
-
-
-def nothing_happened(question, winner, market=None):
-    """True when a market's answer means nothing happened: the "did not happen" side of a Yes or No question (No on
-    "will X happen", Yes on "X continues through <date>" or "will there be no X"), with or without deadline
-    words ("Will Elon Musk join Trump at APEC in China?" No), unless the market settled more than a day before its
-    own end date (settled_early; market: the Gamma market, for its times). A named answer is never nothing."""
-    w = str(winner or "").strip().lower()
-    if w not in ("yes", "no") or w == happened_side(question):
-        return False
-    return not (market is not None and settled_early(market))
 
 
 def names(text):
@@ -996,21 +896,9 @@ def run_day(day, markets, conn, labels, checks, watched=None, before=None, reque
 
 # ── the lists over time ──────────────────────────────────────────────────────
 
-def _is_day(d):
-    return bool(re.fullmatch(r"\d{4}-\d\d-\d\d", str(d or "")))
-
-
-def is_window_list(d):
-    """True for a list made under these rules: a day with a window of WINDOW_DAYS. A list from before windows
-    (counted on its own day, topped up with "not a case" picks) or of another window's length (the 7-day lists of
-    2026-11-26) was made under other rules: it is not kept, and list_days makes its day again within CATCH_UP_DAYS."""
-    return isinstance(d, dict) and _is_day(d.get("day")) and "checked" in d and d.get("window_days") == WINDOW_DAYS
-
-
 def window_lists(doc):
-    """The window lists of a published list (closed.json), newest first."""
-    return sorted((d for d in (doc or {}).get("days") or [] if is_window_list(d)), key=lambda d: d["day"],
-                  reverse=True)
+    """The lists of a published document (closed.json), newest first."""
+    return sorted((doc or {}).get("days") or [], key=lambda d: d["day"], reverse=True)
 
 
 def unchecked(day):
@@ -1027,17 +915,8 @@ def to_check(day):
     return unchecked(day) + int(dropped.get(WAITING) or 0) + int(day.get("rechecks") or 0)
 
 
-def held_counts(d):
-    """{day: closed markets} of the days a list holds, as its count found them (closed_by_day; a list made before
-    that record holds one day when WINDOW_DAYS is 1: its closed_markets; else {})."""
-    own = d.get("closed_by_day")
-    if isinstance(own, dict):
-        return own
-    return {d["day"]: d.get("closed_markets")} if list_window(d["day"]) == [d["day"]] else {}
-
-
 def grown(lists):
-    """The days of lists ({day: window list}) that counted fewer closed markets on a day they hold (held_counts) than
+    """The days of lists ({day: window list}) that counted fewer closed markets on a day they hold (closed_by_day) than
     a later run's walk found there: every day the list counted last (the newest of its run's) read, its own and the
     days before them (look_back), against each list counted before it. A day's markets are candidates only on the
     lists that hold it, so a market one run's walk missed (net.closed_markets) would otherwise never be checked
@@ -1047,9 +926,9 @@ def grown(lists):
     if not lists:
         return set()
     latest = max(lists.values(), key=lambda v: (at(v), v["day"]))
-    found = {**(latest.get("look_back") or {}), **held_counts(latest)}
+    found = {**(latest.get("look_back") or {}), **(latest.get("closed_by_day") or {})}
     return {d for d, v in lists.items() if at(v) < at(latest)
-            and any(x in found and int(found[x] or 0) > int(n or 0) for x, n in held_counts(v).items())}
+            and any(x in found and int(found[x] or 0) > int(n or 0) for x, n in (v.get("closed_by_day") or {}).items())}
 
 
 def earlier_picks(doc):
@@ -1067,9 +946,8 @@ def earlier_picks(doc):
 def list_days(prev, now, days=1):
     """The list days a count makes, oldest first: the last `days` complete Toronto days (yesterday the newest;
     today's closes are never counted), and, within the last CATCH_UP_DAYS, a kept list with markets still to check
-    (to_check), a list day no run made since the oldest kept list, the day of a list made under other rules
-    (is_window_list: before windows, or the 7-day lists), made again under these, and a kept list that counted
-    fewer closed markets than a later walk found on a day it holds (grown). prev: the list as published."""
+    (to_check), a list day no run made since the oldest kept list, and a kept list that counted fewer closed markets
+    than a later walk found on a day it holds (grown). prev: the list as published."""
     last = day_shift(local_day(now), -1)
     want = set(days_from(day_shift(last, -(max(1, int(days)) - 1)), last))
     kept = {d["day"]: d for d in window_lists(prev)}
@@ -1077,15 +955,10 @@ def list_days(prev, now, days=1):
     again = {d for d, v in kept.items() if recent <= d <= last and to_check(v)}
     if kept:
         again |= {d for d in days_from(max(min(kept), recent), last) if d not in kept}
-    again |= {d["day"] for d in (prev or {}).get("days") or [] if isinstance(d, dict) and _is_day(d.get("day"))
-              and recent <= d["day"] <= last and d["day"] not in kept}
     again |= {d for d in grown(kept) if recent <= d <= last}
-    rules = (prev or {}).get("rules")
-    if isinstance(rules, dict) and rules.get("winner") != WINNER:     # published under the old winner rule
-        again |= set(days_from(recent, last))
     if again - want:
-        log(f"closed list: making again {', '.join(sorted(again - want))} (markets still to check, never made, made "
-            f"under other rules, or more markets found on a day it holds)")
+        log(f"closed list: making again {', '.join(sorted(again - want))} (markets still to check, never made, "
+            f"or more markets found on a day it holds)")
     return sorted(want | again)
 
 
@@ -1100,10 +973,10 @@ def by_day(closed):
 
 
 def make_doc(days, now, keep_days=KEEP_DAYS):
-    """The published list (closed.json) from {day: list}, newest list first, the last keep_days window lists, each
+    """The published list (closed.json) from {day: list}, newest list first, the last keep_days lists, each
     with at most PER_DAY picks (a list an older count published with more keeps its first ones, in choose()
-    order); lists made under other rules (is_window_list) are dropped."""
-    lists = sorted((d for d in days.values() if is_window_list(d)), key=lambda d: d["day"], reverse=True)[:keep_days]
+    order)."""
+    lists = sorted(days.values(), key=lambda d: d["day"], reverse=True)[:keep_days]
     return {
         "generated_at": local_iso(now),
         "rules": {"min_volume": MIN_VOLUME, "per_day": PER_DAY, "at_least": AT_LEAST, "window_days": WINDOW_DAYS,
@@ -1116,13 +989,3 @@ def make_doc(days, now, keep_days=KEEP_DAYS):
 def dumps(doc):
     """The list's bytes, as published."""
     return json.dumps(doc, separators=(",", ":")).encode("utf-8")
-
-
-def _write(doc, out_path):
-    tmp = out_path + ".tmp"
-    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-    with open(tmp, "wb") as f:
-        f.write(dumps(doc))
-    os.replace(tmp, out_path)
-    return doc
-

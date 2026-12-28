@@ -38,6 +38,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from helpers import run_checks  # noqa: E402
 import test_add_pipeline as P  # noqa: E402
 import test_backend_fakeworker as F  # noqa: E402
 import test_rubric_scoring as S  # noqa: E402
@@ -520,14 +521,8 @@ def test_polymarket_down_during_the_histories_gives_up_at_once():
 
 
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
-    ok = 0
     try:
-        for t in tests:
-            t()
-            print(f"PASS {t.__name__}", flush=True)
-            ok += 1
+        run_checks(globals())
     finally:
         if S.FAKE is not None:
             S.FAKE.close()
-    print(f"\n{ok}/{len(tests)} checks passed")

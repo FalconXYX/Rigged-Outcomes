@@ -6,7 +6,8 @@
 
 import type { ComponentType, ReactNode } from "react";
 import type { Trader, TraderCategory, TradersData } from "../../types";
-import { CATEGORY_ORDER, TOP_N, formatUSD, topByPosition, type CategoryName, type TraderSummary } from "./model";
+import { fmtUSD } from "../../lib/format";
+import { CATEGORY_ORDER, TOP_N, topByPosition, type CategoryName, type TraderSummary } from "./model";
 import { CAT_COLOR } from "./paint";
 
 /* ── Groups: what the charts colour, toggle and pool by ─────────────── */
@@ -118,8 +119,6 @@ export interface TreemapWallet {
   pctOfTotal: number;
   /** Percent of this group's volume. */
   pctOfCategory: number;
-  priorBets: number;
-  concentration: number;
   /** "0x1234… (x.x%)": share of the total. */
   label: string;
   hidden: boolean;
@@ -161,9 +160,7 @@ export interface TreemapCategory {
 export interface TreemapRoot {
   kind: "root";
   key: "root";
-  label: string;
   value: number;
-  count: number;
   children: TreemapCategory[];
 }
 
@@ -213,8 +210,6 @@ export function buildGroupTreemap(t: TradersData, g: Grouping, hidden?: Readonly
         value: tr.position,
         pctOfTotal: share(tr.position),
         pctOfCategory: catShare(tr.position),
-        priorBets: tr.priorBets,
-        concentration: tr.concentration,
         label: `${tr.id.slice(0, 6)}… (${pct1(share(tr.position))})`,
         hidden: isHidden,
       });
@@ -233,7 +228,7 @@ export function buildGroupTreemap(t: TradersData, g: Grouping, hidden?: Readonly
           rows: rest,
           pctOfTotal: share(restVol),
           pctOfCategory: catShare(restVol),
-          label: `${rest.length} more account${rest.length === 1 ? "" : "s"} · ${formatUSD(restVol)}`,
+          label: `${rest.length} more account${rest.length === 1 ? "" : "s"} · ${fmtUSD(restVol)}`,
           hidden: isHidden,
         });
       }
@@ -253,7 +248,7 @@ export function buildGroupTreemap(t: TradersData, g: Grouping, hidden?: Readonly
     });
   }
 
-  return { kind: "root", key: "root", label: "Total whale stake", value: total, count: t.traders.length, children };
+  return { kind: "root", key: "root", value: total, children };
 }
 
 /** Row indices folded into each group's remainder tile. */
@@ -302,6 +297,13 @@ export function sameFocus(a: Focus, b: Focus): boolean {
   if (a.kind === "wallet" && b.kind === "wallet") return a.row === b.row;
   if (a.kind !== "wallet" && b.kind !== "wallet") return a.category === b.category;
   return false;
+}
+
+/** Which dots a lit group, or its remainder tile, lights while the rest steps back; null: none to pick out. */
+export function lightsOf(focus: Focus, restRows: Map<string, Set<number>>): ((d: { row: number; g: Group }) => boolean) | null {
+  if (!focus || focus.kind === "wallet") return null;
+  const { kind, category } = focus;
+  return (d) => d.g.id === category && (kind === "category" || !!restRows.get(category)?.has(d.row));
 }
 
 export type { Pin } from "./model";

@@ -11,6 +11,7 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from helpers import run_checks  # noqa: E402
 import pandas as pd  # noqa: E402
 
 from backend.rubric import wallet_facts as wf  # noqa: E402
@@ -138,7 +139,4 @@ def test_a_broken_history_feed_raises():
 
 
 if __name__ == "__main__":
-    test_market_facts()
-    test_facts_worked_out_by_hand()
-    test_a_broken_history_feed_raises()
-    print("ok")
+    run_checks(globals())

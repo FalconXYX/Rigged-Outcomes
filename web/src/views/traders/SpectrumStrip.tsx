@@ -4,7 +4,7 @@ import type { RubricDisplay, TradersData } from "../../types";
 import { KeyButton, Tooltip } from "../../components/ui";
 import { fmtInt, fmtUSDCompact, plural } from "../../lib/format";
 import { useSize } from "../../lib/useSize";
-import { groupOf, type Focus, type Grouping, type Pin } from "./groups";
+import { groupOf, lightsOf, type Focus, type Grouping, type Pin } from "./groups";
 import { bandColor, layoutSpectrum, scoreX } from "./spectrum";
 import { GroupKey, WalletTipBody } from "./ScoreCard";
 import "./spectrum.css";
@@ -148,19 +148,8 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
 
   /* ── Highlight ───────────────────────────────────────────────────── */
 
-  const isOn = useMemo<((d: { row: number; g: { id: string } }) => boolean) | null>(() => {
-    if (!focus) return null;
-    if (focus.kind === "wallet") {
-      const row = focus.row;
-      return (d) => d.row === row;
-    }
-    const cat = focus.category;
-    if (focus.kind === "category") return (d) => d.g.id === cat;
-    const rows = restRows.get(cat);
-    return (d) => d.g.id === cat && !!rows?.has(d.row);
-  }, [focus, restRows]);
   const one = focus?.kind === "wallet";
-  const lights = one ? null : isOn;
+  const lights = useMemo(() => lightsOf(focus, restRows), [focus, restRows]);
   const dotsEl = useMemo(
     () =>
       dots.map((d) => (

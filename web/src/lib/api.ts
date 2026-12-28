@@ -82,7 +82,7 @@ const wordsFor = (code: string) => WORDS[code] ?? WORDS.other;
 
 /* ── Calls ────────────────────────────────────────────────────────────── */
 
-export type Sent<T> = { ok: true; data: T } | { ok: false; code: string; words: string; message?: string };
+export type Sent<T> = { ok: true; data: T } | { ok: false; code: string; words: string };
 
 type Raw = { status: number; body: unknown } | null;
 
@@ -121,9 +121,9 @@ async function call(method: string, path: string, body: unknown, headers: Record
 function result<T>(raw: Raw): Sent<T> {
   if (!raw) return { ok: false, code: "network", words: WORDS.other };
   if (raw.status >= 200 && raw.status < 300) return { ok: true, data: raw.body as T };
-  const b = (raw.body ?? {}) as { error?: unknown; message?: unknown };
+  const b = (raw.body ?? {}) as { error?: unknown };
   const code = typeof b.error === "string" ? b.error : "server";
-  return { ok: false, code, words: wordsFor(code), message: typeof b.message === "string" ? b.message : undefined };
+  return { ok: false, code, words: wordsFor(code) };
 }
 
 /** GET a visitor endpoint: its JSON, or null on any failure (no API, down, slow, an error status, not JSON). */
@@ -171,32 +171,22 @@ export async function apiSend<T>(
 
 const memory = new Map<string, string>();
 
-function storage(kind: "local" | "session"): Storage | null {
+export function readKey(key: string): string | null {
   try {
-    return kind === "local" ? window.localStorage : window.sessionStorage;
-  } catch {
-    return null;
-  }
-}
-
-export function readKey(key: string, kind: "local" | "session" = "local"): string | null {
-  try {
-    const v = storage(kind)?.getItem(key);
+    const v = window.localStorage.getItem(key);
     if (v != null) return v;
   } catch {
     /* fall through to memory */
   }
-  return memory.get(`${kind}:${key}`) ?? null;
+  return memory.get(key) ?? null;
 }
 
-export function writeKey(key: string, value: string | null, kind: "local" | "session" = "local") {
-  const k = `${kind}:${key}`;
-  if (value == null) memory.delete(k);
-  else memory.set(k, value);
+export function writeKey(key: string, value: string | null) {
+  if (value == null) memory.delete(key);
+  else memory.set(key, value);
   try {
-    const s = storage(kind);
-    if (value == null) s?.removeItem(key);
-    else s?.setItem(key, value);
+    if (value == null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, value);
   } catch {
     /* memory has it */
   }

@@ -62,7 +62,7 @@ last list's cards ("not updated today"), never a list made from part of
 them. The waits go into the run's report, never onto the page.
 
 The state (the state blob, watchlist.state's format 1) is read by any job
-into its own folder (ctx.tmp) and saved only by main-lane jobs, with the
+into its own memory and saved only by main-lane jobs, with the
 version it loaded as expect: a save another job moved first is merged again
 onto the fresh state, up to state_save_tries times, then Later
 ("state_moved"). The other lanes write results, never the state: every row
@@ -78,6 +78,7 @@ import random
 import threading
 
 from backend import contract as C
+from backend import outcomes
 from backend.outcomes import Later, OutOfTime
 from watchlist import ai, blobs, filters, judge, kinds as K, news, opennow, problems, state, store, sync, upsets
 from watchlist.common import Budget, days_from, local_bounds, local_day, local_iso, log
@@ -194,51 +195,51 @@ def _short(ctx, need):
 # ── the state ────────────────────────────────────────────────────────────────
 
 class State:
-    """The state blob in a SQLite copy under ctx.tmp. load() reads it (an empty store when there is none yet);
+    """The state blob in an in-memory SQLite copy. load() reads it (an empty store when there is none yet);
     save(merge) applies merge(conn) and saves with expect=<the version loaded>, merging again onto a fresh copy
     when another job saved first. Returns merge's value."""
 
     def __init__(self, ctx):
         self.ctx, self.api = ctx, ctx.api
-        self.path = os.path.join(ctx.tmp, "watchlist.db")
-        self.conn, self.version, self.shas, self.n = None, None, None, 0
+        self.conn, self.version, self.shas = None, None, None
 
     def load(self):
         if self.conn is not None:
             self.conn.close()
-        self.n += 1
-        path = f"{self.path}.{self.n}"
-        for p in (path, path + "-wal", path + "-shm"):
-            if os.path.exists(p):
-                os.remove(p)
-        self.conn = store.connect(path)
+        self.conn = store.connect(":memory:")
         h, doc = blobs.get_json(self.api, state.STATE)
-        if h is not None:
-            state.load_files(self.conn, state._doc_files(doc), allow_empty=True)
-        self.version = h["version"] if h else None
-        self.shas = self._shas()
+        if h is None:
+            self.version, self.shas = None, {t: blobs.sha256(b"") for t in state.TABLES}
+            return self
+        files = state._doc_files(doc)
+        state.load_files(self.conn, files, allow_empty=True)
+        self.version, self.shas = h["version"], self._shas(files)
         return self
 
-    def _shas(self):
-        return {t: state._sha256(state.table_bytes(self.conn, t)[0]) for t in state.TABLES}
+    @staticmethod
+    def _shas(files):
+        """{table: sha256} of a state's files, by their manifest."""
+        tables = json.loads(files["manifest.json"])["tables"]
+        return {t: tables[t]["sha256"] for t in state.TABLES}
 
     def save(self, merge):
         for attempt in range(STEP_TRIES):
             if attempt:
                 self.load()
             got = merge(self.conn)
-            if self._shas() == self.shas:
-                return got                                       # nothing changed: nothing to save
             files = state.dump_files(self.conn, by="vercel", made_at=self.ctx.now(), site_dir=self.ctx.tmp)
-            manifest = json.loads(files["manifest.json"])
+            shas = self._shas(files)
+            if shas == self.shas:
+                return got                                       # nothing changed: nothing to save
             try:
-                h = blobs.put_json(self.api, state.STATE, state._doc(files), manifest, expect=self.version)
+                h = blobs.put_json(self.api, state.STATE, state._doc(files), json.loads(files["manifest.json"]),
+                                   expect=self.version)
             except sync.ApiError as e:
                 if e.code == "moved":
                     log(f"  state: saved by another job meanwhile; merging again ({attempt + 1}/{STEP_TRIES})")
                     continue
                 raise
-            self.version, self.shas = h["version"], self._shas()
+            self.version, self.shas = h["version"], shas
             log(f"  state saved: version {h['version'][:8]} ({h['bytes'] / 1e6:.1f} MB)")
             return got
         raise Later(self.ctx.now() + C.RETRY["state_moved_s"], "state_moved")
@@ -764,10 +765,9 @@ def _scan(ctx):
     return (doc or {}).get("days") if isinstance(doc, dict) else None
 
 
-def _lists(ctx, scan):
-    """The list days closed.scan chose (the newest scanned day, from a scan that did not record them)."""
-    got = (result(ctx, "closed:candidates") or {}).get("lists")
-    return sorted(got) if isinstance(got, list) and got else [max(scan)]
+def _lists(ctx):
+    """The list days closed.scan chose."""
+    return sorted(result(ctx, "closed:candidates")["lists"])
 
 
 def _own_markets(scan, lists):
@@ -824,7 +824,7 @@ def closed_label(ctx):
     today = local_day(run_now(ctx))
     cursor = dict(job(ctx, "cursor", {}) or {})
     tried = dict(cursor.get("tried") or {})
-    kept = _own_markets(scan, _lists(ctx, scan))         # the lists' own days only: the days before need no label
+    kept = _own_markets(scan, _lists(ctx))              # the lists' own days only: the days before need no label
     have = upsets.cached_labels(kept, st.conn, today)
     todo = [m for m in kept if str(m.get("id")) not in have and tried.get(str(m.get("id")), 0) < 2]
     if not todo:
@@ -858,7 +858,7 @@ def closed_query(ctx):
     if not scan:
         return
     st = _closed_state(ctx)
-    cands = _candidates(scan, st.conn, local_day(run_now(ctx)), _lists(ctx, scan))
+    cands = _candidates(scan, st.conn, local_day(run_now(ctx)), _lists(ctx))
     done = results(ctx, "closed.query:")
     todo = [m for m in _unchecked(ctx, st.conn, cands) if f"closed.query:{m['conditionId']}" not in done]
     out, client = _Out(ctx), ai.Client()
@@ -876,7 +876,7 @@ def closed_news(ctx):
     if not scan:
         return
     st = _closed_state(ctx)
-    cands = _candidates(scan, st.conn, local_day(run_now(ctx)), _lists(ctx, scan))
+    cands = _candidates(scan, st.conn, local_day(run_now(ctx)), _lists(ctx))
     queries, found = results(ctx, "closed.query:"), results(ctx, "closed.news:")
     todo = []
     for m in _unchecked(ctx, st.conn, cands):
@@ -946,7 +946,7 @@ def closed_judge(ctx):
     if not scan:
         return
     st = _closed_state(ctx)
-    cands = _candidates(scan, st.conn, local_day(run_now(ctx)), _lists(ctx, scan))
+    cands = _candidates(scan, st.conn, local_day(run_now(ctx)), _lists(ctx))
     found = results(ctx, "closed.news:")
     cursor = dict(job(ctx, "cursor", {}) or {})
     refused = set(cursor.get("refused") or [])
@@ -1015,14 +1015,14 @@ def closed_publish(ctx):
     checks = _checks_done(ctx)
     st = State(ctx).load()
 
-    lists = _lists(ctx, scan)
+    lists = _lists(ctx)
 
     def merge(conn):
         fold(conn, ctx, ("closed.label:",))
         for key, c in sorted(checks.items()):
             if isinstance(c, dict) and c.get("verdict"):
                 store.save_closed_check(conn, key.split(":", 1)[1], judge.PROMPT_VERSION, c)
-        old = {d["day"]: d for d in upsets.window_lists(prev)}     # lists from before windows are not kept
+        old = {d["day"]: d for d in upsets.window_lists(prev)}
         earlier = upsets.earlier_picks(prev)
         today = local_day(now)
         labels = upsets.cached_labels(_own_markets(scan, lists), conn, today)
@@ -1063,46 +1063,25 @@ def closed_publish(ctx):
 
 # ── the open list ────────────────────────────────────────────────────────────
 
-_EVENT_DROP = frozenset({"markets", "image", "icon", "featuredImage", "imageOptimized", "iconOptimized",
-                         "featuredImageOptimized", "clobRewards", "eventCreators", "chats", "templates"})
-_MARKET_DROP = frozenset({"events", "image", "icon", "imageOptimized", "iconOptimized", "clobRewards"})
+def slim_event(e):
+    """A pool event (opennow.pool_event) as the later steps read it: of Polymarket's own fields ("gamma"), only
+    those they use."""
+    g = e["gamma"]
+    tags = [{"label": t.get("label")} if isinstance(t, dict) else t for t in g.get("tags") or []]
+    return dict(e, gamma={"id": g.get("id"), "title": g.get("title"), "tags": tags},
+                markets=[dict(m, gamma={k: m["gamma"].get(k) for k in ("id", "question", "description", "endDate")})
+                         for m in e["markets"]])
 
 
-def _small(v):
-    return v is None or isinstance(v, (str, int, float, bool))
-
-
-def _tags(xs):
-    return [{k: t.get(k) for k in ("id", "slug", "label")} if isinstance(t, dict) else t for t in xs or []]
-
-
-def trim_event(e):
-    """What the open list's later steps read of a walked event: its and its markets' plain fields (and their
-    tags and series, cut down), no nested objects (the walk's 300 MB is mostly those)."""
-    out = {k: v for k, v in e.items() if k not in _EVENT_DROP and _small(v)}
-    for k in ("tags", "series"):
-        if isinstance(e.get(k), list):
-            out[k] = _tags(e[k]) if k == "tags" else [{x: s.get(x) for x in ("id", "slug", "title", "recurrence")}
-                                                      for s in e[k] if isinstance(s, dict)]
-    ms = []
-    for m in e.get("markets") or []:
-        if m.get("closed"):
-            continue
-        t = {k: v for k, v in m.items() if k not in _MARKET_DROP and _small(v)}
-        if isinstance(m.get("tags"), list):
-            t["tags"] = _tags(m["tags"])
-        ms.append(t)
-    out["markets"] = ms
-    return out
-
-
-def _events(ctx, run=None):
-    """open.walk's events (the pool, trimmed) and the walk's time, or (None, None)."""
-    got = result(ctx, "open:stories", run or from_run(ctx))
+def _pool(ctx):
+    """The day's pool as open.walk made it ({"counts", "events"}: opennow.Run's pool), or None."""
+    got = result(ctx, "open:stories", from_run(ctx))
     doc = get_scratch(ctx, (got or {}).get("ref"))
-    if not isinstance(doc, dict):
-        return None, None
-    return doc.get("events") or [], int(doc.get("now") or 0)
+    if not isinstance(doc, dict) or "counts" not in doc:
+        return None
+    for e in doc["events"]:
+        e["filing"] = K.Filing(*e["filing"])
+    return doc
 
 
 class RowNews:
@@ -1156,28 +1135,27 @@ def open_walk(ctx):
     def merge(conn):
         r = opennow.Run(conn, now, walk=lambda: events)
         r.build_pool()                                           # first-entry 99c checks recorded, never again
-        return {str(e.get("event_id") or e["id"]).split("/")[0] for e in r.events}
+        return r
 
-    pool = st.save(merge)
-    slim = [trim_event(e) for e in events if str(e.get("id")) in pool]
-    ref = put_scratch(ctx, "open-events", {"now": now, "events": slim})
-    ctx.checkpoint(results=[{"key": "open:stories", "value": {"ref": ref, "events": len(slim)}}])
-    log(f"open list: {len(slim)} events in the pool")
+    r = st.save(merge)
+    ref = put_scratch(ctx, "open-pool", {"counts": r.counts, "events": [slim_event(e) for e in r.events]})
+    ctx.checkpoint(results=[{"key": "open:stories", "value": {"ref": ref, "events": len(r.events)}}])
+    log(f"open list: {len(r.events)} events in the pool")
 
 
 def open_name(ctx):
-    if result(ctx, "open:stories", from_run(ctx)) is None:      # the walk did not finish (as _events None)
+    if result(ctx, "open:stories", from_run(ctx)) is None:      # the walk did not finish (as _pool None)
         return
     gate = Gate(ctx, "open.name", K.OPEN_MODEL)
     if gate.first(lambda: opennow.open_client(gated=True)) == "stop":
         return gate.give_up(("names",))
-    events, _ = _events(ctx)
-    if events is None:
+    pool = _pool(ctx)
+    if pool is None:
         return
     now = run_now(ctx)
     st = _open_state(ctx)
     out, seen = _Out(ctx), Touched(st.conn)
-    r = opennow.Run(st.conn, now, client=opennow.open_client(gated=True), walk=lambda: events, record_pool=False,
+    r = opennow.Run(st.conn, now, client=opennow.open_client(gated=True), pool=pool,
                     budget=StepBudget(ctx, MODEL_NEED), catch_up=catching_up(ctx), gate=gate)
     cut = False
     try:
@@ -1202,17 +1180,16 @@ def open_name(ctx):
         note(ctx, f"Open now: naming stopped ({ai._scrub(r.names_down)[:120]}); unnamed stories wait for the next run")
 
 
-def _open_run(ctx, st, events, now, cache, **knobs):
+def _open_run(ctx, st, pool, now, cache, **knobs):
     """A Run of the day's open list on this job's state copy, its news from the stored searches (cache)."""
-    return opennow.make_run(st.conn, now, walk=lambda: events, news_cache=cache,
+    return opennow.make_run(st.conn, now, pool=pool, news_cache=cache,
                             before_news=lambda r: cache.prefetch([k for _, _, k in r.news_keys()]),
-                            record_pool=False, naming=False, label_cache_only=True, catch_up=catching_up(ctx),
-                            **knobs)
+                            naming=False, label_cache_only=True, catch_up=catching_up(ctx), **knobs)
 
 
 def open_news(ctx):
-    events, _ = _events(ctx)
-    if events is None:
+    pool = _pool(ctx)
+    if pool is None:
         return
     now = run_now(ctx)
     st = _open_state(ctx)
@@ -1227,7 +1204,7 @@ def open_news(ctx):
 
     r = None
     try:
-        r = _open_run(ctx, st, events, now, cache, cached_news=False, search=search, client=None,
+        r = _open_run(ctx, st, pool, now, cache, cached_news=False, search=search, client=None,
                       news_limit=cap(ctx, "open_searches"), budget=StepBudget(ctx, NEWS_NEED),
                       sleep=lambda s: _sleep(ctx, s))
     except opennow.NotStored:
@@ -1244,8 +1221,7 @@ def open_news(ctx):
 
 
 def _sleep(ctx, seconds):
-    from watchlist.common import step_sleep
-    step_sleep(seconds, "a news retry")
+    outcomes.sleep(seconds, "a news retry")
 
 
 def _answers_hook(ctx, out, kind):
@@ -1280,13 +1256,13 @@ def _left_of(r, whats, before=None):
 
 
 def open_read(ctx):
-    if result(ctx, "open:stories", from_run(ctx)) is None:      # the walk did not finish (as _events None)
+    if result(ctx, "open:stories", from_run(ctx)) is None:      # the walk did not finish (as _pool None)
         return
     gate = Gate(ctx, "open.read", K.STEP_MODEL)
     if gate.first(lambda: opennow.make_step_client(gated=True)) == "stop":
         return gate.give_up(READ_LEFT)
-    events, _ = _events(ctx)
-    if events is None:
+    pool = _pool(ctx)
+    if pool is None:
         return
     now = run_now(ctx)
     st = _open_state(ctx, ("open.name:", "open.read:"))
@@ -1295,7 +1271,7 @@ def open_read(ctx):
     left = None if limit is None else max(0, limit - _done_today(ctx, "open.read:open_answers:"))
     r, cut = None, False
     try:
-        r = _open_run(ctx, st, events, now, RowNews(ctx, NEWS_STORED_S), cached_news=True, client=None,
+        r = _open_run(ctx, st, pool, now, RowNews(ctx, NEWS_STORED_S), cached_news=True, client=None,
                       workers=C.LISTS["open_read_workers"], reads_left=left, out_reserve_minutes=0,
                       budget=StepBudget(ctx, MODEL_NEED), on_answer=_answers_hook(ctx, out, "open.read"), gate=gate)
         prev = store.previous_open_day(st.conn, r.today)
@@ -1326,13 +1302,13 @@ def open_read(ctx):
 
 
 def open_out(ctx):
-    if result(ctx, "open:stories", from_run(ctx)) is None:      # the walk did not finish (as _events None)
+    if result(ctx, "open:stories", from_run(ctx)) is None:      # the walk did not finish (as _pool None)
         return
     gate = Gate(ctx, "open.out", K.OPEN_MODEL)
     if gate.first(lambda: opennow.open_client(gated=True)) == "stop":
         return gate.give_up(OUT_LEFT)
-    events, _ = _events(ctx)
-    if events is None:
+    pool = _pool(ctx)
+    if pool is None:
         return
     now = run_now(ctx)
     st = _open_state(ctx, ("open.name:", "open.read:", "open.out:"))
@@ -1341,7 +1317,7 @@ def open_out(ctx):
     left = None if limit is None else max(0, limit - _done_today(ctx, "open.out:open_answers:"))
     r, cut = None, False
     try:
-        r = _open_run(ctx, st, events, now, RowNews(ctx, NEWS_STORED_S), cached_news=True, client=None,
+        r = _open_run(ctx, st, pool, now, RowNews(ctx, NEWS_STORED_S), cached_news=True, client=None,
                       read_steps=False, out_left=left, out_reserve_minutes=0, budget=StepBudget(ctx, MODEL_NEED),
                       on_answer=_answers_hook(ctx, out, "open.out"), gate=gate)
         prev = store.previous_open_day(st.conn, r.today)
@@ -1367,31 +1343,22 @@ def open_out(ctx):
 
 
 def _carry(ctx):
-    """What open.read and open.out left, for the day's record (opennow.daily's carry). open.read's model being
-    down (or a row from before the step readings only ranked, whose "down" was its step model) only stops the
-    step readings ("steps_down"); open.out's means no new cards today ("down")."""
-    read, out = (result(ctx, k) for k in ("open.read:left", "open.out:left"))
-    read, out = (v if isinstance(v, dict) else None for v in (read, out))
+    """What open.read and open.out left, for the day's record (opennow.daily's carry). open.read's model or news being
+    down only stops the step readings ("steps_down"); open.out's means no new cards today ("down")."""
+    read, out = (result(ctx, k) or {} for k in ("open.read:left", "open.out:left"))
     got = [v for v in (read, out) if v]
-    left = {}
-    for v, whats in ((read, READ_LEFT), (out, ("already out",))):
-        if v:
-            was = v.get("left") or {}
-            was = was if isinstance(was, dict) else {whats[0]: was}     # a row from before the second readings
-            left.update({w: list(was.get(w) or []) for w in whats})
-    read, out = read or {}, out or {}
-    steps_down = read.get("steps_down") or read.get("down")
-    steps_busy = read.get("steps_down_busy") if read.get("steps_down") else read.get("down_busy")
-    return {"left": left, "step_failed": sorted({k for g in got for k in g.get("step_failed") or []}),
-            "step_failed_busy": sorted({k for g in got for k in g.get("step_failed_busy") or []}),
+    return {"left": {w: list(ks) for v in got for w, ks in v["left"].items()},
+            "step_failed": sorted({k for g in got for k in g["step_failed"]}),
+            "step_failed_busy": sorted({k for g in got for k in g["step_failed_busy"]}),
             "down": out.get("down"), "down_busy": bool(out.get("down_busy")),
-            "steps_down": steps_down, "steps_down_busy": bool(steps_down and steps_busy),
-            "found": sum(int(g.get("found") or 0) for g in got)}
+            "steps_down": read.get("steps_down") or read.get("down"),
+            "steps_down_busy": bool(read.get("steps_down_busy")),
+            "found": sum(g["found"] for g in got)}
 
 
 def open_publish(ctx):
-    events, _ = _events(ctx)
-    if events is None:
+    pool = _pool(ctx)
+    if pool is None:
         _no_events(ctx)
         return
     now = run_now(ctx)
@@ -1416,10 +1383,10 @@ def open_publish(ctx):
         try:
             # the cards' time left counts from now, when they are written (the run's time is hours earlier on a day
             # a model was busy)
-            return opennow.daily(conn=conn, now=now, walk=lambda: events, out_path=None, news_cache=cache,
+            return opennow.daily(conn=conn, now=now, pool=pool, out_path=None, news_cache=cache,
                                  before_news=lambda r: cache.prefetch([k for _, _, k in r.news_keys()]),
-                                 cached_news=True, naming=False, label_cache_only=True, record_pool=False,
-                                 read_steps=False, budget=Budget(0), catch_up=catching_up(ctx), carry=carry,
+                                 cached_news=True, naming=False, label_cache_only=True, read_steps=False,
+                                 budget=Budget(0), catch_up=catching_up(ctx), carry=carry,
                                  written_at=int(ctx.now()))
         except opennow.NotStored as e:
             note(ctx, f"the catch-up changed nothing: the day's news searches are not all stored ({e})")
@@ -1569,13 +1536,12 @@ def _report(ctx, conn, mode, watched=()):
 
 
 def daily_end(ctx):
-    st = State(ctx).load()
     _catalog(ctx)
     if catching_up(ctx):
         log("catch-up: the catalog sent")
         return
     watched = (result(ctx, "watch:done") or {}).get("finished") or []
-    _report(ctx, st.conn, "full", watched)
+    _report(ctx, State(ctx).load().conn, "full", watched)
 
 
 __all__ = ["daily_begin", "watch_check", "closed_scan", "closed_label", "closed_query", "closed_news", "closed_judge",

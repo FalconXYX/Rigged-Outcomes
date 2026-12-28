@@ -27,10 +27,12 @@ import threading
 import time
 from datetime import timezone
 from email.utils import parsedate_to_datetime
+from http.cookiejar import DefaultCookiePolicy
 
 import requests
 
-from watchlist.common import clamp_timeout, local_day, to_epoch
+from backend import outcomes
+from watchlist.common import local_day, to_epoch
 
 URL = "https://news.google.com/rss/search"
 LIMIT = 15
@@ -116,9 +118,17 @@ def build_query(query, after=None, before=None):
     return q
 
 
-def search(query, after=None, before=None, limit=LIMIT, session=requests):
+def _session():
+    """A job's one connection to Google News. It keeps no cookie, so no search knows of another."""
+    s = requests.Session()
+    s.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
+    return s
+
+
+def search(query, after=None, before=None, limit=LIMIT, session=None):
+    session = session or outcomes.per_job("news_session", _session, default=requests)
     q = build_query(query, after, before)
-    timeout = clamp_timeout(TIMEOUT, "a news search")
+    timeout = outcomes.clamp(TIMEOUT, 5, "a news search")
     spacer = SPACING.get()
     if spacer is not None:
         spacer.wait()

@@ -1,91 +1,13 @@
 #!/usr/bin/env python3
 """
-Offline tests for the "Open now" list (watchlist.opennow): no network, a
-fake Gamma walk, a fake news feed and fake model clients.
+Offline tests for the "Open now" list (watchlist.opennow): no network, a fake Gamma walk, a fake news feed and fake
+model clients.
 
     python3 tests/test_watchlist_opennow.py
 
-The list they test (since 2026-11-30): each day the 3 open markets of the
-user's kinds whose answer is due soonest, within SOON_DAYS first (the
-horizon widening a ring at a time while the places are not filled); a step
-in this week's news that counts moves a story up within its ring and is
-never needed.
-
-The pool and the card's words: the rules that use no price, the 99c check
-at first entry only, the embargo and a count over a period left out; the
-named deadline (a date the rules write with its time of day, never a
-release date or the start of a range beside it); story keys and the merge
-by names; the names check (the subject in the market's own words, no
-betting words); Polymarket's own question on the card, tidied by fixed
-rules with its deadline kept, and the sentence of its rules that resolves
-it; an any-day card asking about a deadline at least 3 days away (a dated
-answer keeps its nearest), its deadline, its due day and the step
-reading's deadline that market's own, never another market's a day later;
-a merged story asking its head's question.
-
-The readings: the step reading (open-step-2: the question, deadline and
-resolving sentence, the numbers mapped to the headlines given and the "who
-acts" check, every on-topic headline up to 12; a step away, a plan past
-the deadline, a no from the other side and a retold report go against a
-step, gossip is none); the verdicts (a step only when both readings mark
-it, the first reading of a headline setting it); the corroboration rule (a
-news agency or national outlet, or two outlets within 72 hours, never a
-known repost aggregator); the word-for-word "already out" copy check over
-every on-topic headline, an event called off counting as out; the odds and
-betting filter and the 14-day window; news threads.
-
-The news: one search per Polymarket event shared by its outcome stories
-(each keeps the headlines naming its own outcome; a big event takes a few
-searches; an answered one is not searched); the day's searches in the
-horizon's rings, the cards first, then within each ring the stories with a
-live step, then the day the answer is due, then the stories searched
-longest ago, the core kinds first with the groups taking turns; the day's
-record of the stories searched; a story the day's searches did not reach
-taking no reading for a place; the step readings' order by the signals in
-their new headlines; a US blockade lifted being the US's decision.
-
-The places: the approved open-list proposal's replay (Nov 6-13) under the
-three places; one ranking for every candidate (the ring, then a live step
-that counts by its strength and source, then the due day, then the ties),
-no place kept for a stay or a quiet story; a step away after the step
-taking its lift away; a dated answer due on its reveal day and a
-candidate on that day while its market is open; only the user's kinds
-with a due day as candidates; a place with no step needing an on-topic
-headline this week (an any-day story), a kind the word rules or a person
-filed and a who-knows sentence naming someone who can know, else a step
-that counts; one card per Polymarket event, story family (never a mention
-market's quoted words or a ladder's dates) and decider (a role in
-capitals names none), and one per piece of news; three whenever three
-candidates exist, never padded; the labels; a step on a card's face only
-when one moved it up; a card's headlines, each report once, by its
-original; its timing (Polymarket's endDate in UTC and Toronto time, when
-the list was written, the time left from then to the market's end or a
-dated answer's reveal day); open.json's days cut to three, and its rules.
-
-Whole runs: a first day's cards; the second reading asked only for the
-stories that would take the places, having to agree, one a story whatever
-its days; a refused second reading costing only its story; no step and
-still three cards; every card checked each day with its own steps, and no
-card without an "already out" reading made that day; the models down (the
-last cards that can still take a place stay, none added, "not updated
-today"); one story's reading failing; a re-run on the same news asking
-nothing; a re-run while the model is down keeping the day's list; every
-step reading refused stopping only the step readings; a rebuild reading no
-new step; naming down; a changed event read again.
-
-The run's time budget on a fake clock (no step reading starts in the time
-kept for "already out", which stops when the budget is spent; what was
-read is kept and the list is made from it; a killed run keeps its
-readings; news past the budget, or down, keeps the last list); the step readers stopping once the model is down; the
-catch-up run (what it can read; only what the day's run left is read,
-with no search, naming or new pool entry; a reading that changes nothing
-leaves the list byte for byte). And a gated run (a daily-run step's, watchlist.steps.Gate): its
-clients trying a step reading twice and an open model request once, ask
-giving up after busy_tries busy failures, a busy step reading left (never
-failed, never the model down) and three in a row stopping the readings,
-nothing asked while the check says busy, no check with nothing to ask, the
-next run asking only what a waiting one left, and naming and "already out"
-waiting instead of calling the model down.
+In order: the pool and the card's words; the step and "already out" readings; the news searches; the places (among
+them the approved proposal's replay, Nov 6-13); whole runs, with each model or the news down; the run's time budget on
+a fake clock; the catch-up run; and a gated run (watchlist.steps.Gate).
 """
 import contextlib
 import io
@@ -98,6 +20,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from helpers import run_checks  # noqa: E402
 from watchlist import ai, kinds as K, opennow as O, store  # noqa: E402
 from watchlist.common import DAY, Budget, to_epoch  # noqa: E402
 
@@ -3678,16 +3601,4 @@ def test_names_and_already_out_wait_when_gated():
 
 
 if __name__ == "__main__":
-    checks = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
-    failed = []
-    for fn in checks:
-        try:
-            fn()
-            print(f"PASS {fn.__name__}", flush=True)
-        except Exception as e:
-            failed.append(fn.__name__)
-            import traceback
-            traceback.print_exc()
-            print(f"FAIL {fn.__name__}: {e}", flush=True)
-    print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed")
-    sys.exit(1 if failed else 0)
+    run_checks(globals())

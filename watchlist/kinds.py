@@ -286,11 +286,6 @@ def closed_exclusion(question, event_title=""):
 
 # ── 3. kinds, groups and the dated place ─────────────────────────────────────
 
-GROUPS = {
-    1: "A few people decide and choose the moment",
-    2: "A formal process or several sides",
-    3: "Nobody holds it in a way the news can show",
-}
 UNFILED_GROUP = 2          # a market the word rules cannot place waits here for the model or a person
 
 # The slots a kind's sentences take, all copied from the market or named by a person or the model:
@@ -1025,6 +1020,8 @@ def _has(title, term):
     folded; a name written with capitals does not match the same letters
     written all in lower case ("Discord" is not "as discord persists")."""
     t, w = normalise_title(title), normalise_title(term)
+    if w.lower() not in t.lower():
+        return False
     for m in re.finditer(r"(?<!\w)" + re.escape(w.lower()) + r"(?!\w)", t.lower()):
         found = t[m.start():m.end()]
         if w == w.lower() or found != found.lower():
@@ -1102,8 +1099,9 @@ def names_subject(title, names):
     n = names or {}
     if not names_outcome(title, n):
         return False
-    hits = [term for term in subject_terms(n) if _has(title, term)]
-    if not hits and n.get("outcome") and not subject_terms(n):
+    terms = subject_terms(n)
+    hits = [term for term in terms if _has(title, term)]
+    if not hits and n.get("outcome") and not terms:
         hits = list(n["outcome"])
     if not hits:
         return False

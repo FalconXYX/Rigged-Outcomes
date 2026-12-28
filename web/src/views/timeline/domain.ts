@@ -5,12 +5,12 @@ export type Domain = readonly [number, number];
 
 export const HOUR = 3600;
 
-/** Clamp a domain to [MIN_SPAN, full width] and shift it inside `full`. */
-export function clampDomain(d: Domain, full: Domain, minSpan = HOUR): Domain {
+/** Clamp a domain to [an hour, full width] and shift it inside `full`. */
+export function clampDomain(d: Domain, full: Domain): Domain {
   const fw = full[1] - full[0];
   let w = d[1] - d[0];
   if (!isFinite(w) || w <= 0) w = fw;
-  w = Math.min(Math.max(w, Math.min(minSpan, fw)), fw);
+  w = Math.min(Math.max(w, Math.min(HOUR, fw)), fw);
   const c = (d[0] + d[1]) / 2;
   let a = c - w / 2;
   let b = c + w / 2;

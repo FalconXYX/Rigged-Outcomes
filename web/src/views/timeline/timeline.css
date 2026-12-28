@@ -88,12 +88,7 @@
 }
 
 .tl-svg {
-  display: block;
   touch-action: pan-y; /* the axes too, or a pinch there zooms the page */
-}
-
-.tl-axis-title .axis-title {
-  fill: var(--fgColor-muted);
 }
 
 .tl-overlay {
@@ -131,7 +126,6 @@
 /* the hours stand behind the crowd's dots, light enough that the dots lead; pointed at, they lead */
 .tl-crowd-raw {
   fill: color-mix(in oklab, var(--c-crowd) 20%, transparent);
-  stroke: none;
   transition-property: opacity, fill;
 }
 
@@ -139,7 +133,8 @@
   fill: color-mix(in oklab, var(--c-crowd) 60%, transparent);
 }
 
-.tl-crowd-line {
+.tl-crowd-line,
+.tl-odds {
   fill: none;
   stroke: var(--c-crowd);
   stroke-width: 1.75px;
@@ -148,11 +143,7 @@
 }
 
 .tl-odds {
-  fill: none;
   stroke: var(--c-odds);
-  stroke-width: 1.75px;
-  stroke-linejoin: round;
-  stroke-linecap: round;
 }
 
 .tl-threshold {
@@ -218,13 +209,11 @@
 .tl-leader {
   fill: none;
   stroke: var(--fgColor-muted);
-  stroke-width: 1px;
   stroke-linejoin: round;
 }
 
 .tl-event-line {
   stroke: var(--c-event);
-  stroke-width: 1px;
   stroke-dasharray: 4 4;
   shape-rendering: crispEdges;
   opacity: 0.85;
@@ -236,12 +225,12 @@
   pointer-events: none;
 }
 
-/* the hover time tag on the x axis: ink */
-.tl-pill rect {
+/* the time tags, on the x axis under the pointer and on the playhead: ink */
+:is(.tl-pill, .tl-playhead-chip) rect {
   fill: var(--bgColor-inverse);
 }
 
-.tl-pill text {
+:is(.tl-pill, .tl-playhead-chip) text {
   fill: var(--fgColor-onInverse);
   font-size: var(--ro-chart-text);
   font-weight: var(--base-text-weight-semibold);
@@ -266,11 +255,6 @@
   display: flex;
   align-items: center;
   gap: var(--base-size-8);
-}
-
-.tl-tip-addr {
-  font-size: var(--text-body-size-small);
-  font-weight: var(--base-text-weight-semibold);
 }
 
 .tl-tip-hint {
@@ -382,16 +366,6 @@
   stroke: var(--fgColor-default);
   stroke-width: 1.5px;
   stroke-linecap: round;
-}
-
-.tl-playhead-chip rect {
-  fill: var(--bgColor-inverse);
-}
-
-.tl-playhead-chip text {
-  fill: var(--fgColor-onInverse);
-  font-size: var(--ro-chart-text);
-  font-weight: var(--base-text-weight-semibold);
 }
 
 /* the opening draw is no replay: no playhead, no pulses, and an event comes in as the line reaches it, as on a card */
@@ -526,15 +500,12 @@
 /* ── Overview strip ────────────────────────────────────────────────── */
 
 .tl-ov svg {
-  display: block;
-  overflow: visible;
   touch-action: pan-y pinch-zoom;
   -webkit-tap-highlight-color: transparent;
 }
 
 .tl-ov-bg {
   fill: var(--bgColor-muted);
-  stroke: none;
 }
 
 .tl-ov-crowd {
@@ -553,7 +524,6 @@
 .tl-ov-event {
   stroke: var(--c-event);
   stroke-dasharray: 2 2;
-  stroke-width: 1px;
 }
 
 .tl-ov-dim {
@@ -621,33 +591,7 @@
   stroke-width: 2.25px;
 }
 
-/* ── Pinned whale card: a floating .ro-pop; its motion is in motion.css ── */
-
-.tl-pin {
-  position: absolute;
-  z-index: 25;
-  width: 22rem; /* the full address fits one mono line */
-  max-width: calc(100% - var(--base-size-16));
-  padding: var(--base-size-12) var(--base-size-16) var(--base-size-16);
-  font-size: var(--text-body-size-small);
-  font-weight: var(--base-text-weight-medium);
-  color: var(--fgColor-muted);
-}
-
-.tl-pin:focus {
-  outline: none;
-}
-
-/* narrow screens: in flow under the chart instead of over the plot */
-.tl-pin.docked {
-  position: relative;
-  width: auto;
-  max-width: none;
-  margin-top: var(--base-size-12);
-  border: var(--borderWidth-thin) solid var(--borderColor-default);
-  box-shadow: none;
-  border-radius: var(--borderRadius-medium);
-}
+/* ── Pinned whale card (its box and its shared parts are .ro-pop, base.css) ── */
 
 /* the bet's mark, the name (or the short address), the close button */
 .tl-pin-head {
@@ -665,24 +609,6 @@
   overflow-wrap: anywhere;
 }
 
-.tl-pin-close {
-  flex: none;
-  margin-right: var(--base-size-negative-8);
-}
-
-.tl-pin-addr {
-  display: block;
-  margin-top: var(--base-size-8);
-  padding: var(--base-size-4) var(--base-size-8);
-  background: var(--bgColor-muted);
-  border-radius: var(--borderRadius-small);
-  font-size: var(--text-body-size-small);
-  color: var(--fgColor-default);
-  overflow-wrap: anywhere;
-  user-select: all;
-  -webkit-user-select: all;
-}
-
 /* four figures in two columns */
 .tl-pin-grid {
   display: grid;
@@ -693,12 +619,6 @@
 
 .tl-pin-grid > div {
   min-width: 0;
-}
-
-.tl-pin-grid dt {
-  font-size: var(--text-body-size-small);
-  font-weight: var(--base-text-weight-medium);
-  color: var(--fgColor-muted);
 }
 
 .tl-pin-grid dd {
@@ -712,14 +632,6 @@
 .tl-pin-note {
   font-weight: var(--base-text-weight-medium);
   color: var(--fgColor-muted);
-}
-
-a.tl-pin-link {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--base-size-4);
-  margin-top: var(--base-size-12);
-  font-weight: var(--base-text-weight-semibold);
 }
 
 /* ── Under 480 px: the value, the chart, the ranges and Play ───────── */

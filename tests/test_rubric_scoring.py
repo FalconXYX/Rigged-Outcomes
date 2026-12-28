@@ -33,6 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from helpers import run_checks  # noqa: E402
 from backend.rubric import cache as cache_mod, combine, pipeline, prompt, scorers, spec  # noqa: E402
 
 RUBRIC_TEXT = open(os.path.join(ROOT, "rubric", "wallet_rubric.toml"), encoding="utf-8").read()
@@ -606,14 +607,8 @@ def test_export_attaches_the_scores():
 
 
 if __name__ == "__main__":
-    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
-    ok = 0
     try:
-        for t in tests:
-            t()
-            print(f"PASS {t.__name__}")
-            ok += 1
+        run_checks(globals())
     finally:
         if FAKE is not None:
             FAKE.close()
-    print(f"\n{ok}/{len(tests)} checks passed")

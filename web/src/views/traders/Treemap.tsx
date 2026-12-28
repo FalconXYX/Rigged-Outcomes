@@ -45,6 +45,8 @@ interface Rect {
   y1: number;
 }
 
+const middleOf = (r: Rect) => ({ x: (r.x0 + r.x1) / 2, y: (r.y0 + r.y1) / 2 });
+
 /**
  * Where a category's header band sits. "top" is the usual band over the
  * wallets; a block too short for that (a full-width strip of a small
@@ -412,54 +414,40 @@ function useZoomTransition(tree: TreemapRoot, all: AllLayout | null, W: number, 
 
 const PAD = 6;
 
-function fit(text: string, f: string, maxW: number) {
-  return textWidth(text, f) + 1 <= maxW;
+interface LabelLine {
+  text: string;
+  cls: "l1" | "l2";
 }
 
-interface LeafLabel {
-  lines: { text: string; cls: string; size: number; f: string }[];
-}
+const lineHeight = (l: LabelLine, fs: number) => fs * (l.cls === "l1" ? 1.25 : 1.3);
 
-function leafLabel(p: Placed, fs: number): LeafLabel | null {
-  const w = p.rect.x1 - p.rect.x0;
+function leafLabel(p: Placed, fs: number): LabelLine[] | null {
+  const maxW = p.rect.x1 - p.rect.x0 - PAD * 2;
   const h = p.rect.y1 - p.rect.y0;
-  const s1 = fs;
-  const s2 = fs;
-  const f1 = font(600, s1);
-  const f2 = font(500, s2);
-  const maxW = w - PAD * 2;
   const leaf = p.node as TreemapLeaf;
-  const L1 = (text: string) => ({ text, cls: "l1", size: s1, f: f1 });
-  const L2 = (text: string) => ({ text, cls: "l2", size: s2, f: f2 });
+  const L1 = (text: string): LabelLine => ({ text, cls: "l1" });
 
   // Candidate layouts, most complete first. The same text may wrap over more
   // lines; when nothing fits, the $ line goes first, then the whole label.
-  let candidates: ReturnType<typeof L1>[][];
-  const money = fmtUSD(leaf.value);
+  let candidates: LabelLine[][];
+  const money: LabelLine = { text: fmtUSD(leaf.value), cls: "l2" };
   if (leaf.kind === "wallet") {
     const addr = `${leaf.id.slice(0, 6)}…`;
     const share = `(${leaf.pctOfTotal.toFixed(1)}%)`;
-    candidates = [
-      [L1(leaf.label), L2(money)],
-      [L1(addr), L1(share), L2(money)],
-      [L1(leaf.label)],
-      [L1(addr), L1(share)],
-    ];
+    candidates = [[L1(leaf.label), money], [L1(addr), L1(share), money], [L1(leaf.label)], [L1(addr), L1(share)]];
   } else {
     const n = `${leaf.count} more account${leaf.count === 1 ? "" : "s"}`;
+    const plus = L1(`+${fmtInt(leaf.count)}`);
     candidates = [
       [L1(leaf.label)],
-      [L1(n), L2(money)],
-      [L1(`${leaf.count} more`), L1(leaf.count === 1 ? "account" : "accounts"), L2(money)],
-      [L1(`+${fmtInt(leaf.count)}`), L2(money)],
-      [L1(`+${fmtInt(leaf.count)}`)],
+      [L1(n), money],
+      [L1(`${leaf.count} more`), L1(leaf.count === 1 ? "account" : "accounts"), money],
+      [plus, money],
+      [plus],
     ];
   }
-  for (const lines of candidates) {
-    const need = PAD * 2 - 3 + lines.reduce((a, l) => a + l.size * (l.cls === "l1" ? 1.25 : 1.3), 0);
-    if (h >= need && lines.every((l) => fit(l.text, l.f, maxW))) return { lines };
-  }
-  return null;
+  const fits = (l: LabelLine) => textWidth(l.text, font(l.cls === "l1" ? 600 : 500, fs)) + 1 <= maxW;
+  return candidates.find((lines) => h >= PAD * 2 - 3 + d3.sum(lines, (l) => lineHeight(l, fs)) && lines.every(fits)) ?? null;
 }
 
 /* ── Component ─────────────────────────────────────────────────────── */
@@ -540,33 +528,20 @@ export function Treemap({ data, tree, grouping, card, focus, onFocus, onLeave, p
 
   /* ── Highlight ───────────────────────────────────────────────────── */
 
-  const onKey = useMemo<((p: Placed) => boolean) | null>(() => {
-    if (!focus) return null;
-    if (focus.kind === "category") {
-      const c = focus.category;
-      return (p) => p.category === c;
-    }
-    if (focus.kind === "rest") {
-      const k = `rest:${focus.category}`;
-      return (p) => p.key === k || (p.kind === "header" && p.category === focus.category);
-    }
-    const tr = traderAt(focus.row);
-    if (!tr) return null;
-    const gid = groupOf(grouping, focus.row).id;
-    const wk = `w:${focus.row}`;
-    const target = display.has(wk) ? wk : `rest:${gid}`;
-    return (p) => p.key === target || (p.kind === "header" && p.category === gid);
+  /** The tile of the account or remainder in focus: an account's own, or the remainder it is folded into. */
+  const outlineKey = useMemo(() => {
+    if (!focus || focus.kind === "category") return null;
+    if (focus.kind === "rest") return `rest:${focus.category}`;
+    if (!traderAt(focus.row)) return null;
+    return display.has(`w:${focus.row}`) ? `w:${focus.row}` : `rest:${groupOf(grouping, focus.row).id}`;
   }, [focus, traderAt, display, grouping]);
 
-  const outlineKey = useMemo(() => {
-    if (focus?.kind === "wallet") {
-      const tr = traderAt(focus.row);
-      if (!tr) return null;
-      return display.has(`w:${focus.row}`) ? `w:${focus.row}` : `rest:${groupOf(grouping, focus.row).id}`;
-    }
-    if (focus?.kind === "rest") return `rest:${focus.category}`;
-    return null;
-  }, [focus, traderAt, display, grouping]);
+  const onKey = useMemo<((p: Placed) => boolean) | null>(() => {
+    if (!focus || (focus.kind === "wallet" && !outlineKey)) return null;
+    const cat = focus.kind === "wallet" ? groupOf(grouping, focus.row).id : focus.category;
+    if (focus.kind === "category") return (p) => p.category === cat;
+    return (p) => p.key === outlineKey || (p.kind === "header" && p.category === cat);
+  }, [focus, outlineKey, grouping]);
 
   /* ── Events (delegated) ──────────────────────────────────────────── */
 
@@ -576,14 +551,11 @@ export function Treemap({ data, tree, grouping, card, focus, onFocus, onLeave, p
     return k ? (display.get(k) ?? null) : null;
   };
 
-  const focusFor = useCallback(
-    (p: Placed): Focus => {
-      if (p.kind === "header") return { kind: "category", category: p.category, source: "treemap" };
-      if (p.kind === "rest") return { kind: "rest", category: p.category, source: "treemap" };
-      return { kind: "wallet", row: (p.node as TreemapWallet).row, source: "treemap" };
-    },
-    [],
-  );
+  const focusFor = (p: Placed): Focus => {
+    if (p.kind === "header") return { kind: "category", category: p.category, source: "treemap" };
+    if (p.kind === "rest") return { kind: "rest", category: p.category, source: "treemap" };
+    return { kind: "wallet", row: (p.node as TreemapWallet).row, source: "treemap" };
+  };
 
   const onPointerMove = (e: PointerEvent<SVGSVGElement>) => {
     if (animating) return;
@@ -656,7 +628,17 @@ export function Treemap({ data, tree, grouping, card, focus, onFocus, onLeave, p
   const docked = W > 0 && W < 520;
   const pinTrader = pin ? traderAt(pin.row) : undefined;
   const pinPlaced = pinnedKey ? display.get(pinnedKey) : undefined;
-  const showPin = !!pinTrader && pin?.source === "treemap" && (docked || (!!pinPlaced && pinPlaced.opacity > 0.5 && !animating));
+  const pinCard = pinTrader && pin?.source === "treemap" && (docked || (!!pinPlaced && pinPlaced.opacity > 0.5 && !animating)) && (
+    <card.PinCard
+      trader={pinTrader}
+      group={groupOf(grouping, pin.row)}
+      totalVolume={tree.value}
+      docked={docked}
+      anchor={pinPlaced && middleOf(pinPlaced.rect)}
+      container={{ width: W, height: H }}
+      onClose={() => onPin(null)}
+    />
+  );
 
   const tipFor = (p: Placed) => {
     if (p.kind === "header") {
@@ -797,8 +779,7 @@ export function Treemap({ data, tree, grouping, card, focus, onFocus, onLeave, p
     const leafInk = rest ? ink.rest : ink.solid;
     const lab = !animating ? leafLabel(p, fs) : null;
     const rx = Math.min(TILE_RX, Math.min(w, h) / 3);
-    const s1 = lab?.lines[0]?.size ?? 12;
-    const shown = lab?.lines.map((l) => l.text) ?? [];
+    const shown = lab?.map((l) => l.text) ?? [];
     return (
       <g
         key={key}
@@ -812,16 +793,12 @@ export function Treemap({ data, tree, grouping, card, focus, onFocus, onLeave, p
         <rect x={x0} y={y0} width={w} height={h} rx={rx} style={{ fill }} />
         {lab && (
           <text className={`leaf-text${rest ? " on-hatch" : ""}`} style={rest ? { fill: leafInk, stroke: tint(group.color, mix) } : { fill: leafInk }}>
-            {lab.lines.map((l, i) => {
-              let y = y0 + PAD + s1 * 0.95;
-              for (let j = 0; j < i; j++) y += lab.lines[j + 1].size * (lab.lines[j + 1].cls === "l1" ? 1.25 : 1.3);
-              return (
-                <tspan key={i} className={l.cls} x={x0 + PAD} y={y} style={{ fontSize: l.size }}>
-                  {/* the space keeps two lines from reading as one word; each line has its own x, so nothing moves */}
-                  {l.text}{" "}
-                </tspan>
-              );
-            })}
+            {lab.map((l, i) => (
+              <tspan key={i} className={l.cls} x={x0 + PAD} y={y0 + PAD + fs * 0.95 + d3.sum(lab.slice(1, i + 1), (o) => lineHeight(o, fs))} style={{ fontSize: fs }}>
+                {/* the space keeps two lines from reading as one word; each line has its own x, so nothing moves */}
+                {l.text}{" "}
+              </tspan>
+            ))}
           </text>
         )}
       </g>
@@ -843,11 +820,7 @@ export function Treemap({ data, tree, grouping, card, focus, onFocus, onLeave, p
   };
 
   const tipKey = tip?.key ?? null;
-  const tipAnchor = tipPlaced
-    ? tip!
-    : kbPlaced
-      ? { x: (kbPlaced.rect.x0 + kbPlaced.rect.x1) / 2, y: (kbPlaced.rect.y0 + kbPlaced.rect.y1) / 2 }
-      : null;
+  const tipAnchor = tipPlaced ? tip! : kbPlaced ? middleOf(kbPlaced.rect) : null;
   const tipItem = tipPlaced ?? kbPlaced;
   const tipShown = !!tipItem && !!tipAnchor && !animating && !!(tipKey || kbKey);
   // The tooltip stays mounted so its live region is in place before the first readout; hidden, it keeps the last one while it fades.
@@ -902,28 +875,11 @@ export function Treemap({ data, tree, grouping, card, focus, onFocus, onLeave, p
             <Tooltip x={lastTip.current.x} y={lastTip.current.y} visible={tipShown} containerWidth={W} containerHeight={H}>
               {lastTip.current.body}
             </Tooltip>
-            {showPin && !docked && pinPlaced && (
-              <card.PinCard
-                trader={pinTrader!}
-                group={groupOf(grouping, pin!.row)}
-                totalVolume={tree.value}
-                anchor={{ x: (pinPlaced.rect.x0 + pinPlaced.rect.x1) / 2, y: (pinPlaced.rect.y0 + pinPlaced.rect.y1) / 2 }}
-                container={{ width: W, height: H }}
-                onClose={() => onPin(null)}
-              />
-            )}
+            {!docked && pinCard}
           </>
         )}
       </div>
-      {showPin && docked && (
-        <card.PinCard
-          trader={pinTrader!}
-          group={groupOf(grouping, pin!.row)}
-          totalVolume={tree.value}
-          docked
-          onClose={() => onPin(null)}
-        />
-      )}
+      {docked && pinCard}
     </div>
   );
 }

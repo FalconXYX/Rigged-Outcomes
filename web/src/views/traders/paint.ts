@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { TraderCategory } from "../../types";
 import { fontSans } from "../../components/ui";
+import { useTheme } from "../../lib/theme";
 
 export type RGB = [number, number, number];
 
@@ -27,36 +28,10 @@ export const restMix = (surface: RGB) => (isDarkSurface(surface) ? 0.34 : 0.24);
 /** Category header bands: a clear tint, light enough to read apart from the solid wallet tiles. */
 export const headerMix = (surface: RGB) => (isDarkSurface(surface) ? 0.3 : 0.2);
 
-/* ── Theme version (data-color-mode attribute + OS scheme) ─────────── */
-
-let themeVersion = 0;
-const themeListeners = new Set<() => void>();
-let themeWired = false;
-
-function wireTheme() {
-  if (themeWired || typeof window === "undefined") return;
-  themeWired = true;
-  const bump = () => {
-    themeVersion += 1;
-    themeListeners.forEach((l) => l());
-  };
-  new MutationObserver(bump).observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ["data-color-mode"],
-  });
-  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", bump);
-  window.addEventListener("themechange", bump);
-}
-
-function subscribeTheme(cb: () => void) {
-  wireTheme();
-  themeListeners.add(cb);
-  return () => themeListeners.delete(cb);
-}
-
-export const useThemeVersion = () => useSyncExternalStore(subscribeTheme, () => themeVersion, () => 0);
-
 /* ── Token → RGB ──────────────────────────────────────────────────── */
+
+/** A browser with no canvas to give. */
+const GREY: RGB = [128, 128, 128];
 
 let probe: HTMLSpanElement | null = null;
 let px: CanvasRenderingContext2D | null = null;
@@ -76,8 +51,7 @@ function parseRGB(s: string): RGB | null {
  * probe element, then normalized through a 1×1 canvas when the computed
  * string isn't plain sRGB.
  */
-export function resolveRGB(cssColor: string): RGB | null {
-  if (typeof document === "undefined") return null;
+function resolveRGB(cssColor: string): RGB {
   if (!probe) {
     probe = document.createElement("span");
     probe.setAttribute("aria-hidden", "true");
@@ -94,7 +68,7 @@ export function resolveRGB(cssColor: string): RGB | null {
     cv.width = cv.height = 1;
     px = cv.getContext("2d", { willReadFrequently: true });
   }
-  if (!px) return null;
+  if (!px) return GREY;
   px.clearRect(0, 0, 1, 1);
   px.fillStyle = "#000";
   px.fillStyle = computed;
@@ -112,37 +86,28 @@ export interface Palette {
   color: (cssColor: string) => RGB;
 }
 
-// Only used if a token cannot be resolved (no DOM): neutral greys, not palette copies.
-const GREY: RGB = [128, 128, 128];
-const FALLBACK = {
-  surface: [255, 255, 255] as RGB,
-  text: [0, 0, 0] as RGB,
-  inverse: [255, 255, 255] as RGB,
-};
-
 /** Live RGB values of the tokens the treemap needs; recomputed on theme change. */
 export function usePalette(): Palette {
-  const v = useThemeVersion();
+  const { resolved } = useTheme();
   return useMemo(() => {
-    void v;
+    void resolved;
     const cache = new Map<string, RGB>();
     const color = (css: string) => {
       let hit = cache.get(css);
       if (!hit) {
-        hit = resolveRGB(css) ?? GREY;
+        hit = resolveRGB(css);
         cache.set(css, hit);
       }
       return hit;
     };
-    const get = (token: string, fb: RGB) => resolveRGB(`var(${token})`) ?? fb;
     return {
-      surface: get("--bgColor-default", FALLBACK.surface),
-      text: get("--fgColor-default", FALLBACK.text),
-      text2: get("--fgColor-muted", FALLBACK.text),
-      inverse: get("--fgColor-onInverse", FALLBACK.inverse),
+      surface: resolveRGB("var(--bgColor-default)"),
+      text: resolveRGB("var(--fgColor-default)"),
+      text2: resolveRGB("var(--fgColor-muted)"),
+      inverse: resolveRGB("var(--fgColor-onInverse)"),
       color,
     };
-  }, [v]);
+  }, [resolved]);
 }
 
 /* ── Luminance / contrast ─────────────────────────────────────────── */

@@ -443,6 +443,39 @@ def test_out_for_the_day_waits_for_the_reset():
     assert all(t.get("spectrum") for t in page(w, name)[1]["traders"]["traders"])
 
 
+def test_a_rescore_without_the_model_keeps_the_saved_scores():
+    fx, w = P.fixture(), F.FakeWorker()
+    with world(fx, key=None):
+        rid = add_run(w)
+        drive(w, rid)
+    name = w.runs[rid]["meta"]["name"]
+    with world(fx):
+        drive(w, score_run(w, name, 2))
+    before = page(w, name)[0]["version"], store.read(w.blobs, name)[0]["version"]
+    remodelled = S.RUBRIC_TEXT.replace("gemini-decision-1", "gemini-decision-2")      # every answer is asked again
+    with world(fx, rubric=S.rubric_from(remodelled)) as fk:
+        fk.script += [(403, {"error": {"message": "API key not valid"}})] * 20
+        rid3 = score_run(w, name, 3)
+        drive(w, rid3)
+    assert fk.bodies and w.runs[rid3]["state"] == "done", w.runs[rid3]
+    assert (page(w, name)[0]["version"], store.read(w.blobs, name)[0]["version"]) == before
+
+
+def test_a_rescore_that_gets_further_than_the_saved_part_is_saved():
+    fx, w = P.fixture(), F.FakeWorker()
+    with world(fx, key=None):
+        rid = add_run(w)
+        drive(w, rid)
+    name = w.runs[rid]["meta"]["name"]
+    scored = []
+    for slot, answered in ((2, 3), (3, 6)):                 # the key is refused after this many answers
+        with world(fx) as fk:
+            fk.script += [None] * answered + [(403, {"error": {"message": "API key not valid"}})] * 20
+            drive(w, score_run(w, name, slot))
+        scored.append(len(store.read(w.blobs, name)[1]["page"]["whales"]))
+    assert 0 < scored[0] < scored[1], scored
+
+
 def test_the_cli_scores_and_publishes():
     import tempfile
 

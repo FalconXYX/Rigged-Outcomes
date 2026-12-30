@@ -14,6 +14,7 @@ export { levelOf, readBudget, blockedText, capsOf } from "./src/ledger";
 export { retryDelay } from "./src/queue";
 export { cleanLabel, limitDay, daysBefore, turnstile, visitorOf } from "./src/lib";
 export { CONTRACT, toronto, torontoAt, hhmm } from "./src/contract";
+export { watch, addRequest } from "./src/public";
 export { parseLink, linkSlug, linkStory, winnerOf, stateOf, gammaTime, isoUtc, readMarket } from "./src/polymarket";
 `;
 const out = await build({ stdin: { contents: entry, resolveDir: ROOT, loader: "ts" }, bundle: true, format: "esm", platform: "neutral", write: false });
@@ -152,6 +153,29 @@ const read = m.readMarket({ slug: "Trump-Vetoes-X", conditionId: cidV2.toUpperCa
 check("market: read from Gamma, the new condition ids too", read?.slug === "trump-vetoes-x" && read.condition_id === cidV2 && read.question === "Trump vetoes it?" && read.state === "resolved" &&
   read.winner === "Yes" && read.closed_at === 1797490009 && read.event_slug === "trump-vetoes-x-by", read);
 check("market: none without a condition id or a question", m.readMarket({ slug: "x", conditionId: "0x12", question: "Q?" }) === null && m.readMarket({ slug: "x", conditionId: cidV2, question: "" }) === null && m.readMarket(null) === null);
+
+// the site's two totals are refused before a lookup, a daily limit or a run is spent on the click
+globalThis.fetch = async () => Response.json({ success: true });
+const full = async (handler, body) => {
+  const statement = (sql) => ({
+    bind() {
+      return this;
+    },
+    async first() {
+      if (/count\(\*\).*FROM watches/.test(sql)) return 500;
+      if (/count\(\*\).*FROM job_blobs/.test(sql)) return 200;
+      if (/^SELECT 1 FROM watches/.test(sql)) return null;
+      throw new Error(`past the limit: ${sql}`);
+    },
+  });
+  const DB = { prepare: statement, batch: async (all) => all.map(() => ({ results: [] })) };
+  const r = new Request("https://x/", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  return handler({ req: r, env: { DB, DEV: "off", VISITOR_SALT: "salt", TURNSTILE_SECRET: "s", TURNSTILE_STRICT: "off" } }).then(() => "passes", (e) => e.code ?? e.message);
+};
+const w = await full(m.watch, { story: "link:some-market", token: "t" });
+check("watch: 500 pasted links is the most", w === "watchlist_full", w);
+const a = await full(m.addRequest, { condition_id: `0x${"1".repeat(64)}`, token: "t" });
+check("add: 200 added markets is the most", a === "main_full", a);
 
 console.log(`${passed}/${passed + failed.length} checks passed (unit)`);
 process.exit(failed.length ? 1 : 0);

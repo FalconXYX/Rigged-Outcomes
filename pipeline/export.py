@@ -439,9 +439,7 @@ def spectrum_summary(traders, prep=None):
         ids = {str(t["id"]).lower() for t in rows if t["spectrum"]["band"] in flagged}
         w = prep.whales
         won = float(w.loc[_lower_ids(w["user_id"]).isin(ids), "win_amount"].sum()) if len(w) else 0.0
-        total = prep.total_market_winnings
         out["flaggedWinnings"] = rs(won, 0)
-        out["flaggedWinningsPct"] = rs(won / total * 100.0, 1) if total > 0 else None
     return out
 
 
@@ -513,13 +511,10 @@ def _lower_ids(series):
 def build_ranking(prep, insiders, traders):
     """Per-market suspicion summary for index.json. insiders: the whale set's scored rows (scored_rows), traders:
     build_traders' panel of them."""
-    named = len(prep.highlighted)
     if insiders is None:
         return {
             "flaggedWinnings": None,
-            "flaggedWinningsPct": None,
             "flaggedWhaleCapitalPct": None,
-            "namedWallets": named,
         }
 
     flagged_ids = set(_lower_ids(insiders.loc[insiders["is_suspicious"] == True, "user_id"]))  # noqa: E712
@@ -531,15 +526,11 @@ def build_ranking(prep, insiders, traders):
         flagged_win = float(w.loc[_lower_ids(w["user_id"]).isin(flagged_ids), "win_amount"].sum())
     else:
         flagged_win = 0.0
-    total_win = prep.total_market_winnings
-    pct = (flagged_win / total_win * 100.0) if total_win > 0 else None
 
     return {
         "flaggedWinnings": rs(flagged_win, 0),
-        "flaggedWinningsPct": rs(pct, 1) if pct is not None else None,
         # the traders panel's own Flagged capital, not worked out a second time
         "flaggedWhaleCapitalPct": traders["pctSuspicious"],
-        "namedWallets": named,
     }
 
 
@@ -580,8 +571,6 @@ def card_problems(entry, page):
         capital = sum(t.get("position") or 0 for t in flagged) / total * 100 if total > 0 else 0.0
         ids = {str(t["id"]).lower() for t in flagged}
         won = sum(w.get("profit") or 0 for w in dots if str(w["id"]).lower() in ids)
-        winnings = tl.get("totalMarketWinnings") or 0
-        pct = won / winnings * 100 if winnings > 0 else None
         if whales != len(rows):
             differ("whales (the Flagged traders tab's total)", whales, len(rows))
         if entry.get("flaggedAccounts") != len(flagged):
@@ -591,9 +580,6 @@ def card_problems(entry, page):
                 differ(f"flagged capital % ({key})", entry.get(key), round(capital, 4))
         if entry.get("flaggedWinnings") is None or abs(entry["flaggedWinnings"] - won) > 0.5:
             differ("flagged winnings", entry.get("flaggedWinnings"), round(won, 4))
-        got = entry.get("flaggedWinningsPct")
-        if (got is None) != (pct is None) or (pct is not None and abs(got - pct) > 0.05):
-            differ("flagged winnings %", got, None if pct is None else round(pct, 4))
     else:
         for key in ("traderWhales", "flaggedAccounts", "pctSuspicious"):
             if entry.get(key) is not None:

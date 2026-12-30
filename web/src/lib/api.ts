@@ -70,6 +70,8 @@ export const WORDS: Record<string, string> = {
   not_listed: "This market is no longer on the list.",
   on_main: "It's already on the main page.",
   add_failed: "Couldn't add this market to the main page.",
+  main_full: "The main page is full right now.",
+  watchlist_full: "The watchlist is full right now.",
   bad_link: "That isn't a link to a Polymarket market.",
   unknown_link: "Polymarket has no market at that link.",
   polymarket_down: "Couldn't reach Polymarket. Try again.",

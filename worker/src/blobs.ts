@@ -26,7 +26,7 @@ const ORPHAN_AGE = DAY;
 const HISTORY: readonly string[] = CONTRACT.history_blobs;
 const KEPT = 3;
 /** Added markets at most, records and pages counted apart (visitors may send 5 to 50 a day): the database's 500 MB must keep room for the rest. */
-const MAX_MARKETS = 200;
+export const MAX_MARKETS = 200;
 /** Parts the added markets' records and pages may hold together: 300 MB at the job's 500,000 characters a part. */
 const MARKET_PARTS = 600;
 /**
@@ -35,7 +35,7 @@ const MARKET_PARTS = 600;
  */
 const STORE_CHARS = 350_000_000;
 /** The two kinds of blob an added market has, as primary-key ranges (";" sorts right after ":", "0" right after "/"). */
-const MARKET_RANGES = { record: ["market:", "market;"], page: ["site:markets/", "site:markets0"] } as const;
+export const MARKET_RANGES = { record: ["market:", "market;"], page: ["site:markets/", "site:markets0"] } as const;
 /** The page name inside market:<name> or site:markets/<name>.json, or null. */
 const pageOf = (name: string) => /^market:(.+)$/.exec(name)?.[1] ?? /^site:markets\/(.+)\.json$/.exec(name)?.[1] ?? null;
 

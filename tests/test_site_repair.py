@@ -227,6 +227,25 @@ def test_repair_stops_when_time_runs_short_and_the_next_run_goes_on():
     assert not [p for _, p, _ in c.log[reads:] if p.startswith("/api/job/blobs/site:markets")]
 
 
+def test_reads_leave_the_time_to_rebuild_stale_pages():
+    c = F.FakeWorker().blobs
+    ms = [M.market(n, x) for n, x in (("alpha", "a1"), ("beta", "b2"), ("gamma", "c3"))]
+    for i, m in enumerate(ms, 1):
+        M.put_old(c, *m, i)
+    with quiet():
+        site.repair(c, now=M.NOW + 60)
+    stale = M.market("delta", "d4")
+    M.put_old(c, *stale, 4)                              # saved by other code
+    start = len(c.log)
+
+    def left():                                          # the first page read uses the time up
+        read = any(p.startswith("/api/job/blobs/site:markets") for _, p, _ in c.log[start:])
+        return site.REPAIR_NEED_S + (0 if read else 30)
+    todo, unread, _ = site.to_repair(c, left)
+    assert [h["name"] for h, _ in todo] == ["market:delta"] and unread == ["beta", "gamma"], (todo, unread)
+    assert not [p for _, p, _ in c.log[start:] if p.startswith("/api/job/blobs/site:markets%2Fdelta")]
+
+
 # ── the daily run ────────────────────────────────────────────────────────────
 
 def test_daily_begin_repairs_and_reports_what_it_could_not():

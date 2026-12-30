@@ -12,7 +12,7 @@ Everything here runs on free plans.
 ## Before you start
 
 - Accounts: Cloudflare, Vercel (Hobby), GitHub, and a Gemini API key from https://aistudio.google.com/apikey.
-- On your computer: Node 20+, Python 3.12, and the GitHub CLI (`gh`).
+- On your computer: Node 24, Python 3.12, and the GitHub CLI (`gh`).
 - Keep your secrets in a `.env` file in the folder **above** the repo, so it is never committed. The Python tools read `WATCHLIST_API_URL`, `WATCHLIST_JOB_TOKEN` and `GEMINI_API_KEY` from there.
 
 Make random values with `openssl rand -hex 32`.

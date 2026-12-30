@@ -20,7 +20,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from helpers import run_checks  # noqa: E402
+from helpers import raises, run_checks  # noqa: E402
 from watchlist import ai, kinds as K, opennow as O, store  # noqa: E402
 from watchlist.common import DAY, Budget, to_epoch  # noqa: E402
 
@@ -73,6 +73,14 @@ def test_named_day():
     assert O.named_day("Jury Winner", to_epoch("2026-11-15T04:59:00Z")) == "2026-11-14"
     assert O.named_day("X by Jan 31?", to_epoch("2027-02-01T00:00:00Z")) == "2027-01-31"
     assert O.named_day("X", None) is None
+    # "before" a 1st ends the day before; "on or before", "by" and any later day stay as written
+    new_year = to_epoch("2027-01-01T05:00:00Z")
+    assert O.named_day("X before January 1, 2027?", new_year) == "2026-12-31"
+    assert O.named_day("X before 2027?", new_year, "Yes if it happens before January 1, 2027, 12:00 AM ET.") == \
+        "2026-12-31"
+    assert O.named_day("X before December 31, 2026?", new_year) == "2026-12-31"
+    assert O.named_day("X on or before January 1, 2027?", new_year) == "2027-01-01"
+    assert O.named_day("X by January 1, 2027?", new_year) == "2027-01-01"
     # rules that write two dates near the end: the deadline is the one written with its time of day, never a release
     # date or the start of a range (Nov 29: "Will Dune: Part Three be delayed?" said December 18, its release date,
     # and the Trump meetings "in 2026" January 1)
@@ -2810,6 +2818,23 @@ def test_the_models_down_keep_the_last_cards_that_can_still_take_a_place():
             (TURNER_K, "dated"), (ROE_K, "deadline"), (ACME_K, "deadline")]
 
 
+def test_every_request_refused_keeps_the_last_cards():
+    class Refuses(FakeClient):
+        def generate(self, prompt, schema=None):
+            self.prompts.append(prompt)
+            raise ai.GeminiError("fake: HTTP 400: bad key", status=400, model="fake", refused=True)
+    conn = store.connect(":memory:")
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "open.json")
+        _run(conn, NOW, FakeClient(), out)
+        d1 = json.load(open(out))["days"][0]
+        with contextlib.redirect_stdout(io.StringIO()):
+            s = _run(conn, NOW + DAY, Refuses(), out)
+        d2 = json.load(open(out))["days"][0]
+        assert s["model_down"] == "readings: every request was refused" and s["status"] == O.STATUS_STALE, s
+        assert d1["cards"] and [c["id"] for c in d2["cards"]] == [c["id"] for c in d1["cards"]], d2["cards"]
+
+
 def test_a_rebuild_reads_no_new_step():
     # a rebuild of the day at its own run time with no new step reading (read_steps=False, as open.publish
     # does): a later step headline is not read, and the cards stay as they were
@@ -3309,14 +3334,6 @@ class FakeGate:
         return self.free
 
 
-def _raises(fn, exc):
-    try:
-        fn()
-    except exc as e:
-        return e
-    raise AssertionError(f"{fn} did not raise {exc.__name__}")
-
-
 def _quiet(fn):
     with contextlib.redirect_stdout(io.StringIO()):
         return fn()
@@ -3394,10 +3411,10 @@ def test_ask_stops_after_busy_tries():
     # a gated run's ask gives up after busy_tries busy failures, with ModelDown(busy=True): the step then waits
     # outside, never in its own claim; an answer that is not JSON still counts toward tries only
     c, slept = BusyFor(9), []
-    e = _raises(lambda: O.ask(c, O.OUT_PROMPT, None, sleep=slept.append, busy_tries=1), O.ModelDown)
+    e = raises(lambda: O.ask(c, O.OUT_PROMPT, None, sleep=slept.append, busy_tries=1), O.ModelDown)
     assert e.busy and not e.final and len(c.prompts) == 1 and slept == [], (len(c.prompts), slept)
     c, slept = BusyFor(9), []
-    e = _raises(lambda: O.ask(c, O.OUT_PROMPT, None, sleep=slept.append, busy_tries=2), O.ModelDown)
+    e = raises(lambda: O.ask(c, O.OUT_PROMPT, None, sleep=slept.append, busy_tries=2), O.ModelDown)
     assert e.busy and len(c.prompts) == 2 and len(slept) == 1, (len(c.prompts), slept)
 
     class NotJson(FakeClient):
@@ -3405,7 +3422,7 @@ def test_ask_stops_after_busy_tries():
             self.prompts.append(prompt)
             return "Sorry, no JSON today.", "fake-lite", {}
     c = NotJson()
-    e = _raises(lambda: O.ask(c, O.OUT_PROMPT, None, sleep=lambda s: None, tries=3, busy_tries=1), O.ModelDown)
+    e = raises(lambda: O.ask(c, O.OUT_PROMPT, None, sleep=lambda s: None, tries=3, busy_tries=1), O.ModelDown)
     assert len(c.prompts) == 3 and not e.busy and not e.final          # asked again up to tries; not busy
 
     class Refused(FakeClient):
@@ -3413,7 +3430,7 @@ def test_ask_stops_after_busy_tries():
             self.prompts.append(prompt)
             raise ai.GeminiError("fake-lite: HTTP 401: API key not valid", status=401, model="fake-lite")
     c = Refused()
-    e = _raises(lambda: O.ask(c, O.OUT_PROMPT, None, sleep=lambda s: None, busy_tries=1), O.ModelDown)
+    e = raises(lambda: O.ask(c, O.OUT_PROMPT, None, sleep=lambda s: None, busy_tries=1), O.ModelDown)
     assert e.final and not e.busy and len(c.prompts) == 1
 
     # busy, then not JSON: the last failure decides busy
@@ -3424,11 +3441,11 @@ def test_ask_stops_after_busy_tries():
                 raise ai.GeminiError("fake-lite: HTTP 503: busy", status=503, model="fake-lite")
             return "not JSON", "fake-lite", {}
     c = BusyThenNotJson()
-    e = _raises(lambda: O.ask(c, O.OUT_PROMPT, None, sleep=lambda s: None, tries=2, busy_tries=2), O.ModelDown)
+    e = raises(lambda: O.ask(c, O.OUT_PROMPT, None, sleep=lambda s: None, tries=2, busy_tries=2), O.ModelDown)
     assert not e.busy and len(c.prompts) == 2
     # with no busy_tries (an ungated run) every try is made, as today, and the ModelDown says it was busy
     c = BusyFor(9)
-    e = _raises(lambda: O.ask(c, O.OUT_PROMPT, None, sleep=lambda s: None), O.ModelDown)
+    e = raises(lambda: O.ask(c, O.OUT_PROMPT, None, sleep=lambda s: None), O.ModelDown)
     assert e.busy and not e.final and len(c.prompts) == O.MODEL_TRIES
 
 

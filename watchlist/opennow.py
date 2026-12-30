@@ -163,6 +163,7 @@ LEFT_FOR = (("names", "to name"), ("steps 1", "first step reading(s)"), ("steps 
 # ── pool ─────────────────────────────────────────────────────────────────────
 
 _MONTH_DAY = re.compile(r"\b" + MONTH + r"\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s*((?:19|20)\d\d)\b)?", re.I)
+_BEFORE = re.compile(r"(?<!\bon or )\bbefore\s+$", re.I)     # "before January 1" ends on December 31
 # A time of day right after a written date ("December 17, 2026, 11:59 PM ET", "Dec 31, 2026 at 12 PM ET"): the
 # rules' deadline carries one; a release date or the start of a range they also write does not
 _TIME_AFTER = re.compile(r"(?:,\s*|\s+)(?:at\s+)?(?:\d{1,2}(?::\d{2})?\s*[ap]\.?\s?m\b\.?|\d{1,2}:\d{2}\b|noon\b|"
@@ -171,7 +172,7 @@ _TIME_AFTER = re.compile(r"(?:,\s*|\s+)(?:at\s+)?(?:\d{1,2}(?::\d{2})?\s*[ap]\.?
 
 def _written_day(text, end, timed=False):
     """The date written in text nearest to end, within two days of it, or None. timed: only a date written with a
-    time of day after it (_TIME_AFTER)."""
+    time of day after it (_TIME_AFTER). A 1st of a month written "before" it gives the day before."""
     best, text = None, str(text or "")
     for m in _MONTH_DAY.finditer(text):
         if timed and not _TIME_AFTER.match(text, m.end()):
@@ -185,7 +186,8 @@ def _written_day(text, end, timed=False):
                 continue
             gap = abs((d - end).total_seconds())
             if gap <= 2 * DAY and (best is None or gap < best[0]):
-                best = (gap, d)
+                before = d.day == 1 and _BEFORE.search(text, 0, m.start())
+                best = (gap, d - timedelta(days=1) if before else d)
     return best[1] if best else None
 
 
@@ -2435,6 +2437,8 @@ class Run:
         self.news_cache = news_cache if news_cache is not None else NewsCache()
         self.news_limit = news_limit
         self.sleep = sleep
+        self.refused = 0                 # "already out" requests the model refused
+        self.found_before = 0            # answers this job's earlier claims stored (open.out)
         self.down = None                 # why the model was given up on, when it was (no new cards today)
         self.down_busy = False           # it was busy (not a refused key, nor no model left): a catch-up may read
         self.steps_down = None           # why the step model was given up on: its readings stop, the list is made
@@ -3407,6 +3411,7 @@ class Run:
                 return
             except ai.GeminiError as e:
                 log(f"  ! reading refused ({e})")
+                self.refused += 1
                 if len(chunk) > 1:
                     queue += [[j] for j in chunk]
                 continue
@@ -3432,6 +3437,10 @@ class Run:
             again = [j for j in missing if tries[j["key"], j["sha"], j["run"]] < 2]
             if again:
                 queue.append(again)
+        # a bad key or request field is refused every time (HTTP 400): the model is down, the last cards stay
+        if self.refused >= 2 and not self.found and not self.found_before:
+            self.down, self.down_busy = "readings: every request was refused", False
+            log(f"  ! model down ({self.down}): no new cards today")
 
     def save_answer(self, key, sha, version, run, data, model):
         """Store one reading (at the run's time) and hand it to on_answer."""
@@ -3838,7 +3847,7 @@ def daily(conn=None, now=None, client=None, walk=None, search=None, out_path=Non
 
 def latest_day(conn):
     """The latest stored day (the one a catch-up reads), or None."""
-    return store.get_open_day(conn, max((d["day"] for d in store.open_days(conn)), default=""))
+    return store.previous_open_day(conn, "9999-99-99")
 
 
 def left_unread(day):

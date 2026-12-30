@@ -67,7 +67,7 @@ Why Rigged Outcomes is built the way it is: one row per decision that still hold
 | A Cloudflare Worker queues and schedules; a Vercel function computes. The GitHub Actions job is gone | Free on both with no card; GitHub keeps only the site build |
 | One every-minute cron that decides in Toronto time; the daily run from 04:00 | Daylight saving is handled in code; 04:00 is just after Gemini's quota resets |
 | Each add is its own run | A second click is never lost |
-| Steps are deadline-driven and checkpoint each item | A step never runs into Vercel's 300 s limit, and loses at most one item |
+| Steps are deadline-driven and checkpoint each item | A step never runs into Vercel's 300 s limit, and, killed, loses at most the item in flight or 10 news searches |
 | One live step per lane, one heavy step at a time; only the main lane saves the state | Saves never race, and several calls can share one 2 GB instance |
 | `wallets.score` runs in the background: it waits for any job of another kind ready for its lane or the heavy slot and gives way at its next checkpoint | An add lands in its usual 15–50 s whatever is being scored (600 whales take about 53 minutes) |
 | Wake-ups are signed, and a firewall rule denies the rest | Junk traffic never invokes the function |

@@ -411,8 +411,8 @@ def to_repair(c, left=None):
     there are). A market is built again when it has no card or no page, when its card or its record names another
     version of its page than the live one, or when its card says what its page doesn't (export.card_problems, the
     page read from the database), these first; then when its record carries no fingerprint or another one than
-    fingerprint(), or its entry no topic. Oldest added first within each. A page is read only while left() (None: no
-    limit) is at least REPAIR_NEED_S."""
+    fingerprint(), or its entry no topic. Oldest added first within each. A page is read only when its record carries
+    fingerprint(), and only while left() (None: no limit) is at least REPAIR_NEED_S + 30."""
     from pipeline import export
     from watchlist import blobs
     code = fingerprint()
@@ -428,7 +428,7 @@ def to_repair(c, left=None):
             why = "no card on the main page" if card is None else "no page"
         elif card.get("v") != ph["version"] or meta.get("v") != ph["version"]:
             why = "its card or its record names another version of its page"
-        elif left is None or left() >= REPAIR_NEED_S:
+        elif meta.get("fingerprint") == code and (left is None or left() >= REPAIR_NEED_S + 30):
             try:
                 _, page = blobs.get_json(c, ph["name"], head=ph)
                 problems = export.card_problems(card, page) if isinstance(page, dict) else ["its page is gone"]

@@ -231,9 +231,7 @@ def cmd_pages(rubric, a):
                        {b["id"] for b in rubric["bands"] if b.get("flagged")}}
                 tl = page.get("timeline") or {}
                 won = sum(w.get("profit") or 0 for w in tl.get("whales") or [] if str(w["id"]).lower() in ids)
-                total = tl.get("totalMarketWinnings") or 0
                 summary["flaggedWinnings"] = round(won)
-                summary["flaggedWinningsPct"] = round(won / total * 100, 1) if total else None
                 e["spectrum"] = summary
             print(f"{name}: {n} of {len(page['traders']['traders'])} traders scored")
         else:

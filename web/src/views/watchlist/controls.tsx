@@ -263,9 +263,11 @@ const readRequest = (k: string) => (r: unknown): RequestState | null => {
   // a pasted market is on no closed list: its slug lets the API look it up
   if (v.listed !== true && !pastedSlugs.has(k)) return null;
   if (!requestedHere(k)) return { request: null };
-  queueMicrotask(() => void sendRequest(k, "card", null));
+  queueMicrotask(() => void sendRequest(k, null, null));
   return { request: ADDED_HERE };
 };
+
+const requestPath = (k: string) => `/api/request?cid=${encodeURIComponent(k)}`;
 
 /**
  * A closed market's state, while its card or panel shows (not once it is on the main page). The API is asked
@@ -283,7 +285,7 @@ function useRequest(p: Pick<ClosedPick, "condition_id" | "slug">, onMain: string
   const slug = p.slug;
   useEffect(() => {
     if (onMain || status === "added") return;
-    const ask = () => requests.ask(k, `/api/request?cid=${encodeURIComponent(k)}`, readRequest(k), pace(since));
+    const ask = () => requests.ask(k, requestPath(k), readRequest(k), pace(since));
     ask();
     return again ? whileShown(ask, QUICK_MS) : undefined;
   }, [k, onMain, status, since, again]);
@@ -301,7 +303,7 @@ function useRequest(p: Pick<ClosedPick, "condition_id" | "slug">, onMain: string
  * else in a corner box). With no answer the click is kept here and sent again once the API answers; a pasted
  * market's reads `other` and offers the button again (its slug, which the API needs, is gone once its box closes).
  */
-async function sendRequest(k: string, by: Where, slot: HTMLElement | null) {
+async function sendRequest(k: string, by: Where | null, slot: HTMLElement | null) {
   const { got, busy } = requests.get(k);
   if (busy) return;
   const keepHere = () => {
@@ -313,7 +315,12 @@ async function sendRequest(k: string, by: Where, slot: HTMLElement | null) {
     // asked again until the API answers, from a 2-minute wait
     requests.set(k, { busy: false, error: null, got: { request: ADDED_HERE, local: true }, misses: apiConfigured ? 1 : 0 });
   };
-  if (got.local) return keepHere();
+  if (got.local) {
+    keepHere();
+    // asked at once, so the answer sends this click
+    requests.set(k, { misses: 0, at: 0 });
+    return requests.ask(k, requestPath(k), readRequest(k), 0);
+  }
   requests.set(k, { busy: true, error: null, by });
   const r = await apiSend<{ request: PublicRequest }>("POST", "/api/request", addBody(k), { bot: "request", slot });
   if (r.ok && r.data?.request) {
@@ -432,7 +439,7 @@ const readWatch = (k: string) => (r: unknown): WatchState | null => {
     setWatchedHere(k, w.watching);
     return { watching: w.watching };
   }
-  queueMicrotask(() => void saveWatch(k, mine, "card", null));
+  queueMicrotask(() => void saveWatch(k, mine, null, null));
   return { watching: mine };
 };
 
@@ -453,7 +460,7 @@ function useWatch(card: Pick<OpenCard, "id">): Shared<WatchState> {
  * later when the API can't take it now, except a pasted market's ("link:"), which reads `other` (only its box sends
  * a kept change, and the box may be closed for good).
  */
-async function saveWatch(k: string, on: boolean, by: Where, slot: HTMLElement | null) {
+async function saveWatch(k: string, on: boolean, by: Where | null, slot: HTMLElement | null) {
   const { got, busy } = watches.get(k);
   if (busy) return;
   const keepHere = () => {
@@ -465,7 +472,12 @@ async function saveWatch(k: string, on: boolean, by: Where, slot: HTMLElement | 
     if (apiConfigured) setWatchToSend(k, on);
     watches.set(k, { busy: false, error: null, got: { watching: on, local: true } });
   };
-  if (got.local) return keepHere();
+  if (got.local) {
+    keepHere();
+    // asked at once, so the answer sends this click
+    watches.set(k, { misses: 0, at: 0 });
+    return watches.ask(k, watchPath(k), readWatch(k), 0);
+  }
   watches.set(k, { busy: true, error: null, by });
   const r = on
     ? await apiSend<{ watching: boolean }>("POST", "/api/watch", { story: k }, { bot: "watch", slot })

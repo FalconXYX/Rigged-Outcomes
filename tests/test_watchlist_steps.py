@@ -14,6 +14,7 @@ import io
 import json
 import math
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -552,6 +553,27 @@ def test_the_runs_report_counts_every_market_it_could_not_check():
     lists = _published(api)
     assert all(lists[x]["dropped"].get(upsets.UNCHECKED) for x in ("2026-11-18", "2026-11-19"))
     assert line.format(2) in ctx.meta_sent.get("problems", []), ctx.meta_sent
+
+
+def test_a_batch_with_no_label_is_asked_once_more():
+    api, w = _fresh()
+    run = "daily:2026-11-19"
+    closed = [_closed_market(i, "2026-11-18T20:00:00Z", 50_000) for i in range(3)]
+    client = TO.FakeClient(down=True)
+    from watchlist import net
+    with Patch((net, "closed_markets", lambda since, until=None, min_volume=0: list(closed)),
+               (ai, "Client", lambda: client)):
+        w.results[run] = {"daily:work": {"now": NOW, "work": {"watched": [], "requests": [], "added": []}}}
+        steps.closed_scan(Ctx(api, w, "closed.scan"))
+        with Patch((ai, "BATCH_SIZE", 1)):
+            ctx = Ctx(api, w, "closed.label")        # every batch is asked, then one wait for the model
+            assert raises(lambda: steps.closed_label(ctx), Later).reason == "model_busy"
+            first, before = set(re.findall(r"### Market id=(\S+)", "".join(client.prompts))), len(client.prompts)
+            steps.closed_label(Ctx(api, w, "closed.label", cursor=ctx.cursor))     # asked twice: the list goes on
+            again = set(re.findall(r"### Market id=(\S+)", "".join(client.prompts[before:])))
+        assert first == again == {m["id"] for m in closed}, (first, again)
+    with Patch((ai, "label_markets", lambda batch, **kw: {batch[0]["id"]: {}}), (ai, "Client", lambda: client)):
+        steps.closed_label(Ctx(api, w, "closed.label"))                     # some labels: no wait
 
 
 def test_a_spent_quota_waits_only_when_it_resets_before_the_deadline():

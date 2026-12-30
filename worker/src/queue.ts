@@ -302,9 +302,9 @@ const giveWay = (now: string) => `CASE WHEN j.kind IN ${BACKGROUND} THEN ${foreg
 /**
  * POST /api/job/checkpoint {job_id, lease_token, cursor?, results?, news?}: what a step found so far, saved while
  * its lease holds (409 lost otherwise): results upserted on (run_id, key), news searches on their key (the day
- * and time set here), and the cursor, when sent. A step killed after this loses only the item in flight. The
- * answer is 204, or 200 {"give_way": true} for a background job a foreground job is ready to go before (its lane,
- * or the heavy slot): the step then stops at its next safe point, as partial.
+ * and time set here), and the cursor, when sent. A step killed after this loses only the item in flight, or up to
+ * 10 news searches. The answer is 204, or 200 {"give_way": true} for a background job a foreground job is ready to go
+ * before (its lane, or the heavy slot): the step then stops at its next safe point, as partial.
  */
 export async function checkpoint(ctx: Ctx): Promise<Response> {
   const { req, env } = ctx;

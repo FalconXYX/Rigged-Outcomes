@@ -19,7 +19,8 @@ stops, and in the scorers' waits, once a job of another kind waits for the add l
           (model_busy, 5-10 minutes). The scorer out for the day (today's quota or daily_cap spent): later
           (model_quota) until the quota resets, when that comes before the run's deadline, the add lane left
           running; then it asks the whales still unscored. Unavailable otherwise (the key refused, the
-          model gone): the step goes on with what is cached.
+          model gone): the step goes on with what is cached; saved scores covering more whales than that stay
+          and the step ends.
   publish the page and index entry built again from the market's record with the scores (store.publish_page),
           then rubric:<name> saved (answers, facts, page part). Nothing scored: no page.
 
@@ -175,6 +176,9 @@ def score(ctx):
 
     # ── publish: the page first, then the blob (a step stopped between the two publishes again next time) ──
     part = pipeline.page_part(res, rubric)
+    kept = len((saved.get("page") or {}).get("whales") or {})
+    if st["stop"] == "unavailable" and st["unscored"] and len(part["whales"]) < kept:
+        return ctx.done()                                   # the saved scores stay: these cover fewer whales
     if part["whales"] and part != saved.get("page"):
         store.publish_page(ctx.api, name, part, now=ctx.now())
     cache.keep_only(pipeline.used_keys(rubric, facts_doc))

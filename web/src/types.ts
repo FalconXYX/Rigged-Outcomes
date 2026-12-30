@@ -57,15 +57,8 @@ export interface MarketIndexEntry {
    * this market's insiders set. Null without insider data.
    */
   flaggedWinnings: number | null;
-  /**
-   * flaggedWinnings / timeline.totalMarketWinnings × 100 — "flagged wallets took
-   * X% of the winnings". Null without insider data or when winnings are 0.
-   */
-  flaggedWinningsPct: number | null;
   /** Share (%) of whale capital (market_position) held by flagged accounts. Same number as pctSuspicious. */
   flaggedWhaleCapitalPct: number | null;
-  /** Number of named wallets (markets.json highlightedUsers), 0 when none. */
-  namedWallets: number;
   /** Present when the market's whales are scored by the wallet rubric. */
   spectrum?: IndexSpectrum | null;
 }
@@ -105,7 +98,6 @@ export interface IndexSpectrum {
   bands: { id: string; label: string; color: string; flagged: boolean; count: number; stake: number }[];
   /** Σ net profit of the timeline whales whose wallet sits in a flagged band (like flaggedWinnings); optional. */
   flaggedWinnings?: number | null;
-  flaggedWinningsPct?: number | null;
 }
 
 export interface MarketIndex {

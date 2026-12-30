@@ -7,6 +7,7 @@
 // lists at a pasted link; the browser never supplies a market's text. The owner, with the job token, lists a
 // market's markers and removes any of them (backend.markers).
 
+import { MARKET_RANGES, MAX_MARKETS } from "./blobs";
 import { CONTRACT, toronto } from "./contract";
 
 import {
@@ -39,6 +40,8 @@ import { wakeReady } from "./wake";
 
 /** Live markers a market's timeline holds at most. */
 const MARKERS_MAX = 60;
+/** Pasted-link watches at most: anyone can paste any open market, and the daily run asks Polymarket about each. */
+const LINK_WATCHES_MAX = 500;
 const UNDO_TOKEN = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -215,6 +218,8 @@ export async function watch({ req, env }: Ctx): Promise<Response> {
   }
   if (await onWatchlist(env, s).first()) return json({ watching: true });
   if (pasted !== null) {
+    const links = await env.DB.prepare("SELECT count(*) AS n FROM watches WHERE story LIKE 'link:%'").first<number>("n");
+    if ((links ?? 0) >= LINK_WATCHES_MAX) fail(409, "watchlist_full", `The watchlist holds ${LINK_WATCHES_MAX} pasted markets.`);
     await quota(req, env, "lookup", visitor); // a made-up link asks Polymarket too
     const m = await fetchMarket(env, pasted);
     if (!m) fail(404, "unknown_link", "Polymarket has no market at that link.");
@@ -317,6 +322,11 @@ export async function addRequest({ req, env, waitUntil, clock }: Ctx): Promise<R
   if (old && (old.status !== "failed" || takenOff(old))) return json({ request: publicRequest(old) });
   // over the add run's limits (backend/add_steps.py's notes): another try would only read it all again
   if (/^too (many|large) /.test(old?.note ?? "")) fail(409, "add_failed", "That market is too large to add.");
+  // the save of a finished add refuses past this (blobs.commitBlob): say so before a run is spent on it
+  const stored = await env.DB.prepare("SELECT count(*) AS n FROM job_blobs WHERE name > ? AND name < ?")
+    .bind(...MARKET_RANGES.record)
+    .first<number>("n");
+  if ((stored ?? 0) >= MAX_MARKETS) fail(409, "main_full", `The main page holds ${MAX_MARKETS} added markets.`);
   const p = pick.results[0] as { slug: string; data: string } | undefined;
   let d: Record<string, string>;
   if (p) d = JSON.parse(p.data) as Record<string, string>;

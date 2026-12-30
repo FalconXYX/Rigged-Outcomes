@@ -61,7 +61,7 @@ A job goes `queued` → `leased` → `done`, `failed` or `cancelled`. Each step 
 - A background job (`wallets.score`) runs only while no job of another kind is ready for its lane or the heavy slot, and gives way at its next checkpoint once one is. A job the budget holds back doesn't count.
 - A job goes only to a call with time left for its longest operation.
 - A job waits for the jobs it depends on; failed and cancelled ones count as finished, so nothing waits forever.
-- Steps checkpoint each whale, search or reading as it finishes: a step cut off loses at most one item.
+- Steps checkpoint each whale, search or reading as it finishes: a killed step loses at most the item in flight, or up to 10 news searches.
 
 ## Schedule (Toronto time)
 

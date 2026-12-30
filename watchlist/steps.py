@@ -845,6 +845,7 @@ def closed_label(ctx):
     if not todo:
         return
     out, client, seen = _Out(ctx), ai.Client(), Touched(st.conn)
+    ask_again = False
     for i in range(0, len(todo), ai.BATCH_SIZE):
         if _short(ctx, MODEL_NEED):
             return ctx.partial({"tried": tried})
@@ -861,11 +862,17 @@ def closed_label(ctx):
             tried[str(m.get("id"))] = tried.get(str(m.get("id")), 0) + 1
         out.send(row_results("closed.label", seen.take()), cursor={"tried": tried})
         out.unit()
-        if not got and judge._all_spent(client):
-            later = model_later(ctx, ai.GeminiError("no model left today", status=429), client)
-            if later is not None:
-                raise later
-            return
+        if not got:             # label_markets leaves out a busy or failed batch: it is asked once more later
+            if judge._all_spent(client):
+                later = model_later(ctx, ai.GeminiError("no model left today", status=429), client)
+                if later is not None:
+                    raise later
+                return
+            ask_again = ask_again or any(tried[str(m.get("id"))] < 2 for m in batch)
+    if ask_again:                                           # one wait for all of them
+        later = model_later(ctx, ai.GeminiError("no label from the model", status=503), client)
+        if later is not None:
+            raise later
 
 
 def closed_query(ctx):
@@ -1346,6 +1353,7 @@ def open_out(ctx):
                       on_answer=_answers_hook(ctx, out, "open.out"), gate=gate)
         prev = store.previous_open_day(st.conn, r.today)
         prev_updated = store.previous_open_day(st.conn, r.today, status=opennow.STATUS_UPDATED)
+        r.found_before = int((result(ctx, "open.out:left") or {}).get("found") or 0)
         r.build(prev, prev_updated)
     except opennow.NotStored:
         return

@@ -954,10 +954,19 @@ def subject_terms(names):
     joined by "and" / "or" / "x" / " - " (Tesla and SpaceX, Israel or Iran);
     a hyphen inside a name keeps it whole (Bankman-Fried)."""
     n = names or {}
-    out = [n.get("subject"), n.get("short")] + list(n.get("aliases") or [])
-    for s in (n.get("subject"), n.get("short")):
+    subject, short = n.get("subject"), n.get("short")
+    # a subject that is not text may not be hashable: worked out without the cache
+    f = _subject_terms if all(isinstance(s, (str, type(None))) for s in (subject, short)) \
+        else _subject_terms.__wrapped__
+    return list(f(subject, short, tuple(a for a in n.get("aliases") or [] if isinstance(a, str))))
+
+
+@functools.lru_cache(maxsize=4096)          # the same names are checked against every headline
+def _subject_terms(subject, short, aliases):
+    out = [subject, short, *aliases]
+    for s in (subject, short):
         out += re.split(r"\s+(?:and|or|x|vs\.?)\s+|\s+-\s+|\s*[–—/,&]\s*", str(s or ""), flags=re.I)
-    return [t.strip() for t in out if isinstance(t, str) and len(t.strip()) >= 2]
+    return tuple(t.strip() for t in out if isinstance(t, str) and len(t.strip()) >= 2)
 
 
 # A short all-capitals name ("SBF", "OKX") is also a ticker or another body's initials ("SBF 120" is a

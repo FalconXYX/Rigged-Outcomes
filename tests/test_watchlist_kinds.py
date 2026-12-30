@@ -754,6 +754,10 @@ def test_headline_must_name_the_story():
     assert K.names_subject("SBF released from prison after commutation", sbf)
     assert K.names_subject("Sam Bankman-Fried pardoned", K.match_names("pardon_or_release", {"subject": "Sam Bankman-Fried"}))
     assert K.subject_terms({"subject": "Sam Bankman-Fried"}) == ["Sam Bankman-Fried", "Sam Bankman-Fried"]  # no "Fried"
+    odd = {"subject": "Tesla and SpaceX", "short": None, "aliases": ["Elon", {"no": 1}, ["x"]]}
+    got = K.subject_terms(odd)
+    assert got == ["Tesla and SpaceX", "Elon", "Tesla", "SpaceX"] and K.subject_terms(odd) is not got
+    assert K.subject_terms({"subject": ["Tesla"]}) == ["['Tesla']"]
     cab = K.match_names("product_launch", {"subject": "Tesla", "what": "a Cybercab for 30k or less"},
                         "Will Tesla sell a Cybercab for 30k or less in 2026?")
     assert cab["require"] == ["Cybercab"]

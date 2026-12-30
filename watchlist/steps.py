@@ -89,6 +89,7 @@ NEWS_NEED = 40                                          # a search: its 30 s tim
 NEWS_FRESH_S = opennow.NEWS_MAX_AGE_HOURS * 3600        # a search this recent is not made again
 NEWS_STORED_S = opennow.STORED_NEWS_HOURS * 3600        # the searches the later steps read
 NEWS_FAILS = 3                                          # searches in a row Google refused: the lane waits
+NEWS_SEND = 10                                          # searches a checkpoint: each one is a call to the Worker
 BAD_ANSWER_RETRIES = 2                                   # a check batch answered badly: asked again, then refused
 TRACKED = {t: state.TABLES[t] for t in ("ai_labels", "closed_checks", "open_filings", "open_answers")}
 SITE = {"closed": "site:closed.json", "open": "site:open.json", "index": "site:index.json"}
@@ -152,7 +153,7 @@ def result(ctx, key, run=None):
 
 
 class _Out:
-    """One job's checkpoints, safe from its threads: results and news rows sent as they are made."""
+    """One job's checkpoints, safe from its threads: results sent as they are made, news rows as RowNews gives them."""
 
     def __init__(self, ctx):
         self.ctx, self.lock, self.units = ctx, threading.Lock(), 0
@@ -194,6 +195,11 @@ def _short(ctx, need):
 
 # ── the state ────────────────────────────────────────────────────────────────
 
+# the last state loaded in this process: (version, the store's image, shas). Never changed, only replaced whole;
+# each job gets its own copy, so calls sharing the process share nothing they can change
+_KEPT = None
+
+
 class State:
     """The state blob in an in-memory SQLite copy. load() reads it (an empty store when there is none yet);
     save(merge) applies merge(conn) and saves with expect=<the version loaded>, merging again onto a fresh copy
@@ -207,13 +213,22 @@ class State:
         if self.conn is not None:
             self.conn.close()
         self.conn = store.connect(":memory:")
-        h, doc = blobs.get_json(self.api, state.STATE)
+        global _KEPT
+        h, kept = blobs.head(self.api, state.STATE), _KEPT
+        if h and kept and kept[0] == h["version"]:
+            self.conn.deserialize(kept[1])
+            self.version, _, self.shas = kept
+            return self
+        _KEPT = kept = None                                      # frees the old image before the download
+        h, doc = blobs.get_json(self.api, state.STATE, h)
         if h is None:
             self.version, self.shas = None, {t: blobs.sha256(b"") for t in state.TABLES}
             return self
         files = state._doc_files(doc)
         state.load_files(self.conn, files, allow_empty=True)
         self.version, self.shas = h["version"], self._shas(files)
+        if hasattr(self.conn, "serialize"):                      # an older sqlite3 loads in full every time
+            _KEPT = self.version, self.conn.serialize(), self.shas
         return self
 
     @staticmethod
@@ -1086,10 +1101,11 @@ def _pool(ctx):
 
 class RowNews:
     """opennow.NewsCache's face on the news_cache rows: prefetch(keys) loads the stored searches (fetched within
-    max_age_s), get() reads them, put() checkpoints a new one (put_rows) as it is made."""
+    max_age_s), get() reads them, put() holds a new one and checkpoints every NEWS_SEND, flush() the rest."""
 
     def __init__(self, ctx, max_age_s, out=None):
         self.ctx, self.max_age_s, self.out, self.data = ctx, int(max_age_s), out, {}
+        self.unsent = []
 
     def prefetch(self, keys):
         todo = sorted({k for k in keys if k not in self.data and len(k) <= C.LIMITS["news_key_chars"]})
@@ -1104,7 +1120,14 @@ class RowNews:
         self.data[key] = headlines
         if self.out is not None:
             self.out.unit()
-            self.out.send(news=[(key, headlines)])
+            self.unsent.append((key, headlines))
+            if len(self.unsent) >= NEWS_SEND:
+                self.flush()
+
+    def flush(self):
+        if self.unsent:
+            self.out.send(news=self.unsent)
+            self.unsent = []
 
 
 def _open_state(ctx, prefixes=("open.name:",)):
@@ -1210,6 +1233,7 @@ def open_news(ctx):
     except opennow.NotStored:
         return
     finally:
+        cache.flush()
         ctx.units(out.units)
     if r.down == opennow.NEWS_LATE:
         return ctx.partial({"searched": len(r.searched)})

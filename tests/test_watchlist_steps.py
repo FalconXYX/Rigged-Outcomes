@@ -12,7 +12,9 @@ their caps; the steps waiting for a free model (steps.Gate); and the run's repor
 import contextlib
 import io
 import json
+import math
 import os
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -40,6 +42,7 @@ class FakeWorker:
 
     def __init__(self):
         self.results, self.news, self.checkpoints = {}, {}, 0
+        self.news_sends = []             # rows in each checkpoint that carried news
 
 
 class Ctx:
@@ -63,6 +66,8 @@ class Ctx:
 
     def checkpoint(self, cursor=None, results=(), news=()):
         self.worker.checkpoints += 1
+        if news:
+            self.worker.news_sends.append(len(news))
         run = self.worker.results.setdefault(self.job["run_id"], {})
         for r in results:
             k, v = (r["key"], r["value"]) if isinstance(r, dict) else r
@@ -163,6 +168,37 @@ def test_state_saved_again_onto_a_moved_one():
     st = steps.State(Ctx(api, w, "daily.begin")).load()
     st.save(lambda conn: None)
     assert api.calls["POST"] == puts
+
+
+def test_a_state_kept_in_the_process_is_read_again_only_when_it_changed():
+    api, w = FakeApi(), FakeWorker()
+    _seed_state(api)
+
+    def load():
+        return steps.State(Ctx(api, w, "daily.begin")).load()
+    first = load()
+    store.save_filing(first.conn, "unsaved", None, None, "rule")
+    gets = api.calls["GET"]
+    second = load()
+    assert api.calls["GET"] == gets + 1                   # the head only: nothing downloaded
+    assert not store.get_filing(second.conn, "unsaved")
+    assert (second.version, second.shas) == (first.version, first.shas)
+    second.save(lambda conn: store.save_filing(conn, "saved", None, None, "rule"))
+    assert store.get_filing(load().conn, "saved")
+    blobs.restore(api, state.STATE, first.version)
+    assert not store.get_filing(load().conn, "saved")
+
+
+def test_state_loads_where_sqlite_cannot_serialize():
+    class Old(sqlite3.Connection):
+        serialize = property(lambda self: self.missing)   # hasattr is False
+    api, w = FakeApi(), FakeWorker()
+    _seed_state(api)
+    real = sqlite3.connect
+    with Patch((steps, "_KEPT", None), (sqlite3, "connect", lambda *a, **k: real(*a, factory=Old, **k))):
+        for _ in range(2):
+            st = steps.State(Ctx(api, w, "daily.begin")).load()
+            assert st.version and steps._KEPT is None
 
 
 def test_rows_go_out_as_results_and_fold_into_a_later_copy():
@@ -782,6 +818,8 @@ def test_open_now_in_steps_makes_the_list_one_run_makes():
             got = getattr(steps, kind.replace(".", "_"))(Ctx(api, w, kind, run=run, now=TO.NOW))
             assert got is None, (kind, got)
         assert len(w.news) == len({k for k in w.news})                     # each search stored once
+        # the searches go out 10 to a checkpoint, none left behind
+        assert len(w.news_sends) == math.ceil(len(w.news) / 10) and sum(w.news_sends) == len(w.news), w.news_sends
         searched = len(w.news)
         # a second pass of the news step searches nothing: the rows stand
         steps.open_news(Ctx(api, w, "open.news", run=run, now=TO.NOW))
@@ -801,6 +839,20 @@ def test_open_now_in_steps_makes_the_list_one_run_makes():
     assert any(k.startswith("open.out:open_answers:") for k in w.results[run])
     fresh = steps.State(Ctx(api, w, "daily.end", run=run)).load()
     assert O.latest_day(fresh.conn)["day"] == local_day(TO.NOW)
+
+
+def test_a_late_news_step_still_sends_every_finished_search():
+    api, w = _fresh()
+    client, searched = TO.FakeClient(), []
+    run = _open_day(api, w, client, kinds=("open.walk", "open.name"))
+
+    def search(q, **kw):
+        searched.append(q)
+        return TO.fake_search(q, **kw)
+    left = lambda: 250.0 if len(searched) < 3 else 10.0                    # spent after 3 searches
+    with _gated(client, search=search), Patch((steps, "NEWS_SEND", 2)):
+        got = steps.open_news(Ctx(api, w, "open.news", run=run, now=TO.NOW, left=left))
+    assert got is not None and got[0] == "partial" and len(w.news) == 3 and w.news_sends == [2, 1], (got, w.news_sends)
 
 
 def test_open_read_goes_on_to_the_places_second_readings():

@@ -144,7 +144,8 @@ def put(c, name, data, meta, expect=ANY):
     expect did not hold, and nothing changed)."""
     if PART_CHARS % 4:                   # else a last part could be only "=" padding, which the Worker refuses
         raise ValueError(f"PART_CHARS must be a multiple of 4, not {PART_CHARS}")
-    packed = base64.b64encode(gzip.compress(data, 6, mtime=0)).decode("ascii")
+    # the state is read back only by the job, so speed over size; the others go to visitors as stored
+    packed = base64.b64encode(gzip.compress(data, 3 if name == "state" else 6, mtime=0)).decode("ascii")
     parts = [packed[i:i + PART_CHARS] for i in range(0, len(packed), PART_CHARS)] or [packed]
     if len(parts) > MAX_PARTS:
         raise BlobError(f"{name} is {len(data) / 1e6:.0f} MB, {len(parts)} parts of {PART_CHARS:,} characters "

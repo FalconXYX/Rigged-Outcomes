@@ -98,7 +98,7 @@ SITE_FILES = ("closed.json", "open.json")
 BACKUPS_KEPT = 3                  # local store copies a pull keeps (watchlist.db.bak-<UTC stamp>)
 ANSWERS_DAYS = 60                 # readings kept this long (the open list reads back 8 days at most)
 ANSWERS_FLOOR_DAYS = K.LIVE_DAYS + 2
-ANSWERS_MAX_BYTES = 30_000_000    # past this, readings go sooner (never inside ANSWERS_FLOOR_DAYS)
+ANSWERS_MAX_BYTES = 40_000_000    # past this, readings go sooner (never inside ANSWERS_FLOOR_DAYS)
 CHECKS_DAYS = 45                  # closed checks kept this long (a market closes once; a list reads 7 days back,
                                   # and a list made again up to 7 more)
 RUN_NOTES_DAYS = 16               # open-list days older than this lose their bulky notes

@@ -1836,6 +1836,14 @@ def test_labels_and_deciders():
     assert not O.decider_keys("the Supreme Court") & O.decider_keys("the International Court of Justice")
     assert not O.decider_keys("the Justice Department") & O.decider_keys("the Defense Department")
     assert not O.decider_keys("the Turner Prize jury") & O.decider_keys("the Booker Prize jury")
+    # an office or a force is no name: two countries' military, president or leader are two deciders
+    for a, b in (("Israel's military", "Russia's military"), ("Brazil's president", "Iran's president"),
+                 ("Acme's chief executive", "Globex's chief executive"), ("Iran's Supreme Leader", "the leader"),
+                 ("the Supreme Court", "the Brazilian Supreme Court")):
+        assert not O.decider_keys(a) & O.decider_keys(b), (a, b)
+    assert O.decider_keys("Iran's Supreme Leader") == {"iran"}
+    for a, b in (("the US Supreme Court", "the Supreme Court"), ("the US military", "U.S. military")):
+        assert O.decider_keys(a) & O.decider_keys(b), (a, b)     # one body, however its country is written
     # a bare role is no one in particular: the caps count the story's subject instead
     assert O.named_decider("the President") and O.named_decider("Nvidia's board") and not O.named_decider("the studio")
     # ... whatever its capitals: a role written in capitals names no one either (else unrelated stories would share
@@ -1848,6 +1856,21 @@ def test_labels_and_deciders():
     r.stories = {k: {"kind": "company_exec", "names": {"subject": k, "decider": "The Board", "post": "the chief executive"}}
                  for k in ("Jane Roe", "John Doe")}
     assert r.deciders_of("Jane Roe") == {"roe"} and r.deciders_of("John Doe") == {"doe"}
+
+
+def test_a_story_read_as_out_comes_back_for_a_later_years_market():
+    conn = store.connect(":memory:")
+    store.save_open_answer(conn, "a", "s", O.OUT_VERSION, 1, {"answered": True}, created_at=NOW)
+    r = O.Run(conn, NOW)
+    year = int(O.local_day(NOW)[:4])
+
+    def hidden(*questions):
+        r.stories = {"a": {"entered_ts": NOW, "events": [{"markets": [{"question": q} for q in questions]}]}}
+        return r.read_as_out() == {"a"}
+
+    assert not hidden(f"Will Trump visit China in {year + 1}?")
+    assert hidden(f"Will Trump visit China in {year}?", f"Will Trump visit China in {year + 1}?")
+    assert hidden(f"Will Trump visit China by June 30, {year + 1}?") and hidden(f"Trump out before {year + 1}?")
 
 
 def test_one_piece_of_news_fills_one_card():

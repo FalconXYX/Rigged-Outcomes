@@ -134,11 +134,14 @@ export function SpectrumStrip({ data, rubric, grouping, hidden, focus, onFocus, 
   };
 
   const onKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
+    if (e.altKey || e.metaKey || e.ctrlKey) return; // the browser's own: Back, its zoom
     if (!kbOrder.length) return;
     if (e.key === "ArrowRight" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowUp") {
       e.preventDefault();
       const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
-      kbIdx.current = (kbIdx.current + step + kbOrder.length) % kbOrder.length;
+      // nothing stepped to yet: Left and Up start at the last one
+      const from = kbIdx.current < 0 && step < 0 ? 0 : kbIdx.current;
+      kbIdx.current = (from + step + kbOrder.length) % kbOrder.length;
       onFocus({ kind: "wallet", row: kbOrder[kbIdx.current].row, source: "spectrum" });
     } else if ((e.key === "Enter" || e.key === " ") && focus?.kind === "wallet" && focus.source === "spectrum") {
       e.preventDefault();

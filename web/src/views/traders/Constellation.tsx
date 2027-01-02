@@ -303,6 +303,7 @@ export function Constellation({
   };
 
   const onKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
+    if (e.altKey || e.metaKey || e.ctrlKey) return; // the browser's own: Back, its zoom
     if (e.key === "+" || e.key === "=") return void zoomBy(1.6);
     if (e.key === "-" || e.key === "_") return void zoomBy(1 / 1.6);
     if (e.key === "0") return void zoomBy(null);
@@ -310,7 +311,9 @@ export function Constellation({
     if (e.key === "ArrowRight" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowUp") {
       e.preventDefault();
       const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
-      kbIdx.current = (kbIdx.current + step + kbOrder.length) % kbOrder.length;
+      // nothing stepped to yet: Left and Up start at the last one
+      const from = kbIdx.current < 0 && step < 0 ? 0 : kbIdx.current;
+      kbIdx.current = (from + step + kbOrder.length) % kbOrder.length;
       const d = kbOrder[kbIdx.current];
       onFocus({ kind: "wallet", row: d.row, source: "constellation" });
       // Zoomed in, the view follows the keyboard the way a drag follows the mouse (a11y #27).

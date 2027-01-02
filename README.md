@@ -42,20 +42,21 @@ VITE_API_URL=http://localhost:8788 VITE_TURNSTILE_SITEKEY=1x00000000000000000000
 
 ```bash
 python3 -m pipeline.add_market --condition-id 0x... --slug SLUG --outcome Yes [--dry-run]
+python3 -m pipeline.add_market --slug TICKER --outcome Yes [--dry-run]   # a Kalshi market
 ```
 
 **Test it** (no test calls Gemini or touches the live site):
 
 ```bash
 for t in tests/test_*.py; do python3 "$t" || break; done   # the Python tests
-npm --prefix worker test                                 # the API on a throwaway database (ports 8788 to 8791 must be free)
+npm --prefix worker test                                 # the API on a throwaway database (ports 8788 to 8792 must be free)
 npm --prefix web test                                    # the site's figures, formats and timeline, when it asks the API again, and its kept markers
 node tests/end-to-end/scenarios/smoke.mjs                # one add through the whole stack in a browser (setup and more in docs/BACKEND.md)
 ```
 
 On an Apple silicon Mac, run `git config core.hooksPath .githooks` once: each push then runs the tests of the parts it changes, and a failing one stops it.
 
-**Optional features** need `GEMINI_API_KEY`, in the environment or in `.env` in the folder above the repo: the [Watchlist](#watchlist) and the [insider score](#insider-score).
+**Optional features** need `GEMINI_API_KEY`, in the environment or in `.env` in the folder above the repo: the [Watchlist](#watchlist), the [insider score](#insider-score) and [Kalshi](#kalshi)'s lists.
 
 Every push to `main` publishes the site to GitHub Pages (`.github/workflows/deploy.yml`) and deploys the step function on Vercel, and the Worker too when it changes `worker/`. A new D1 migration is applied by hand before that push ([`docs/DEPLOY.md`](docs/DEPLOY.md)). The published page runs only its own scripts and Turnstile's (`web/vite.config.ts`).
 
@@ -75,7 +76,7 @@ Every push to `main` publishes the site to GitHub Pages (`.github/workflows/depl
 
 ## Engineering Highlights
 
-- **Polymarket client** (`pipeline/polymarket_api.py`): every fetch goes through Gamma and Data API v2, and a failed fetch raises instead of reading as "no trades", so a busy wallet is never scored as brand new.
+- **Market readers** (`pipeline/polymarket_api.py`, `pipeline/kalshi_api.py`): Kalshi's markets and trades are turned into the form Polymarket's have, so the same rules, lists and page builder read both. A failed fetch raises instead of reading as "no trades", so a busy wallet is never scored as brand new.
 - **Whale histories** (`pipeline/scrape_insiders.py`): each whale's earlier trades are summed page by page as they arrive, so ten wallets at once take a few MB.
 - **Adds in steps** (`backend/add_steps.py`, `pipeline/add_market.py`): an add runs the pipeline in memory across Vercel calls under 300 s, checkpointing each whale, and saves the page in D1, so the market shows with no site build.
 - **Job queue** (`worker/src/queue.ts`, `worker/src/cron.ts`): a Cloudflare Worker keeps every run and job in D1, an every-minute cron in Toronto time picks up any missed tick, and only the main lane saves the state, so saves never race.
@@ -90,15 +91,23 @@ Every push to `main` publishes the site to GitHub Pages (`.github/workflows/depl
 
 Optional. Gemini's Decisions API gives every whale a 0–100 score and a band from its timing, the odds it paid, its size and its account's history ([`docs/WALLET_RUBRIC.md`](docs/WALLET_RUBRIC.md)). The rubric is one file, [`rubric/wallet_rubric.toml`](rubric/wallet_rubric.toml): edit it, run `python3 -m backend.rubric check`, then score again as [its guide](docs/WALLET_RUBRIC.md#scoring) shows.
 
-**Setup:** `WALLET_SCORES=on` and `GEMINI_API_KEY` in the Vercel project's settings.
+**Setup:** `WALLET_SCORES=on` and `GEMINI_API_KEY` in the Vercel project's settings, or locally in the step function's environment.
 
 ---
 
 ## Watchlist
 
-Two lists the backend's daily run makes with free Gemini and Gemma models, which read market text and Google News headlines and no prices, trades or wallets. **Open now** (`watchlist/opennow.py`) shows up to 3 open markets ending soonest whose answer a few people will know first; "Watch" adds one to the main page once it closes. **Recently closed** (`watchlist/upsets.py`) shows up to 3 of yesterday's closed markets someone may have known early; "Add to main page" analyzes one.
+Two lists the backend's daily run makes with free Gemini and Gemma models, which read market text and Google News headlines and no prices, trades or wallets. **Open now** (`watchlist/opennow.py`) shows up to 3 open markets due soon whose answer a few people will know first, starting with any whose next step is in the news; "Watch" adds one to the main page once it closes. **Recently closed** (`watchlist/upsets.py`) shows up to 3 of yesterday's closed markets someone may have known early; "Add to main page" analyzes one.
 
 **Setup:** `GEMINI_API_KEY` in the Vercel project's settings, or locally in the environment or in `.env` in the folder above the repo.
+
+---
+
+## Kalshi
+
+Optional. The backend does the same for Kalshi's markets: after Polymarket's daily run it makes Kalshi's own Open now and Recently closed lists, and it adds and watches markets by their ticker. Kalshi never says who made a trade, so its markets have large purchases, picked by the [whale rule](#insider-detection-logic), instead of flagged traders and insider scores. The Worker serves its index and lists at `/api/data/kalshi/`.
+
+**Setup:** `KALSHI = "on"` in `worker/wrangler.toml`, or `KALSHI=on` in `worker/.dev.vars` locally.
 
 ---
 
@@ -114,8 +123,8 @@ A Cloudflare Worker and its D1 database (the API, job queue, schedule and everyt
 
 "Add to main page" (a Watchlist card or a pasted link) → the Worker queues an `add` run → the step function (`backend/add_steps.py`, through `pipeline/add_market.py`):
 
-- `pipeline/polymarket_api.py` (every fill, page by page) → `pipeline/cleandata.py` (positions) → the clean CSV
-- `pipeline/scrape_insiders.py` (each whale's history and flags) → the insiders CSV
+- `pipeline/polymarket_api.py` or `pipeline/kalshi_api.py` (every trade, page by page) → `pipeline/cleandata.py` (positions) → the clean CSV
+- `pipeline/scrape_insiders.py` (each whale's history and flags, Polymarket only) → the insiders CSV
 - `pipeline/export.py` → the market's page and index entry
 
 all in memory, saved in D1 (`backend/site.py`: the page, the two CSVs, the index) and served by the Worker at `/api/data/`. The original markets (`markets.json`) are saved the same way, by `python3 -m backend.site originals`.
@@ -168,7 +177,7 @@ Whales are BUY positions on the winning outcome worth at least 0.1% of the marke
 1. Are a new account (`is_first_x`): 10 or fewer trades before this market
 2. Are concentrated (`Is_percent`): this bet is at least 80% the size of everything they staked before it
 
-Either sets `is_suspicious`; both at once is *critical* on the site. A market's "Leadup" period on the timeline shows who bet just before the answer.
+Either sets `is_suspicious`; both at once is *critical* on the site. Where `markets.json` names a "Leadup" period, the timeline shows who bet just before the answer.
 
 ---
 
@@ -197,4 +206,4 @@ Either sets `is_suspicious`; both at once is *critical* on the site. A market's 
 
 ## Credit
 
-Market and trade data from [Polymarket](https://polymarket.com)'s Gamma and Data APIs, and headlines from Google News. The interface uses GitHub's [Primer](https://primer.style) components and icons. Built on the original class project, whose Dash apps and CSVs are on the `original-project` branch.
+Market and trade data from [Polymarket](https://polymarket.com)'s Gamma and Data APIs and [Kalshi](https://kalshi.com)'s public API, and headlines from Google News. The interface uses GitHub's [Primer](https://primer.style) components and icons. Built on the original class project, whose Dash apps and CSVs are on the `original-project` branch.

@@ -15,7 +15,7 @@ export { retryDelay } from "./src/queue";
 export { cleanLabel, limitDay, daysBefore, turnstile, visitorOf } from "./src/lib";
 export { CONTRACT, toronto, torontoAt, hhmm } from "./src/contract";
 export { watch, addRequest, pastedOf } from "./src/public";
-export { parseKalshiLink, kalshiCid, settled } from "./src/kalshi";
+export { parseKalshiLink, kalshiCid, settled, fetchKalshiMarket } from "./src/kalshi";
 export { parseLink, linkSlug, linkStory, winnerOf, stateOf, gammaTime, isoUtc, readMarket } from "./src/polymarket";
 `;
 const out = await build({ stdin: { contents: entry, resolveDir: ROOT, loader: "ts" }, bundle: true, format: "esm", platform: "neutral", write: false });
@@ -175,6 +175,18 @@ check("pasted: a card's story is none", [P("kalshi:some story"), P("some story")
 const S = (status, value) => Object.values(m.settled({ status, settlement_value_dollars: value })).join();
 check("kalshi state: finalized at 1, 0 or between", S("finalized", "1.0000") === "resolved,Yes" && S("finalized", "0.0000") === "resolved,No" && S("finalized", "0.5000") === "void,");
 check("kalshi state: closed and not settled, and open", ["closed", "determined", "disputed", "amended"].every((s) => S(s) === "closed,") && S("finalized", "") === "closed," && S("active") === "open," && S("initialized") === "open,");
+
+// a sub-title that only repeats the title's deadline is left off the question, as kalshi_api.as_market does
+for (const [title, name, want] of [
+  ["Out before Jan 1, 2027?", "Before 2027", "Out before Jan 1, 2027?"],
+  ["Delivered before 2026?", "Before 2028", "Delivered before 2026?: Before 2028"],
+  ["Will Above 5 happen?", "Above 5", "Will Above 5 happen?"],
+  ["Who wins in 2026?", "2", "Who wins in 2026?: 2"],
+]) {
+  globalThis.fetch = async (url) => Response.json(String(url).includes("/markets/") ? { market: { ticker: "KXA", title, yes_sub_title: name } } : {});
+  const q = (await m.fetchKalshiMarket({}, "kxa"))?.question;
+  check(`kalshi question: "${title}" with "${name}"`, q === want, q);
+}
 
 // the site's two totals are refused before a lookup, a daily limit or a run is spent on the click
 globalThis.fetch = async () => Response.json({ success: true });

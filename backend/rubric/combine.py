@@ -12,11 +12,10 @@ An answer set is {question id: answer}, the same shape from every scorer:
 
     value(q, answer)          -> 0-1 (None for a missing answer, or a choice question whose options carry no
                                  `value`)
-    spectrum(rubric, answers, facts=None, flags=None)
-                              -> (score rounded to 0.1, band id); (None, None) when no counted
-                                 question was answered
     detail(rubric, answers, facts=None, flags=None)
-                              -> {"score", "band", "tier": id | None, "base", "evidence"}
+                              -> {"score" (rounded to 0.1), "band", "tier": id | None, "base", "evidence"}; all
+                                 None when no counted question was answered. facts and flags are the whale's
+                                 (they decide a "tiered" rubric's tier; a weighted mean ignores them)
 
 Methods ([combine] method):
     weighted_mean  the weighted mean of the counted questions' values (`weights`), on the rubric's scale
@@ -110,10 +109,3 @@ def detail(rubric, answers, facts=None, flags=None):
     out["score"] = round(score, 1)
     out["band"] = band_of(rubric, out["score"])
     return out
-
-
-def spectrum(rubric, answers, facts=None, flags=None):
-    """(score, band id) on the rubric's scale; (None, None) when no counted question was answered. facts and
-    flags are the whale's (they decide a "tiered" rubric's tier; a weighted mean ignores them)."""
-    d = detail(rubric, answers, facts, flags)
-    return d["score"], d["band"]

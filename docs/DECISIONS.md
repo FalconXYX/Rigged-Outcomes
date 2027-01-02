@@ -60,6 +60,15 @@ Why Rigged Outcomes is built the way it is: one row per decision that still hold
 | The site reads with ETags, a market page by version, and keeps the last good copy | Polling costs almost nothing, and the site is never empty when the API is down |
 | Visitor writes need Turnstile and fit daily limits, counted by a salted IP hash | No accounts, and no address is stored |
 
+## Kalshi
+
+| Decision | Why |
+|---|---|
+| Its own lists, state and index, made by the same code | A Kalshi problem can't touch Polymarket's lists, and a page can show either or both |
+| Large purchases use Polymarket's rule; no flags, traders or insider score | Kalshi never says who made a trade |
+| Of a number question ("at least 1", "at least 5"), the hardest step that came true counts | The easier ones came true with it |
+| Its run waits for Polymarket's and skips the day past 50% of the allowance | Polymarket's lists come first |
+
 ## The backend
 
 | Decision | Why |

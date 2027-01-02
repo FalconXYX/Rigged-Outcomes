@@ -305,7 +305,8 @@ def save_open_answer(conn, story, headlines_sha1, version, run, data, model=None
 
 def open_answered(conn):
     """{story: when it was last read} of the stories an "already out" reading found answered (data "answered": the
-    answer is public), under any version: the open list does not show them again (opennow.Run.read_as_out)."""
+    answer is public), under any version: the open list does not show them again, but
+    for a later year's market (opennow.Run.read_as_out)."""
     with LOCK:
         rows = conn.execute("SELECT story, MAX(created_at) FROM open_answers WHERE version LIKE 'open-out-%' "
                             "AND json_extract(data, '$.answered') = 1 GROUP BY story").fetchall()

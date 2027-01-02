@@ -33,6 +33,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+import requests  # noqa: E402
+
 from helpers import run_checks  # noqa: E402
 from backend.rubric import cache as cache_mod, combine, pipeline, prompt, scorers, spec  # noqa: E402
 
@@ -294,21 +296,22 @@ def test_tiers():
                                  {"id": "one", "flags": {"is_first_x": True}, "floor": 40, "ceiling": 90}]}}
     answers = lambda a, b: {"a": {"type": "score", "score": a}, "b": {"type": "noul", "p": b}}   # noqa: E731
     both = {"is_first_x": True, "is_percent": True}
+    scored = lambda *a: (combine.detail(*a)["score"], combine.detail(*a)["band"])   # noqa: E731
     d = combine.detail(toy, answers(2.0, 0.0), {"concentration_pct": 100.0}, both)
     assert d == {"score": 80.0, "band": "high", "tier": "both", "base": 25.0, "evidence": 0.5}, d
-    assert combine.spectrum(toy, answers(0.0, 0.0), {"concentration_pct": 100.0}, both) == (60.0, "mid")  # floor
-    assert combine.spectrum(toy, answers(4.0, 0.0), {"concentration_pct": 100.0}, both) == (100.0, "high")
+    assert scored(toy, answers(0.0, 0.0), {"concentration_pct": 100.0}, both) == (60.0, "mid")  # floor
+    assert scored(toy, answers(4.0, 0.0), {"concentration_pct": 100.0}, both) == (100.0, "high")
     # the fact check fails: the next tier that holds (one marker), on its own range with [combine] weights
     d = combine.detail(toy, answers(2.0, 0.0), {"concentration_pct": 3.0}, both)
     assert d["tier"] == "one" and d["score"] == 52.5, d
     # a fact that is not known never holds; no tier at all: the base, and a base above the tier's range is kept
     assert combine.detail(toy, answers(2.0, 0.0), {}, {"is_percent": True})["tier"] is None
-    assert combine.spectrum(toy, answers(2.0, 0.0), {}, {"is_percent": True}) == (25.0, "low")
-    assert combine.spectrum(toy, answers(4.0, 1.0), {}, {"is_first_x": True}) == (100.0, "high")
+    assert scored(toy, answers(2.0, 0.0), {}, {"is_percent": True}) == (25.0, "low")
+    assert scored(toy, answers(4.0, 1.0), {}, {"is_first_x": True}) == (100.0, "high")
     # weighted_mean ignores tiers and flags
     plain = dict(toy, combine={"method": "weighted_mean", "weights": {"a": 1.0, "b": 1.0}})
-    assert combine.spectrum(plain, answers(2.0, 0.0), {"concentration_pct": 100.0}, both) == (25.0, "low")
-    assert combine.spectrum(toy, {}, {}, both) == (None, None)
+    assert scored(plain, answers(2.0, 0.0), {"concentration_pct": 100.0}, both) == (25.0, "low")
+    assert scored(toy, {}, {}, both) == (None, None)
 
     # check() names every problem with a tier
     bad = RUBRIC_TEXT.replace("flags = { is_first_x = true, is_percent = true }",
@@ -375,8 +378,8 @@ def test_scoring_through_the_api():
         assert a["timing"]["type"] == "score" and len(a["timing"]["p"]) == 5 and abs(sum(a["timing"]["p"]) - 1) < 1e-3
         assert a["single_purpose"]["p"] in (0.2, 0.8) and a["profile"]["choice"] in {o["id"] for o in
                                                                                       rubric["questions"][-1]["options"]}
-        score, band = combine.spectrum(rubric, a)
-        assert (w["score"], w["band"]) == (score, band) and 0 <= score <= 100
+        d = combine.detail(rubric, a)
+        assert (w["score"], w["band"]) == (d["score"], d["band"]) and 0 <= d["score"] <= 100
         f = pipeline.trader_fields(w, rubric)
         assert set(f) == {"score", "band", "q", "facts"} and f["q"]["timing"]["level"] in range(5)
         assert set(f["facts"]) == {x["id"] for x in rubric["factors"] if x.get("card")}
@@ -432,7 +435,7 @@ def test_editing_only_the_rubric_file():
     for w in r3["whales"]:
         old = before[w["key"]]
         assert w["answers"] == old["answers"]
-        assert w["score"] == combine.spectrum(rub3, old["answers"], old["facts"], old["flags"])[0]
+        assert w["score"] == combine.detail(rub3, old["answers"], old["facts"], old["flags"])["score"]
         assert w["band"] == spec.band_of(rub3, w["score"])
     assert any(w["score"] != before[w["key"]]["score"] for w in r3["whales"])
     assert r3["rubric"]["questions"][2]["levels"][-1] == "First bet"
@@ -467,6 +470,22 @@ def test_retries_fallback_and_refusals():
     res = pipeline.score_market(rubric, facts_doc(1), cache_mod.AnswerCache(), scorer=sc)
     assert res["stats"]["requests"] == 1 and res["whales"][0]["score"] is not None and len(fk.bodies) == 3
     assert slept and slept[0] == 3.0                        # "retry in 2s" + 1 s
+
+    # busy to the last try: no wait after it
+    class Down:
+        def post(self, *a, **k):
+            raise requests.ConnectionError("down")
+
+    for kw in ({"url": fk.url}, {"url": fk.url, "session": Down()}):
+        waits = []
+        busy = scorers.get_scorer(rubric, "decisions", key=KEY, sleep=waits.append, **kw)
+        busy.retries = 2
+        fk.script += [] if "session" in kw else [(503, {"error": {"message": "overloaded"}})] * 2
+        try:
+            busy.request({})
+            raise AssertionError("no ScorerBusy")
+        except scorers.ScorerBusy:
+            assert len(waits) == 1, waits
 
     # today's quota spent: the rest goes to the fallback, whose answers are cached under its own hash
     fk.bodies.clear()

@@ -33,6 +33,7 @@ A Cloudflare Worker queues and schedules the work; a Vercel function does it in 
 4. **Open now:** walk the open markets, name the stories, search, read each for a step and for "already out", then `open.publish` puts the 3 insider-type stories due soonest; a step moves one up, and no one approves a card.
 5. `daily.end` updates the catalog and reports the run.
 6. When work was left, a `catchup` run from 10:00 finishes the Open now readings.
+7. **Kalshi:** with `KALSHI = "on"` in `worker/wrangler.toml`, a second daily run (`daily:kalshi-<day>`) makes the same two lists for Kalshi and adds its watched markets. It starts once Polymarket's run has ended, between 04:00 and 20:00, and only at budget level `ok`. Its state, lists and index are its own, and Open now gets half of Polymarket's daily searches and readings.
 
 A run past its deadline starts nothing new; its final jobs publish what is there, so a day always has lists.
 
@@ -74,6 +75,8 @@ One Cron Trigger runs every minute. Each tick works out Toronto time and does wh
 | 03:30 | Old rows are pruned |
 | 04:00 | The daily run (deadline 23:00) |
 | 10:00 to 12:00 | A catch-up, only when the daily run left work |
+| After the daily run, until 20:00 | Kalshi's daily run, with `KALSHI = "on"` |
+| 10:00 to 12:00 | Kalshi's own catch-up, when its run left work |
 | Any time | An add starts at once |
 
 ## Limits and budget
@@ -99,7 +102,7 @@ One Cron Trigger runs every minute. Each tick works out Toronto time and does wh
 | `runs`, `jobs` | The queue: each run's kind, state and deadline; each job's lane, lease and cursor |
 | `job_results`, `news_cache` | What a step hands to later steps of its run; the latest Google News search per query |
 | `usage`, `lanes` | The ledger (CPU, GB-ms and calls per Toronto day and job kind); each lane's pause and wake-up back-off |
-| `job_blobs`, `job_blob_parts`, `job_blob_versions` | Files: the state, the lists, the markets and their index, each market's insider scores (`rubric:<name>`), gzipped |
+| `job_blobs`, `job_blob_parts`, `job_blob_versions` | Files: the state, the lists, the markets and their index, each market's insider scores (`rubric:<name>`), gzipped. Kalshi's are `state:kalshi` and `site:kalshi/...`; its market pages sit with Polymarket's |
 | `requests` | "Add to main page" requests and their status |
 | `watches`, `markers` | The site's watchlist and visitors' timeline markers |
 | `catalog`, `quota` | What visitors may write to, and the daily limits |
@@ -112,6 +115,7 @@ One Cron Trigger runs every minute. Each tick works out Toronto time and does wh
 | Path | Called by | Purpose |
 |---|---|---|
 | `/api/data/...` | The site | The markets' index, the two lists and each market's page |
+| `/api/data/kalshi/index.json`, `closed.json`, `open.json` | The site | Kalshi's index and two lists |
 | `/api/markers`, `/api/watch`, `/api/request` | Visitors, with Turnstile | Timeline markers, the watchlist, Add to main page |
 | `/api/job/claim`, `checkpoint`, `complete` | The step function (`JOB_TOKEN`) | Take a job, save progress, report the outcome |
 | `/api/job/results`, `news/get`, `run` | The step function | A run's results, stored searches, a run's jobs |
@@ -127,7 +131,7 @@ One Cron Trigger runs every minute. Each tick works out Toronto time and does wh
 - **Step function:** `python3 -m backend.dev_server` serves `api/step.py` locally the way Vercel does; point `STEP_URL` in `worker/.dev.vars` at it.
 - **Quick tests:** `python3 tests/test_<name>.py` for the Python side (seconds) and `npm --prefix worker test` for the Worker (about 15 s).
 - **End to end:** each scenario below starts its own copy of the stack (the Worker with its own D1 and cron, the step function, the built site, real Polymarket markets) and clicks through it in a browser. Run `node tests/end-to-end/scenarios/<file>`, side by side, one process per `--only` group; each stops after `E2E_CAP_MIN` minutes (default 60). `npm install` in `web/` brings playwright-core; `npx playwright-core install chromium` there adds the browser.
-- No test calls Gemini, deploys, reads `.env`, or uses ports 8788 or 5173.
+- No test calls Gemini, deploys, reads `.env`, or uses ports 8788 or 5173. A stack refuses Kalshi unless it is started with `E2E_KALSHI=1`, and sends Gemini requests only with `E2E_GEMINI=real`.
 
 | Scenario | Covers | Time |
 |---|---|---|

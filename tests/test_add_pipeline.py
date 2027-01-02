@@ -291,8 +291,18 @@ def test_the_limits_of_an_add():
         assert (req["status"], req["note"]) == ("failed", note), req
         assert not w.catalog and blobs.head(w.blobs, "site:index.json") is None
 
-    # another add takes the name while this one reads its whales: the next free name
-    name, other, w = new_result(fixture())["name"], {}, F.FakeWorker()
+    # another add takes the name while this one reads its whales: the next free name, kept by a second try of
+    # add.export after its first saved the market and stopped
+    class CatalogFails(F.FakeWorker):
+        failed = False
+
+        def request(self, method, path, body=None):
+            if path == "/api/job/catalog" and not self.failed:
+                self.failed = True
+                raise sync.ApiError(400, "bad_request")
+            return super().request(method, path, body)
+
+    name, other, w = new_result(fixture())["name"], {}, CatalogFails()
 
     def take(url, params):
         if url.endswith("/v2/activity") and not other:
@@ -303,7 +313,8 @@ def test_the_limits_of_an_add():
         steps_run(fixture(), worker=w, fail=take)
     req = w.done[-1]["requests"][0]
     new = A.page_name(SLUG, A.read_markets() + [other])
-    assert new != name and (req["status"], req["name"]) == ("added", new), req
+    assert w.failed and new != name and (req["status"], req["name"]) == ("added", new), req
+    assert [h["name"] for h in blobs.heads(w.blobs, "market:")] == sorted([f"market:{name}", f"market:{new}"])
     assert blobs.get_json(w.blobs, f"market:{name}")[1] == {"entry": other} and page_of(w, new)[1]
 
 

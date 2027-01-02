@@ -7,12 +7,12 @@ import { build } from "vite";
 
 const API = `
 export const sent = [], kept = new Map();
-export const server = { up: false, refuse: false };
+export const server = { up: false, refuse: false, listed: true };
 export const OFFLINE = new Set(["network"]), WORDS = {}, apiConfigured = true;
-export const apiGet = async (path) => (server.up ? { listed: true, watching: false, request: null } : null);
+export const apiGet = async (path) => (server.up ? { listed: server.listed, watching: false, request: null } : null);
 export const apiSend = async (method, path) => {
   sent.push(method + " " + path.split("?")[0]);
-  if (server.refuse) return { ok: false, code: "main_full", words: "full" };
+  if (server.refuse || !server.listed) return { ok: false, code: "main_full", words: "full" };
   return { ok: true, data: { watching: true, request: { status: "approved" } } };
 };
 export const watchedHere = (k) => kept.get("w" + k) === true;
@@ -75,4 +75,34 @@ test("a refused resend reads on the card and in the panel", async () => {
   await settled();
   const { error, by } = m.requests.get("d");
   assert.deepEqual({ error, by }, { error: "full", by: null });
+});
+
+test("off the list, a click made now or kept from before is sent once, and the refusal clears it", async () => {
+  const ask = () => {
+    m.watches.ask("e", m.watchPath("e"), m.readWatch("e"), 0);
+    m.requests.ask("f", "/api/request?cid=f", m.readRequest("f"), 0);
+  };
+  const state = () => [m.watches.get("e").got, m.requests.get("f").got, m.watches.get("e").error, m.requests.get("f").error];
+  const refused = [{ watching: false }, { request: null }, "full", "full"];
+  const click = () => Promise.all([m.saveWatch("e", true, "card", null), m.sendRequest("f", "card", null)]);
+  for (const keptBefore of [false, true]) {
+    Object.assign(m.server, { up: !keptBefore, listed: false });
+    m.watches.set("e", { got: { watching: false, local: true }, error: null, at: 0, misses: 0 });
+    m.requests.set("f", { got: { request: null, local: true }, error: null, at: 0, misses: 0 });
+    ask();
+    await settled();
+    m.sent.length = 0;
+    await click(); // the second time round the API is down: the click is kept
+    await settled();
+    if (keptBefore) {
+      m.server.up = true;
+      for (const [store, k] of [[m.watches, "e"], [m.requests, "f"]]) store.set(k, { misses: 0, at: 0 }); // the wait is over
+      ask();
+      await settled();
+    }
+    ask(); // nothing is kept, so nothing goes again
+    await settled();
+    assert.deepEqual([...m.sent].sort(), ["POST /api/request", "POST /api/watch"]);
+    assert.deepEqual(state(), refused);
+  }
 });

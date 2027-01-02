@@ -305,6 +305,11 @@ def test_a_watched_card_sends_the_market_it_is_about():
     # counts markets settled by the same news once
     both = left[:3] + [gm("0xaa", lutnick[3]["question"], "2027-01-01", "Yes", D15, "e2", vol=900_000)]
     assert ids(choose(both)) == "0xaa"
+    # two that came true at once: the person named, not the "No new person" market, however much more it traded
+    new = [gm("0x40", "Will No new person be the next Press Secretary before 2029?", "2027-01-01", "No", D15,
+              vol=900_000),
+           gm("0x41", "Will Mike Waltz be the next Press Secretary before 2029?", "2027-01-01", "Yes", D15)]
+    assert ids(choose(new)) == "0x41"
     # every date passed with nothing happening: once the last one has closed, its market (the card's final
     # answer); while one is still open, it waits; the last one without a clear result waits too
     nothing = [gm("0x13", "Acme deal by November 13?", "2026-11-14", "No", D13),

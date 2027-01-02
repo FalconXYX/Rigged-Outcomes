@@ -263,15 +263,15 @@ def build(entry, clean_csv, insiders_csv, max_page_bytes=MAX_PAGE_BYTES, max_dat
     index, page = export.export_one(entry, clean=frame(clean_csv), insiders=frame(insiders_csv), spectrum=spectrum)
     size = len(export.page_bytes(page))
     if size > max_page_bytes:
-        raise AddError(f"its page is {size / 1e6:.0f} MB, over the {max_page_bytes / 1e6:.0f} MB an automatic add "
-                       f"may save")
+        raise AddError(f"too large to add automatically: its page is {size / 1e6:.0f} MB, over the "
+                       f"{max_page_bytes / 1e6:.0f} MB an automatic add may save")
     json.dumps(index, allow_nan=False)
     data = {f"{entry['output']}_clean.csv": saved_text(clean_csv),
             f"{entry['output']}_insiders.csv": saved_text(insiders_csv)}
     size = sum(len(v.encode("utf-8")) for v in data.values())
     if size > max_data_bytes:
-        raise AddError(f"its data files are {size / 1e6:.0f} MB, over the {max_data_bytes / 1e6:.0f} MB an automatic "
-                       f"add may save")
+        raise AddError(f"too large to add automatically: its data files are {size / 1e6:.0f} MB, over the "
+                       f"{max_data_bytes / 1e6:.0f} MB an automatic add may save")
     return index, page, data
 
 

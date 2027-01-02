@@ -13,6 +13,8 @@ multiple of 4 refused before anything is sent, the name kept readable in the
 path, and the state's and the lists' kept versions (read, restored, never
 rewritten or deleted).
 """
+import contextlib
+import io
 import os
 import sys
 
@@ -214,6 +216,16 @@ def test_kept_versions():
     blobs.put(api, SCRATCH, b"a", {})
     blobs.put(api, SCRATCH, b"b", {})
     assert blobs.versions(api, SCRATCH) == []
+
+
+def test_the_command_takes_nothing_off():
+    # a market is taken off with backend.site rm, which takes its page and its index entry too
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            blobs.main(["rm", "market:x1"])
+        raise AssertionError("rm is still a command")
+    except SystemExit as e:
+        assert e.code == 2
 
 
 def test_retries_are_harmless():

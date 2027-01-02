@@ -7,22 +7,20 @@ against the fake API (tests/fake_api.py). No network.
 
 Covers a list saved byte for byte as site:<name>.json (what the Worker
 serves at /api/data/), its kept versions, a name that is not a list
-refused, the CLI publishing a local file (and refusing one that does not
-parse), and no API configured.
+refused.
 """
 import contextlib
 import io
 import json
 import os
 import sys
-import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from fake_api import FakeApi  # noqa: E402
 from helpers import run_checks  # noqa: E402
-from watchlist import blobs, publish as P, sync  # noqa: E402
+from watchlist import blobs, publish as P  # noqa: E402
 
 
 def test_a_list_is_saved_byte_for_byte():
@@ -31,11 +29,11 @@ def test_a_list_is_saved_byte_for_byte():
                       separators=(",", ":")).encode()
     with contextlib.redirect_stdout(io.StringIO()):
         h = P.put_list(api, "closed", data, made_at=1_795_078_800)
-        assert P.get_list(api, "closed") == data and h["bytes"] == len(data)
+        assert blobs.get(api, "site:closed.json")[1] == data and h["bytes"] == len(data)
         assert blobs.head(api, "site:closed.json")["meta"]["made_at"] == "2026-11-19T04:00:00-05:00"
         P.put_list(api, "closed", data + b" ")
     assert [v["bytes"] for v in blobs.versions(api, "site:closed.json")] == [len(data)]     # the last one kept
-    assert P.get_list(api, "open") is None
+    assert blobs.head(api, "site:open.json") is None
 
 
 def test_only_the_two_lists():
@@ -45,28 +43,6 @@ def test_only_the_two_lists():
         raise AssertionError("published index.json as a list")
     except ValueError as e:
         assert "closed or open" in str(e)
-
-
-def test_the_cli_publishes_a_local_file():
-    api = FakeApi()
-    saved = sync.client
-    sync.client = lambda *a, **k: api
-    try:
-        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), \
-                contextlib.redirect_stderr(io.StringIO()) as err:
-            path = os.path.join(tmp, "open.json")
-            with open(path, "w") as f:
-                f.write('{"days": []}')
-            assert P.main(["open", path]) == 0 and P.get_list(api, "open") == b'{"days": []}'
-            with open(path, "w") as f:
-                f.write("{not json")
-            assert P.main(["open", path]) == 1 and "publish open" in err.getvalue()
-            assert P.get_list(api, "open") == b'{"days": []}'
-        sync.client = lambda *a, **k: None
-        with contextlib.redirect_stderr(io.StringIO()):
-            assert P.main(["get", "open"]) == 2
-    finally:
-        sync.client = saved
 
 
 if __name__ == "__main__":

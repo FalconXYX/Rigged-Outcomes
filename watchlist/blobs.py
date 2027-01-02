@@ -31,8 +31,6 @@ size and sha256 end to end (the Worker never decodes anything).
     python3 -m watchlist.blobs get NAME [--version V] [--out FILE]   the document, decompressed
     python3 -m watchlist.blobs versions NAME              the kept versions of state, site:closed.json or site:open.json
     python3 -m watchlist.blobs restore NAME VERSION       make a kept version live again (undo a bad save)
-    python3 -m watchlist.blobs rm NAME                    market:<name>: take a market off the main page (its
-                                                          request then shows "taken off the main page")
 
 The API is WATCHLIST_API_URL with WATCHLIST_JOB_TOKEN, as for watchlist.sync.
 """
@@ -205,8 +203,6 @@ def main(argv=None):
     p = sub.add_parser("restore")
     p.add_argument("name")
     p.add_argument("version")
-    p = sub.add_parser("rm")
-    p.add_argument("name")
     args = ap.parse_args(argv)
     c = sync.client()
     if c is None:
@@ -226,7 +222,7 @@ def main(argv=None):
             h = restore(c, args.name, args.version)
             log(f"{args.name}: {h['version'][:8]} is live again on {urlparse(c.base).netloc} (the one it replaced is "
                 f"kept: python3 -m watchlist.blobs versions {args.name})")
-        elif args.cmd == "get":
+        else:
             at = None
             if args.version:
                 at = next((v for v in versions(c, args.name) if v.get("version") == args.version), None)
@@ -243,11 +239,6 @@ def main(argv=None):
                 log(f"{args.name}: {len(data):,} bytes to {args.out}")
             else:
                 sys.stdout.buffer.write(data)
-        elif delete(c, args.name):
-            log(f"{args.name} removed from {urlparse(c.base).netloc}")
-        else:
-            print(f"no blob {args.name}", file=sys.stderr)
-            return 1
     except (sync.ApiError, BlobError, KeyError) as e:
         print(f"blobs {args.cmd}: {e}", file=sys.stderr)
         return 1

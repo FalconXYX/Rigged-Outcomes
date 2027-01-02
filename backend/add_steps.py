@@ -259,7 +259,7 @@ def export(ctx):
     from pipeline import add_market as A
     from pipeline import scrape_insiders
     from backend import site
-    from watchlist import sync
+    from watchlist import blobs, sync
 
     cid = condition_of(ctx)
     fetched = dict(ctx.results("add:fetch")).get("add:fetch")
@@ -292,8 +292,11 @@ def export(ctx):
                 site.put_market(ctx.api, entry, index, page, files, cid, now=ctx.now())
                 break
             except site.NameTaken:                        # another add took the name since add.fetch chose it
-                taken = A.read_markets() + site.added_entries(ctx.api) + [entry]
-                entry = dict(entry, name=A.page_name(entry["slug"], taken))
+                heads = [h.get("meta") or {} for h in blobs.heads(ctx.api, "market:")]
+                mine = next((m["entry"]["name"] for m in heads if m.get("condition_id") == cid), None)
+                taken = A.read_markets() + [m["entry"] for m in heads if m.get("entry")] + [entry]
+                # an earlier try of this run may have saved it already, under the name it picked then
+                entry = dict(entry, name=mine or A.page_name(entry["slug"], taken))
                 entry["output"] = A.pascal(entry["name"])
         else:
             raise A.AddError("no free page name for it")

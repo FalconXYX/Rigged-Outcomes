@@ -284,7 +284,8 @@ class DecisionsScorer:
                                          headers={"x-goog-api-key": key, "Content-Type": "application/json"})
             except requests.RequestException as e:
                 last = f"{type(e).__name__}"
-                _sleep(min(MAX_BACKOFF, 2.0 * 2 ** attempt), self.sleep)
+                if attempt + 1 < self.retries:            # nothing to wait for after the last try
+                    _sleep(min(MAX_BACKOFF, 2.0 * 2 ** attempt), self.sleep)
                 continue
             if r.status_code == 200:
                 try:
@@ -307,7 +308,8 @@ class DecisionsScorer:
                 raise ScorerUnavailable(f"decisions: today's quota is spent ({msg[:120]})")
             if status in (408, 429) or status >= 500:
                 last = f"HTTP {status}: {msg[:120]}"
-                _sleep(_retry_after(r, attempt), self.sleep)
+                if attempt + 1 < self.retries:
+                    _sleep(_retry_after(r, attempt), self.sleep)
                 continue
             raise ScorerRefused(f"decisions: HTTP {status}: {msg[:200]}")
         raise ScorerBusy(f"decisions: no answer after {self.retries} tries ({last})")

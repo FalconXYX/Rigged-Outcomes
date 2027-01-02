@@ -273,12 +273,20 @@ def settled_early(market):
     return closed < end - DAY
 
 
+def pick_order(market):
+    """The order of one event's markets that happened on the same day: one that came true under its own answer
+    (Yes, or a named outcome) before one that happened by settling "No" ("No new person" lost to the person
+    named), then the shortest date, then the most traded."""
+    settled_no = (filters.paid_out(market) or (None, ""))[1].strip().lower() == "no"
+    return settled_no, to_epoch(market.get("endDate")) or 0, -filters.volume(market)
+
+
 def ladder_choice(markets):
     """(kept, folded, how): one closed event's markets (of a day, or of a list's whole window), checked once a close
     day. If any resolved the way that means the event happened (happened), keep on each Toronto close day the
-    shortest-dated of those (in a date ladder that is the real event; later dates resolved on the same news; an
-    event's outcomes that happened on different days are different news; of Kalshi's number steps, "At least 1" and
-    "At least 5", the day's hardest) and fold the rest under them
+    first of those by pick_order (in a date ladder the shortest date is the real event; later dates resolved on the
+    same news; an event's outcomes that happened on different days are different news; of Kalshi's number steps,
+    "At least 1" and "At least 5", the day's hardest comes first) and fold the rest under them
     ("happened"), a market that did not happen with them, whatever its day (the losing actor's market of a James
     Bond event, settled after midnight, under the winner's); otherwise, if any settled more than a day before its
     own end date (settled_early), keep the most traded of those and fold the rest ("early"); otherwise nothing
@@ -290,8 +298,8 @@ def ladder_choice(markets):
         days = defaultdict(list)
         for m in hit:
             days[_close_day(m) or ""].append(m)
-        kept = [min(ms, key=lambda m: (-(m.get("step") or 0) if numbers else 0, to_epoch(m.get("endDate")) or 0,
-                                       -filters.volume(m))) for _, ms in sorted(days.items())]
+        kept = [min(ms, key=lambda m: (-(m.get("step") or 0) if numbers else 0, *pick_order(m)))
+                for _, ms in sorted(days.items())]
         return kept, [m for m in markets if not any(m is k for k in kept)], "happened"
     early = [m for m in markets if settled_early(m)]
     if early:

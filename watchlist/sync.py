@@ -218,8 +218,9 @@ def watched_choice(markets):
     list chooses its pick (watchlist.upsets), or None while it waits:
       - a market that resolved (filters.paid_out) the way that means the story happened (Yes; No on "continues
         through" and "will there be no"): of those that closed first (the earliest Toronto day; the closed list's
-        $5,000 floor first, when one is over it), each event's shortest date (on a date ladder the real event: the later dates
-        resolved on the same news; of an event where one outcome wins, the winner), then the most money traded
+        $5,000 floor first, when one is over it), each event's first by upsets.pick_order (an answer of its own before a
+        "No", then the shortest date: on a date ladder the real event, the later dates resolved on the same news; of
+        an event where one outcome wins, the winner), then the most money traded
         (markets settled by the same news count once). Kalshi's number steps ("At least 1", "At least 5") wait until
         all of their event have settled, and the hardest one that came true stands for them;
       - none did: once every one of them has closed (a date that passed with nothing happening waits while a
@@ -259,8 +260,7 @@ def watched_choice(markets):
         for m in happened:
             if day(m) == first:
                 events.setdefault(event_id(m), []).append(m)
-        return most_traded([min(ms, key=lambda m: (to_epoch(m.get("endDate")) or 0, -filters.volume(m)))
-                            for ms in events.values()])
+        return most_traded([min(ms, key=upsets.pick_order) for ms in events.values()])
     # a Kalshi market closed and not settled has no day yet, and may be the winner its settled siblings lost to
     if not markets or any(not m.get("closed") or (m.get("source") == "kalshi" and day(m) is None) for m in markets):
         return None

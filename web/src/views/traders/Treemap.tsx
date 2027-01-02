@@ -603,6 +603,7 @@ export function Treemap({ data, tree, grouping, card, focus, onFocus, onLeave, p
   }, [settled]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onKeyDown = (e: KeyboardEvent<SVGGElement>, p: Placed) => {
+    if (e.altKey || e.metaKey || e.ctrlKey) return; // the browser's own: Back, its zoom
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       activate(p);

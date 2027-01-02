@@ -136,6 +136,34 @@ def test_error_payload_raises_not_empty():
     assert "boom" in str(e)
 
 
+def test_no_wait_after_the_last_try():
+    class Resp:
+        status_code, ok, text, headers = 503, False, "busy", {}
+
+        def json(self):
+            raise ValueError("not JSON")
+
+    def get(*a, **k):
+        a = answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+    ok = Resp()
+    ok.status_code, ok.ok = 200, True                       # 200 with no JSON: the third way to try again
+    orig, real = api.SESSION.get, api.outcomes.time.sleep
+    slept = []
+    api.SESSION.get, api.outcomes.time.sleep = get, slept.append
+    try:
+        for last in (api.requests.Timeout("slow"), Resp(), ok):
+            answers = [last, last]
+            slept.clear()
+            raises(lambda: api.get_json("https://example.invalid/x", retry=2), api.PolymarketAPIError)
+            assert len(slept) == 1 and not answers, slept
+    finally:
+        api.SESSION.get, api.outcomes.time.sleep = orig, real
+
+
 # ── scrape_insiders ──────────────────────────────────────────────────────────
 
 def test_wallet_for_falls_back_to_user_id():

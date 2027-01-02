@@ -23,6 +23,28 @@ export const kalshiCid = async (ticker: string) => `0x${await sha256hex(`kalshi:
 
 type Row = Record<string, unknown>;
 
+/** A period a market's words name: "before Jan 1, 2027", "by June 30, 2027", "in 2026" (kalshi_api.PERIOD). */
+const MONTH = "january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec";
+const PERIOD = new RegExp(`\\b(on or before|in or before|before|by|in)\\s+(?:(${MONTH})\\.?(?:\\s+(\\d{1,2}))?,?\\s+)?(20\\d\\d)(?![-/]?\\d)`, "gi");
+const ONE_PERIOD = new RegExp(`^(?:${PERIOD.source})$`, "i");
+const MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
+
+/** The end of the latest period `text` names, or null (kalshi_api._deadline, in plain dates). */
+function deadline(text: string): number | null {
+  const ends: number[] = [];
+  for (const [, word, month, day, year] of text.matchAll(PERIOD)) {
+    const w = word.toLowerCase();
+    if (w === "in" ? day : w !== "before" && !day) continue;
+    const mon = month ? MONTHS.indexOf(month.slice(0, 3).toLowerCase()) + 1 : 0;
+    const d = Number(day ?? 1);
+    const at = Date.UTC(Number(year), (mon || 1) - 1, d);
+    if (new Date(at).getUTCDate() !== d) continue; // no such day
+    // "in" ends as the next month or year starts; "by" and "on or before" take the day in
+    ends.push(w === "in" ? Date.UTC(Number(year), mon || 12) : w === "before" ? at : at + 86_400_000);
+  }
+  return ends.length ? Math.max(...ends) : null;
+}
+
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
 /** The object under `key` in Kalshi's answer at `path`, or null when Kalshi has none. */
@@ -59,9 +81,11 @@ async function readKalshi(m: Row, event: Row | null, series: Row | null): Promis
   const slug = ticker.toLowerCase();
   let question = str(m.title) || str(event?.title);
   const name = str(m.yes_sub_title);
+  // "Yes", or the title's own deadline again, tells a reader nothing
+  const repeats = name.toLowerCase() === "yes" || (ONE_PERIOD.test(name) && deadline(name) !== null && deadline(name) === deadline(question));
   // whole words: "2" is not in "2026"
   const said = new RegExp(`(?<![\\p{L}\\p{N}_])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_])`, "iu");
-  if (name && name.toLowerCase() !== "yes" && !said.test(question)) question = `${question}: ${name}`;
+  if (name && !repeats && !said.test(question)) question = `${question}: ${name}`;
   question = question.trim().slice(0, 1000);
   if (!TICKER.test(slug) || !question) return null;
   const eventTicker = str(m.event_ticker);

@@ -74,6 +74,10 @@ def test_ladder_choice():
     assert [m["id"] for m in kept] == ["s1", "s8"] and [m["id"] for m in folded] == ["s4", "s20"] and how == "happened"
     dates = [dict(m, step=3) for m in (a, b)]                     # one number on a date ladder: by date, as before
     assert [m["id"] for m in up.ladder_choice(dates)[0]] == ["b"]
+    # an answer of its own before a "No" that also means it happened, whatever its date or money
+    none, waltz = mk("none", "2026-11-15T00:00:00Z", "No", 848_254), mk("waltz", "2026-11-30T00:00:00Z", "Yes")
+    none["question"] = "Will No new person be the next White House Press Secretary before Jan 20, 2029?"
+    assert [m["id"] for m in up.ladder_choice([none, waltz])[0]] == ["waltz"]
     # a named answer is an answer
     named = dict(mk("n", "2026-11-30T00:00:00Z", "No"), outcomes='["Trump", "Harris"]', outcomePrices='["1", "0"]')
     assert up.happened(named) and up.ladder_choice([named])[2] == "happened"

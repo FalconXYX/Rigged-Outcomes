@@ -70,7 +70,7 @@ Run these from the repository root:
    - `API_URL`: the API's address
    - `TURNSTILE_SITEKEY`: Turnstile's Site key
 2. Go to **Settings → Pages** and set **Source** to **GitHub Actions**.
-3. Put the 7 original markets in the database, from the repository root: `python3 -m backend.site originals`. It builds their pages from the CSVs on the `original-project` branch (on a fresh clone, run `git fetch origin original-project` first). Running it again changes nothing.
+3. Put the 7 original markets in the database, from the repository root: `python3 -m backend.site originals`. It builds their pages from the CSVs on the `original-project` branch (on a fresh clone, run `git fetch origin original-project` first). Running it again changes nothing. Then run `python3 -m watchlist.sync catalog`, so visitors can add markers to them.
 4. Push `main`. The "Deploy dashboard to GitHub Pages" action builds the site.
 
 ## After a code change
@@ -91,6 +91,7 @@ Run `git config core.hooksPath .githooks` once. Git then tests the parts that ch
 - **The daily run:** at 4 AM Toronto time. If a step couldn't finish, a catch-up runs at 10 AM.
 - **How it's going:** `python3 -m backend.status` prints recent runs, failed steps and how much of Vercel's free allowance is used.
 - **The free allowance:** new adds are turned away when Vercel use reaches 65% of the free monthly allowance, and all work stops at 80%. That keeps the account from being paused.
+- **Kalshi:** set `KALSHI = "on"` in `worker/wrangler.toml` and push. `"off"` stops its daily run and refuses its links; markets already added stay.
 
 ## If something breaks
 
@@ -105,6 +106,8 @@ Run `git config core.hooksPath .githooks` once. Git then tests the parts that ch
 | Rebuild every market page with the current code | `python3 -m backend.site migrate` |
 | Check every card matches its market page | `python3 -m backend.site check` |
 | Undo a bad save of a list | `python3 -m watchlist.blobs versions site:closed.json`, then `python3 -m watchlist.blobs restore site:closed.json <version>`. The same works for `site:open.json` and `state` |
+| Undo a bad save of a Kalshi list | The same two commands with `site:kalshi/closed.json`, `site:kalshi/open.json` or `state:kalshi` |
+| Kalshi cards show on the main page after a rollback | Go back to the current code, then `python3 -m backend.site index` |
 | Put the database back to an earlier time (up to 7 days) | `cd worker && npx wrangler d1 time-travel restore rigged-outcomes --timestamp <time>` |
 | A push broke the job | `npx vercel rollback` puts the previous deployment back. After a rollback, new pushes don't go live until you promote a good deployment with `npx vercel promote <url>` |
 | A push broke the API | `cd worker && npx wrangler rollback` puts the previous version back. Then `git revert <commit>` and push, or the next push to `worker/` brings the bad code back |

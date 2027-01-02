@@ -1888,7 +1888,7 @@ def label_of(sid, prev_cards, earlier_days, today):
 # Court", "the Justice Department", "the Turner Prize"): with one card per decider, every court would be one.
 _NOT_A_SURNAME = frozenset("""court courts department ministry agency commission committee council office party
     parliament congress senate house assembly bank reserve government administration jury juries army navy military
-    police service union league foundation institute academy board group fund authority cabinet tribunal studio
+    police leader service union league foundation institute academy board group fund authority cabinet tribunal studio
     studios network prize awards award corporation company""".split())
 
 
@@ -1918,15 +1918,24 @@ _ROLE_WORDS = frozenset("""and the of board boards management government governm
     juries judges prize prosecutors investigators studio studios producers regulators""".split())
 
 
+# ... and the words of an office or a force, which two countries' deciders share ("Israel's military", "Russia's
+# military"). Not _ROLE_WORDS: "the President" is a named decider.
+_OFFICE_WORDS = frozenset("military army forces police president prime minister chief executive chair leader".split())
+
+
 def decider_keys(name):
     """Who decides, as the caps count them: the names in decider_key(name)
-    without role words, so "Tesla and SpaceX management" and "Tesla" share
-    "tesla", "Nvidia's board" is "nvidia" and "the Supreme Court" is
-    "supreme"; a decider with no name left ("the authorities") counts as
-    itself."""
+    without role and office words, so "Tesla and SpaceX management" and
+    "Tesla" share "tesla", "Nvidia's board" is "nvidia", "the Supreme Court"
+    is "supreme" and "the US military" is "us"; a decider with no name left
+    ("the authorities") counts as itself."""
     key = decider_key(name)
-    words = {w for w in re.findall(r"[a-z0-9][a-z0-9.&-]*", re.sub(r"['’]s\b", "", key)) if w not in _ROLE_WORDS}
-    return frozenset(words) if words else frozenset([key])
+    words = set(re.findall(r"[a-z0-9][a-z0-9.&-]*", re.sub(r"['’]s\b", "", key))) - _ROLE_WORDS - _OFFICE_WORDS
+    if words - {"supreme", "us"}:
+        words.discard("supreme")                          # another country's court or leader: its own name counts
+    if not words and re.match(r"(the\s+)?u\.?s\.?\s", str(name), re.I):
+        words = {"us"}                                    # decider_key drops a leading "US"
+    return frozenset(words or [key])
 
 
 def named_decider(name):
@@ -2761,9 +2770,15 @@ class Run:
 
     def read_as_out(self):
         """The stories read as out, less one whose markets all entered the pool after that reading (a new market
-        under an old name)."""
+        under an old name), and one whose markets all ask about a year after that reading's ("in 2027" is not
+        answered by what happened in 2026; "by" and "before" a date are)."""
+        def next_year(k, at):
+            qs = [m["question"] for e in (self.stories.get(k) or {}).get("events") or [] for m in e["markets"]]
+            years = [re.search(r"\bin (20\d\d)\b", q) for q in qs]
+            return bool(qs) and all(y and y[1] > local_day(at)[:4] for y in years)
+
         return {k for k, at in store.open_answered(self.conn).items()
-                if (self.stories.get(k) or {}).get("entered_ts", 0) <= at}
+                if (self.stories.get(k) or {}).get("entered_ts", 0) <= at and not next_year(k, at)}
 
     def news_units(self):
         """Every search the day could make, before its cap: ([{"queries", "stories"}], the latest list's card

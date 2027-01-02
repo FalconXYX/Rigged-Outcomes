@@ -172,7 +172,8 @@ def get_json(url, params=None, timeout=30, retry=RETRY):
             resp = SESSION.get(url, params=params, timeout=outcomes.clamp(timeout))
         except requests.RequestException as e:
             last = e
-            outcomes.sleep(min(MAX_BACKOFF, 1.0 + attempt))
+            if attempt + 1 < retry:                       # nothing to wait for after the last try
+                outcomes.sleep(min(MAX_BACKOFF, 1.0 + attempt))
             continue
         status = resp.status_code
         try:
@@ -188,7 +189,8 @@ def get_json(url, params=None, timeout=30, retry=RETRY):
         if status == 429 or status >= 500 or (retryable and not resp.ok):
             last = PolymarketAPIError(f"HTTP {status} from {url}: {err or resp.text[:200]}",
                                       status=status, payload=payload, url=url)
-            outcomes.sleep(_backoff(resp, attempt))
+            if attempt + 1 < retry:
+                outcomes.sleep(_backoff(resp, attempt))
             continue
         if not resp.ok:
             raise PolymarketAPIError(f"HTTP {status} from {url}: {err or resp.text[:200]}",
@@ -198,7 +200,8 @@ def get_json(url, params=None, timeout=30, retry=RETRY):
                                      status=status, payload=payload, url=url)
         if payload is None:
             last = PolymarketAPIError(f"{url} answered with non-JSON: {resp.text[:200]}", status=status, url=url)
-            outcomes.sleep(min(MAX_BACKOFF, 1.0 + attempt))
+            if attempt + 1 < retry:
+                outcomes.sleep(min(MAX_BACKOFF, 1.0 + attempt))
             continue
         return payload
     raise PolymarketAPIError(f"gave up on {url} after {retry} attempts: {last}",

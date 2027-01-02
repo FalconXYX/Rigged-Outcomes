@@ -107,8 +107,10 @@ def test_the_caps_of_a_page():
     out = new["entry"]["output"]
     csvs = new["data"][f"{out}_clean.csv"], new["data"][f"{out}_insiders.csv"]
     assert A.build(new["entry"], *csvs)[1] == new["market"]
-    raises(lambda: A.build(new["entry"], *csvs, max_page_bytes=1_000), "its page is 0 MB, over the 0 MB")
-    raises(lambda: A.build(new["entry"], *csvs, max_data_bytes=10), "its data files are 0 MB, over the 0 MB")
+    # each note starts as worker/src/public.ts refuses another try: /^too (many|large) /
+    for cap, what in (({"max_page_bytes": 1_000}, "its page is 0 MB, over the 0 MB"),
+                      ({"max_data_bytes": 10}, "its data files are 0 MB, over the 0 MB")):
+        raises(lambda: A.build(new["entry"], *csvs, **cap), f"too large to add automatically: {what}")
     assert (A.MAX_PAGE_BYTES, A.MAX_DATA_BYTES) == (10_000_000, 40_000_000)
     raises(lambda: A.clean_text(A.Fills(MARKET)), "no trades")
     # a page the site could not read (NaN) fails here, not on the site

@@ -253,15 +253,13 @@ export function notePasted(m: { condition_id: string; slug: string; story: strin
  * browser kept for it (it still reads "Adding") once the API answers.
  */
 const readRequest = (k: string) => (r: unknown): RequestState | null => {
-  const v = r as { listed?: boolean; request?: PublicRequest | null } | null;
+  const v = r as { request?: PublicRequest | null } | null;
   if (!v) return null;
   // a market on its way keeps its state even once its card has left the closed list
   if (v.request) {
     setRequestedHere(k, onItsWay(v.request));
     return { request: v.request };
   }
-  // a pasted market is on no closed list: its slug lets the API look it up
-  if (v.listed !== true && !pastedSlugs.has(k)) return null;
   if (!requestedHere(k)) return { request: null };
   queueMicrotask(() => void sendRequest(k, null, null));
   return { request: ADDED_HERE };
@@ -431,8 +429,8 @@ const watchPath = (k: string) => `/api/watch?story=${encodeURIComponent(k)}`;
  * browser kept for it (shown as made) once the API answers.
  */
 const readWatch = (k: string) => (r: unknown): WatchState | null => {
-  const w = r as { listed?: boolean; watching?: boolean } | null;
-  if (!w || w.listed !== true || typeof w.watching !== "boolean") return null;
+  const w = r as { watching?: boolean } | null;
+  if (!w || typeof w.watching !== "boolean") return null;
   const mine = watchToSend(k);
   if (mine === null || mine === w.watching) {
     setWatchToSend(k, null);

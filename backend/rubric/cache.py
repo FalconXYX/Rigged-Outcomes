@@ -43,14 +43,6 @@ class AnswerCache:
         self.dirty = False
         self._lock = threading.Lock()
 
-    def get(self, item, qid, qhash, ihash):
-        return self.doc["answers"].get(key(item, qid, qhash, ihash))
-
-    def put(self, item, qid, qhash, ihash, answer):
-        with self._lock:
-            self.doc["answers"][key(item, qid, qhash, ihash)] = answer
-            self.dirty = True
-
     def update(self, answers):
         """Merge {key: answer} (a step's checkpointed answers)."""
         if answers:

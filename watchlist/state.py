@@ -109,7 +109,7 @@ CHECKS_DAYS = 45                  # closed checks kept this long (a market close
 RUN_NOTES_DAYS = 16               # open-list days older than this lose their bulky notes
 BULKY_INFO = ("searched", "held_back_stories",              # the open list reads "searched" 14 days back
               "awaiting", "seen_step_headlines")             # older days' notes
-# a reading that found a story answered is kept: it keeps the story off the open list for good (store.open_answered;
+# a reading that found a story answered is kept: it keeps the story off the open list (store.open_answered;
 # a step reading's "answered" is a list of headlines, which keeps nothing)
 NOT_ANSWERED = "COALESCE(json_extract(data, '$.answered'), 0) != 1"
 PATIENT_WAITS = (2, 8, 30, 60, 120, 300, 300)  # seconds before each retry of a call here (sync.Client): ~14 min

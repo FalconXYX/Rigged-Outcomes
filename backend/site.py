@@ -8,7 +8,8 @@ markets (markets.json's) and the ones added with "Add to main page", stored the 
   market:<name>                      its data record: {"entry", "index", "data"} (the clean and insiders CSVs)
   rubric:<name>                      its whales' insider scores (backend/rubric/store.py); every page built here
                                      carries them
-  site:index.json                    the markets' index: {"markets": [index entry + "v"], "updated_at"}
+  site:index.json                    the markets' index: {"markets": [index entry + "added_at", "v"], "updated_at"}
+  site:kalshi/index.json             the same for Kalshi's markets (an entry whose "source" is "kalshi")
 
 put_market saves the page, then the record, then the index entry carrying "v", the page's version (the site
 asks for /api/data/markets/<name>.json?v=<v>, cached for good). Before it saves anything it checks the card
@@ -50,7 +51,8 @@ from backend import outcomes
 from backend.contract import toronto_iso
 
 INDEX = "site:index.json"
-LISTS = ("closed", "open")
+KALSHI_INDEX = "site:kalshi/index.json"
+LISTS = ("closed", "open", "kalshi/closed", "kalshi/open")
 INDEX_TRIES = 6
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORIGINALS_REF = "original-project"      # the branch holding the original class project and its data/*.csv
@@ -93,6 +95,11 @@ def record_blob(name):
     return f"market:{name}"
 
 
+def index_blob(entry):
+    """The index a market's card belongs in, by its entry's "source"."""
+    return KALSHI_INDEX if (entry or {}).get("source") == "kalshi" else INDEX
+
+
 def _moved(e):
     return getattr(e, "status", None) == 409 and getattr(e, "code", None) == "moved"
 
@@ -115,29 +122,29 @@ def put_list(c, name, data, meta=None):
     return blobs.put(c, f"site:{name}.json", bytes(data), dict(meta or {}, by=(meta or {}).get("by", "vercel")))
 
 
-def read_index(c):
-    """(head, [entries]) of site:index.json; (None, []) before the first add."""
+def read_index(c, blob=INDEX):
+    """(head, [entries]) of an index; (None, []) before the first add."""
     from watchlist import blobs
-    h, doc = blobs.get_json(c, INDEX)
+    h, doc = blobs.get_json(c, blob)
     entries = list((doc or {}).get("markets") or []) if isinstance(doc, dict) else []
     return h, [e for e in entries if isinstance(e, dict) and e.get("name")]
 
 
-def update_index(c, change, now=None, by="vercel"):
-    """Apply change(entries) -> entries to site:index.json with compare-and-swap, again on a fresh copy each time
+def update_index(c, change, now=None, by="vercel", blob=INDEX):
+    """Apply change(entries) -> entries to an index with compare-and-swap, again on a fresh copy each time
     another save came first. Returns the new entries."""
     from watchlist import blobs
     for _ in range(INDEX_TRIES):
-        h, entries = read_index(c)
+        h, entries = read_index(c, blob)
         new = change([dict(e) for e in entries])
         doc = {"markets": new, "updated_at": toronto_iso(_now(now))}
         try:
-            blobs.put_json(c, INDEX, doc, {"by": by, "markets": len(new)}, expect=h["version"] if h else None)
+            blobs.put_json(c, blob, doc, {"by": by, "markets": len(new)}, expect=h["version"] if h else None)
             return new
         except Exception as e:
             if not _moved(e):
                 raise
-    raise RuntimeError(f"{INDEX} kept moving: {INDEX_TRIES} saves in a row came after another one")
+    raise RuntimeError(f"{blob} kept moving: {INDEX_TRIES} saves in a row came after another one")
 
 
 def _upsert(entry):
@@ -193,7 +200,7 @@ def put_market(c, entry, index, page, data, condition_id, now=None, by="vercel",
         if again is None or (again.get("meta") or {}).get("condition_id") != cid:
             raise NameTaken(name)
         blobs.put_json(c, record_blob(name), record, meta, expect=again["version"])
-    update_index(c, _upsert(dict(index, v=v)), now, by)
+    update_index(c, _upsert(dict(index, added_at=added_at, v=v)), now, by, index_blob(entry))
     return {"name": name, "v": v}
 
 
@@ -229,7 +236,7 @@ def _served(c, entry, index, page, data, cid, added_at, served):
     return (meta.get("entry") == entry and meta.get("condition_id") == cid and meta.get("added_at") == added_at
             and meta.get("v") == ph["version"] and meta.get("fingerprint") == fingerprint()
             and rh["sha256"] == _record_sha({"entry": entry, "index": index, "data": data})
-            and served == json.loads(json.dumps(dict(index, v=ph["version"]), allow_nan=False)))
+            and served == json.loads(json.dumps(dict(index, added_at=added_at, v=ph["version"]), allow_nan=False)))
 
 
 def put_originals(c, read=None, now=None, by="local"):
@@ -284,12 +291,13 @@ def remove_market(c, name, now=None, by="local"):
     it was not there. The record goes first: repair builds again any record with no card, so a stop part way
     must not leave the record behind its card."""
     from watchlist import blobs
-    there = any(e.get("name") == name for e in read_index(c)[1])
+    holding = [b for b in (INDEX, KALSHI_INDEX) if any(e.get("name") == name for e in read_index(c, b)[1])]
     record_gone = blobs.delete(c, record_blob(name))
-    update_index(c, lambda entries: [e for e in entries if e.get("name") != name], now, by)
+    for b in holding:
+        update_index(c, lambda entries: [e for e in entries if e.get("name") != name], now, by, b)
     from backend.rubric import store
     gone = [record_gone, blobs.delete(c, page_blob(name)), store.delete(c, name)]
-    return there or any(gone)
+    return bool(holding) or any(gone)
 
 
 def _scores(c, name):
@@ -313,18 +321,23 @@ def _records(c):
 
 
 def rebuild_index(c, now=None, by="local"):
-    """site:index.json again from the market:* records and their pages' versions. Returns its entries."""
+    """Each index again from its market:* records and their pages' versions (Kalshi's only when it has records or
+    is there already). Returns site:index.json's entries."""
     from watchlist import blobs
-    entries = []
+    found = {INDEX: []}
+    if read_index(c, KALSHI_INDEX)[0]:
+        found[KALSHI_INDEX] = []
     for h, doc in _records(c):
         name = h["name"].split(":", 1)[1]
+        entries = found.setdefault(index_blob(doc.get("entry") or (h.get("meta") or {}).get("entry")), [])
         page = blobs.head(c, page_blob(name))
         if page is None or not isinstance(doc.get("index"), dict):
             print(f"  ! {h['name']}: no page saved for it; left out of the index (python3 -m backend.site migrate)",
                   flush=True)
             continue
-        entries.append(dict(doc["index"], v=page["version"]))
-    return update_index(c, lambda _: entries, now, by)
+        entries.append(dict(doc["index"], added_at=_oldest(h)[0], v=page["version"]))
+    saved = {b: update_index(c, lambda _: new, now, by, b) for b, new in found.items()}
+    return saved[INDEX]
 
 
 def _build_again(c, h, doc, now=None, by="local"):
@@ -373,7 +386,7 @@ def _build_again(c, h, doc, now=None, by="local"):
 
 
 def migrate(c, now=None, by="local"):
-    """Serve every market again from its market:* record, oldest added first, each with _build_again. Then the
+    """Serve every market again from its market:* record, oldest added first, each with _build_again. Then each
     index in the records' order. Returns the names served. A market that can't be built or saved keeps the card
     and page it had; once the others are done, RuntimeError names each one. A refused token or an API outage stops
     the run there (sync.ApiError). Safe to run again: run it until it names none."""
@@ -397,9 +410,10 @@ def migrate(c, now=None, by="local"):
 
     def in_order(entries):
         return sorted(entries, key=lambda e: rank.get(e.get("name"), len(rank)))      # an entry with no record last
-    entries = read_index(c)[1]
-    if in_order(entries) != entries:
-        update_index(c, in_order, now, by)
+    for b in (INDEX, KALSHI_INDEX):
+        entries = read_index(c, b)[1]
+        if in_order(entries) != entries:
+            update_index(c, in_order, now, by, b)
     if failed:
         raise RuntimeError(f"{len(failed)} of {len(order)} market(s) not served again ({', '.join(sorted(failed))}): "
                            f"each keeps the card and page it had; the other {len(done)} are served")
@@ -416,13 +430,14 @@ def to_repair(c, left=None):
     from pipeline import export
     from watchlist import blobs
     code = fingerprint()
-    cards = {e["name"]: e for e in read_index(c)[1]}
+    cards = {b: {e["name"]: e for e in read_index(c, b)[1]} for b in (INDEX, KALSHI_INDEX)}
     pages = {h["name"]: h for h in blobs.heads(c, "site:markets/")}
     heads = sorted(blobs.heads(c, "market:"), key=_oldest)
     wrong, old, unread = [], [], []
     for h in heads:
         name = h["name"].split(":", 1)[1]
-        meta, card, ph = h.get("meta") or {}, cards.get(name), pages.get(page_blob(name))
+        meta, ph = h.get("meta") or {}, pages.get(page_blob(name))
+        card = cards[index_blob(meta.get("entry"))].get(name)
         why = None
         if card is None or ph is None:
             why = "no card on the main page" if card is None else "no page"
@@ -525,7 +540,8 @@ def _public(api, path):
 
 
 def check(api=PUBLIC_API, folder=None, get=_public, out=print):
-    """Every market card on the main page against its market page, as a visitor gets them: index.json, then each
+    """Every market card on the main page against its market page, as a visitor gets them: index.json and
+    kalshi/index.json (a missing one: no Kalshi markets), then each
     markets/<name>.json?v=<the v its entry names> from the site's public data (get(api, path) -> (file, version
     served); GET only, no token), or, with folder, copies downloaded before (folder/index.json and
     folder/markets/<name>.json or folder/<name>.json). One line per market: OK, or each thing its card says that
@@ -537,8 +553,16 @@ def check(api=PUBLIC_API, folder=None, get=_public, out=print):
         with open(os.path.join(folder, *parts), encoding="utf-8") as f:
             return json.load(f)
 
-    index = get(api, "index.json")[0] if folder is None else local("index.json")
-    markets = index.get("markets") or []
+    def listed(path):
+        index = get(api, path)[0] if folder is None else local(*path.split("/"))
+        return index.get("markets") or []
+
+    markets = listed("index.json")
+    try:
+        markets = markets + listed("kalshi/index.json")
+    except OSError as e:                                    # requests' errors are OSErrors too
+        if not (isinstance(e, FileNotFoundError) or getattr(getattr(e, "response", None), "status_code", None) == 404):
+            raise
     bad = 0
     for e in markets:
         name, served = e["name"], None
@@ -584,7 +608,7 @@ def main(argv=None):
         return 2
     try:
         if args.cmd == "ls":
-            for e in read_index(c)[1]:
+            for e in read_index(c)[1] + read_index(c, KALSHI_INDEX)[1]:
                 print(f"{e['name']:<34} {str(e.get('v'))[:8]}  {e.get('title')}")
         elif args.cmd == "originals":
             got = put_originals(c, lambda path: git_text(args.ref, path))

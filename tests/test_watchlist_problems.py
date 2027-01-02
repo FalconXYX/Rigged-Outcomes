@@ -259,6 +259,13 @@ def test_a_walk_polymarket_keeps_refusing_leaves_the_list_as_it_was():
         assert open(out).read() == '{"days": ["last good"]}' and not store.open_days(conn)
 
 
+def test_the_site_that_did_not_answer_is_named():
+    for url, who in (("https://external-api-read.kalshi.com/trade-api/v2/markets", "Kalshi"),
+                     ("https://gamma-api.polymarket.com/markets", "Polymarket"), (None, "Polymarket")):
+        e = polymarket_api.PolymarketAPIError("gave up", url=url)
+        assert P.describe(e) == f"{who} did not answer (gave up)"
+
+
 # ── the site's API down ──────────────────────────────────────────────────────
 
 def test_the_api_down_or_a_locked_token():

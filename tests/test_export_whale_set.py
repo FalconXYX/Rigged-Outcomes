@@ -206,6 +206,24 @@ def test_a_whale_with_no_score_is_refused():
         raise AssertionError("a page with a whale its traders tab never scored was built")
 
 
+def test_a_kalshi_card_carries_its_large_purchases():
+    entry = dict(ENTRY, source="kalshi", url="https://kalshi.com/markets/kxfixture")
+    clean = fixture_clean()
+    header = A.insiders_text(A.score(ENTRY, clean, totals_for)).splitlines()[0] + "\n"
+    index, page, _ = A.build(entry, clean.to_csv(index=False), header)
+    assert_card_is_the_page(index, page, "kalshi")
+    assert (index["source"], index["url"]) == (page["source"], page["url"]) == (entry["source"], entry["url"])
+    whales = page["timeline"]["whales"]
+    top = max(whales, key=lambda w: w["dollar"])
+    assert index["topPurchase"] == {"dollars": 7000, "odds": top["odds"], "profit": top["profit"]}
+    assert index["largePurchases"] == sum(w["dollar"] for w in whales) == 30000
+    other = dict(index, topPurchase=dict(index["topPurchase"], profit=1))
+    assert [p.split(":")[0] for p in export.card_problems(other, page)] == ["topPurchase"]
+    none, _, _ = A.build(entry, clean[clean["dollar_amount"] < 1000].to_csv(index=False), header)
+    assert none["topPurchase"] is None and none["largePurchases"] == 0
+    assert not {"source", "url", "topPurchase", "largePurchases"} & set(build(clean, A.score(ENTRY, clean, totals_for))[0])
+
+
 def git_text(ref, path):
     got = subprocess.run(["git", "-C", ROOT, "show", f"{ref}:{path}"], capture_output=True)
     return got.stdout.decode("utf-8") if got.returncode == 0 else None

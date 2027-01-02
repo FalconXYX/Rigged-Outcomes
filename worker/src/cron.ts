@@ -1,18 +1,19 @@
 // The one Cron Trigger (* * * * *, docs/BACKEND.md). Cloudflare runs it in UTC; each tick
 // converts the Worker's clock to Toronto time and does what is due, so a late or missed tick is picked up by the
 // next one: the daily run from 04:00 (and a 'missed' row for a day no tick made one), a catch-up from 10:00 to
-// 12:00 when the daily run left work, the budget every 10 minutes, the prune once a day from 03:30, and on every
+// 12:00 when the daily run left work, with KALSHI on the same two for Kalshi once Polymarket's run has ended, the budget every 10 minutes, the prune once a day from 03:30, and on every
 // tick the watchdog (expired leases, run deadlines, finished runs, stuck adds) and the wake-ups. A tick stays a
 // few D1 batches and at most wakes_per_tick fetches, inside the free plan's 10 ms of CPU.
 
 import { CONTRACT, hhmm, toronto, torontoAt } from "./contract";
 import { pruneParts } from "./blobs";
 import { type Budget, capsOf, computeBudget, readBudget } from "./ledger";
-import { type Ctx, DAY, type Env, clockOf, daysBefore, int, json, now, readBody } from "./lib";
+import { type Ctx, DAY, type Env, clockOf, daysBefore, int, json, kalshiOn, now, readBody } from "./lib";
 import { finishRuns, makeRun, runId } from "./queue";
 import { pickLanes, sendWakes } from "./wake";
 
 const S = CONTRACT.schedule;
+const K = CONTRACT.kalshi;
 const R = CONTRACT.retry;
 const B = CONTRACT.budget;
 const P = CONTRACT.prune;
@@ -59,9 +60,11 @@ export async function tick(env: Env, waitUntil: (p: Promise<unknown>) => void): 
   const at = await clockOf(env);
   const { day, minutes } = toronto(at);
   const yesterday = daysBefore(day, 1);
+  const kalshiDay = `${K.slot}${day}`;
+  const todayIds = [day, kalshiDay].flatMap((slot) => [runId("daily", slot), runId("catchup", slot)]);
   const [settingsRows, todays, stuckRows] = await env.DB.batch([
     env.DB.prepare("SELECT key, value FROM settings WHERE key IN ('budget', 'pruned_day')"),
-    env.DB.prepare("SELECT id, kind, state, meta FROM runs WHERE id IN (?1, ?2)").bind(runId("daily", day), runId("catchup", day)),
+    env.DB.prepare("SELECT id, state, meta FROM runs WHERE id IN (?1, ?2, ?3, ?4)").bind(...todayIds),
     env.DB.prepare(
       `SELECT q.condition_id, q.decided_at, q.requested_at, q.run_id, r.state AS run_state
        FROM requests q LEFT JOIN runs r ON r.id = q.run_id
@@ -73,7 +76,8 @@ export async function tick(env: Env, waitUntil: (p: Promise<unknown>) => void): 
   if (at - budget.computed_at >= S.budget_every_min * 60) budget = await computeBudget(env, at);
   const level = budget.level;
   const blockedNow = (B.blocked_kinds[level] as readonly string[]).filter((k) => k !== "*" && !k.startsWith("add."));
-  const runs = Object.fromEntries((todays.results as { id: string; kind: string; state: string; meta: string }[]).map((r) => [r.kind, r]));
+  const runs = Object.fromEntries((todays.results as { id: string; state: string; meta: string }[]).map((r) => [r.id, r]));
+  const ended = (id: string) => ["done", "partial", "failed"].includes(runs[id]?.state ?? "");
 
   const statements: D1PreparedStatement[] = [];
   const made: [number, string][] = []; // [statement index, run id] of each run this tick may make
@@ -95,27 +99,32 @@ export async function tick(env: Env, waitUntil: (p: Promise<unknown>) => void): 
   );
 
   // the daily run, from 04:00 Toronto
-  if (minutes >= hhmm(S.daily_at) && !runs.daily) {
+  if (minutes >= hhmm(S.daily_at) && !runs[runId("daily", day)]) {
     const id = runId("daily", day);
     const deadline = Math.max(torontoAt(day, S.daily_deadline), at + S.daily_min_run_s);
     make(makeRun(env, { kind: "daily", slot: day, at, deadline, state: level === "stop" ? "skipped" : "queued" }), id);
     statements.push(...supersede(env, id, at));
   }
 
-  // the catch-up, from 10:00 to 12:00, once, when the day's run finished with stories left and the budget allows it
-  const daily = runs.daily;
-  const left = Number((JSON.parse(daily?.meta || "{}") as { left?: unknown }).left) || 0;
-  if (
-    minutes >= hhmm(S.catchup_from) &&
-    minutes < hhmm(S.catchup_until) &&
-    daily &&
-    ["done", "partial", "failed"].includes(daily.state) &&
-    left > 0 &&
-    capsOf(level).catchup &&
-    !runs.catchup
-  ) {
-    const input = { catch_up: true, from_run: daily.id };
-    make(makeRun(env, { kind: "catchup", slot: day, at, deadline: at + S.catchup_run_s, input }), runId("catchup", day));
+  // the catch-up, from 10:00 to 12:00, once, when that day's run finished with stories left and the budget allows it
+  const catchUp = (slot: string, priority?: number) => {
+    const from = runId("daily", slot);
+    const id = runId("catchup", slot);
+    const left = Number((JSON.parse(runs[from]?.meta || "{}") as { left?: unknown }).left) || 0;
+    if (minutes >= hhmm(S.catchup_from) && minutes < hhmm(S.catchup_until) && ended(from) && left > 0 && capsOf(level).catchup && !runs[id]) {
+      const input = { catch_up: true, from_run: from };
+      make(makeRun(env, { kind: "catchup", slot, at, deadline: at + S.catchup_run_s, input, priority }), id);
+    }
+  };
+  catchUp(day);
+
+  // Kalshi's own two, after Polymarket's run of the day and behind it in the queue; they never supersede a run
+  if (kalshiOn(env)) {
+    const id = runId("daily", kalshiDay);
+    if (level === "ok" && minutes >= hhmm(S.daily_at) && minutes < hhmm(K.until) && ended(runId("daily", day)) && !runs[id]) {
+      make(makeRun(env, { kind: "daily", slot: kalshiDay, at, deadline: torontoAt(day, S.daily_deadline), priority: K.priority }), id);
+    }
+    catchUp(kalshiDay, K.priority);
   }
 
   // the watchdog: a lease past its time is an error ("the step stopped"), retried with back-off or failed. The

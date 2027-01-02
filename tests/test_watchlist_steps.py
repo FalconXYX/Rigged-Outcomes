@@ -30,6 +30,8 @@ from fake_api import FakeApi  # noqa: E402
 from backend import contract as C  # noqa: E402
 from backend import outcomes  # noqa: E402
 from backend.outcomes import Later  # noqa: E402
+from pipeline import kalshi_api  # noqa: E402
+from pipeline.polymarket_api import PolymarketAPIError  # noqa: E402
 from watchlist import ai, blobs, judge, kinds as K, news, opennow as O, state, steps, store, sync, upsets  # noqa: E402
 import test_watchlist_opennow as TO  # noqa: E402
 from watchlist.common import day_shift, days_from, local_bounds, local_day, to_epoch  # noqa: E402
@@ -1023,14 +1025,15 @@ def _readings(w, run, kind):
 
 def _octx(api, w, kind, run, now=None, **kw):
     """A claim of a daily run's job: its clock (the run's start by default) and the run's 23:00 deadline."""
-    day = run.split(":", 1)[1]
+    day = C.run_day(run)
     return Ctx(api, w, kind, run=run, now=now or C.toronto_at(day, "04:00"),
                deadline=kw.pop("deadline", C.toronto_at(day, C.CONTRACT["schedule"]["daily_deadline"])), **kw)
 
 
-def _open_day(api, w, client, kinds=("open.walk", "open.name", "open.news"), now=TO.NOW, search=TO.fake_search):
+def _open_day(api, w, client, kinds=("open.walk", "open.name", "open.news"), now=TO.NOW, search=TO.fake_search,
+              slot=""):
     """A daily run's open steps (kinds) with the fakes, every one done; returns the run's id."""
-    run = "daily:" + local_day(now)
+    run = f"daily:{slot}{local_day(now)}"
     w.results.setdefault(run, {})["daily:work"] = {"now": now, "work": {}}
     with _gated(client, search=search):
         for kind in kinds:
@@ -1094,7 +1097,7 @@ def test_the_watchlist_look_comes_back_when_polymarket_is_down():
     api, w = _fresh()
     looked = []
 
-    def down(conn, story):
+    def down(conn, story, site):
         looked.append(story)
         raise polymarket_api.PolymarketAPIError("gave up after 4 attempts", status=503)
     run = "daily:2026-11-19"
@@ -1104,6 +1107,24 @@ def test_the_watchlist_look_comes_back_when_polymarket_is_down():
         assert looked == ["a"]
         assert steps.watch_check(Ctx(api, w, "watch.check", laters=3)) is None       # then on without them
     assert looked == ["a", "a", "b", "c"] and w.results[run]["watch:done"] == {"finished": []}
+
+
+def test_each_runs_watchlist_look_asks_its_own_site():
+    from pipeline import polymarket_api
+    work = {"watched": [{"story": "link:some-slug"}, {"story": "link:kalshi:kxfoo-27jan01-t3.5"}]}
+    for run, ours, slug in (("daily:2026-11-19", "polymarket", "some-slug"), (KRUN, "kalshi", "kxfoo-27jan01-t3.5")):
+        api, w = _fresh()
+        asked = []
+        w.results[run] = {"daily:work": {"now": NOW, "work": work}}
+
+        def down(site):
+            def fetch_market(s):
+                asked.append((site, s))
+                raise PolymarketAPIError("HTTP 503", status=503)
+            return fetch_market
+        with Patch((polymarket_api, "fetch_market", down("polymarket")), (kalshi_api, "fetch_market", down("kalshi"))):
+            e = raises(lambda: steps.watch_check(Ctx(api, w, "watch.check", run=run)), Later)
+        assert e.reason == "polymarket_down" and asked == [(ours, slug)]
 
 
 def test_the_readings_found_add_up_over_a_jobs_claims():
@@ -1834,6 +1855,81 @@ def test_a_busy_gemma_publishes_in_the_morning_and_the_catch_up_reads_the_steps(
     assert after == doc, "the morning's list changed"
 
 
+def _kalshi_events():
+    """TO.EVENTS as kalshi_api.open_events gives them: each event and market with its site and kalshi.com link."""
+    out = []
+    for e in TO.EVENTS:
+        ours = {"source": "kalshi", "url": f"https://kalshi.com/markets/kx/w/{e['slug']}"}
+        out.append(dict(e, **ours, markets=[dict(m, **ours) for m in e["markets"]]))
+    return out
+
+
+def test_a_kalshi_day_of_open_now_goes_from_walk_to_publish():
+    from watchlist import net
+    api, w = _fresh()
+    kinds = ("open.walk", "open.name", "open.news", "open.read", "open.out", "open.publish")
+    _open_day(api, w, TO.FakeClient(), kinds)                             # Polymarket's list of the day
+    poly = blobs.head(api, "state")["version"], blobs.head(api, "site:open.json")["version"]
+    _, theirs = blobs.get_json(api, "site:open.json")
+    theirs = {c["id"] for c in theirs["days"][0]["cards"]}
+
+    def not_polymarket(min_volume=0):
+        raise AssertionError("a Kalshi run walked Polymarket")
+    reader = Patch((kalshi_api, "open_events", lambda min_volume=0: _kalshi_events()))
+    with reader, Patch((net, "walk_open_events", not_polymarket)):
+        client, slot = TO.FakeClient(), C.CONTRACT["kalshi"]["slot"]
+        run = _open_day(api, w, client, kinds, slot=slot)
+
+    def published():
+        return blobs.get_json(api, "site:kalshi/open.json")[1]
+    doc = published()
+    cards = doc["days"][0]["cards"]
+    assert cards and doc["rules"]["per_day"] == C.CONTRACT["kalshi"]["open_per_day"], doc["rules"]
+    for c in cards:
+        assert c["id"].startswith("kalshi:") and c["source"] == "kalshi" and c["rank"], c
+        assert c["polymarket"]["url"].startswith("https://kalshi.com/markets/"), c["polymarket"]
+        assert c["same_story"] == c["id"].removeprefix("kalshi:") and c["same_story"] in theirs, c
+    assert (blobs.head(api, "state")["version"], blobs.head(api, "site:open.json")["version"]) == poly
+    assert _names(api, "site:") == {"site:open.json", "site:kalshi/open.json"}
+    conn = steps.State(_octx(api, w, "daily.end", run)).load().conn
+    stored = [c["id"] for c in O.latest_day(conn)["cards"]]
+    assert stored == [c["id"].removeprefix("kalshi:") for c in cards] and not any("kalshi:" in i for i in stored)
+
+    api.other.clear()
+    steps.daily_end(_octx(api, w, "daily.end", run))
+    rows = [b for m, p, b in api.other if p == "/api/job/catalog"][0]["open"]
+    assert {r["story"] for r in rows} == theirs | {c["id"] for c in cards}, rows
+
+    def again(run=run, **kw):
+        with _gated(client):
+            assert steps.open_publish(_octx(api, w, "open.publish", run, now=TO.NOW, **kw)) is None
+        return published()["days"][0]["cards"]
+    # another id on Polymarket's side: matched by its names and kind, else not at all
+    twin = {"id": "their-turner", "question": "Will Sam Artist be named at the Turner Prize?", "kind": "jury_prize"}
+    blobs.put_json(api, "site:open.json", {"days": [{"cards": [twin]}]}, {})
+    got = {c["id"]: c.get("same_story") for c in again()}
+    assert sorted(x for x in got.values() if x) == ["their-turner"], got
+    blobs.put(api, "site:open.json", b"not json", {})
+    assert not any("same_story" in c for c in again())
+    # the catch-up reads the day's Kalshi run: its pool, searches and readings
+    catchup = f"catchup:{slot}{local_day(TO.NOW)}"
+    assert [c["id"] for c in again(catchup, run_kind="catchup", inp={"catch_up": True, "from_run": run})] \
+        == [c["id"] for c in cards]
+
+
+def test_kalshi_not_answering_publishes_no_open_list():
+    api, w = _fresh()
+    run = f"daily:{C.CONTRACT['kalshi']['slot']}{local_day(TO.NOW)}"
+    w.results[run] = {"daily:work": {"now": TO.NOW, "work": {}}}
+
+    def down(min_volume=0):
+        raise PolymarketAPIError("gave up on /events", status=503)
+    for reader in (down, lambda min_volume=0: []):
+        with Patch((kalshi_api, "open_events", reader)):
+            e = raises(lambda: steps.open_walk(_octx(api, w, "open.walk", run, now=TO.NOW)), Later)
+        assert e.reason == "polymarket_down" and not _names(api, "site:"), e
+
+
 def test_closed_publish_sends_its_picks_to_the_catalog():
     # the closed list's picks go to the catalog when it publishes, so "Add to main page" works while Open now
     # waits; the catalog not answering costs nothing (daily.end sends it), a refused token is not swallowed
@@ -1857,6 +1953,171 @@ def test_closed_publish_sends_its_picks_to_the_catalog():
     api, w = _fresh()
     api.fail_next(401, "unauthorized", path="/catalog")
     raises(lambda: _closed_run(api, w, NOW, "daily:2026-11-19", closed, search), steps.sync.ApiError)
+
+
+KRUN = "daily:kalshi-2026-11-19"
+
+
+def _names(api, prefix):
+    return {h["name"] for h in blobs.heads(api, prefix)}
+
+
+def test_a_kalshi_run_keeps_to_its_own_state_and_files():
+    QUIET.clear()
+    api, w = _fresh()
+    old = store.connect(":memory:")
+    store.save_closed_check(old, "c1", judge.PROMPT_VERSION, {"verdict": "expected"})
+    old.execute("UPDATE closed_checks SET created_at = ?", (NOW - 100 * 86400,))
+    old.commit()
+    blobs.put_json(api, "state:kalshi", state._doc(state.dump_files(old)), {})
+    before, poly = blobs.head(api, "state:kalshi")["version"], blobs.head(api, "state")["version"]
+
+    def repair(*a, **k):
+        raise AssertionError("a Kalshi run repaired the main page")
+    with Patch((steps, "repair_pages", repair)):
+        steps.daily_begin(Ctx(api, w, "daily.begin", run=KRUN))
+    assert blobs.head(api, "state:kalshi")["version"] != before and blobs.head(api, "state")["version"] == poly
+    assert _names(api, "site:") == {"site:kalshi/index.json"}
+    assert blobs.get_json(api, "site:kalshi/index.json")[1]["markets"] == []
+    version = blobs.head(api, "site:kalshi/index.json")["version"]
+    steps.daily_begin(Ctx(api, w, "daily.begin", run=KRUN))
+    assert blobs.head(api, "site:kalshi/index.json")["version"] == version       # an index there is kept
+    ctx = Ctx(api, w, "daily.end", run=KRUN, deadline=C.toronto_at("2026-11-19", "23:00"))
+    with Patch((kalshi_api, "closed_markets", _kalshi_reader([], []))):
+        steps.closed_scan(ctx)
+    steps.open_walk(ctx)
+    steps.daily_end(ctx)
+    done = [b for m, p, b in api.other if p == "/api/job/done"][-1]["run"]
+    assert done["summary"].startswith("Kalshi: closed list: none yet") and done["status"] == "success", done
+    assert C.run_day(KRUN) == "2026-11-19" and C.site_of("catchup:kalshi-2026-11-19") == "kalshi"
+    assert C.site_of("daily:2026-11-19") == "polymarket"
+
+
+def _kalshi_market(i, closed_at, vol):
+    url = f"https://kalshi.com/markets/kxp{i}/project/kxp{i}-26"
+    m = _closed_market(i, closed_at, vol)
+    m.update(source="kalshi", url=url)
+    m["events"][0].update(source="kalshi", url=url)
+    return m
+
+
+def _kalshi_reader(markets, read, down=()):
+    """kalshi_api.closed_markets' stand-in: the day's markets and one left out as sports; read collects the days."""
+    def closed_markets(since, until=None, min_volume=0, tally=None):
+        day = local_day(since)
+        assert (since, until) == local_bounds(day) and min_volume == upsets.MIN_VOLUME
+        if day in down:
+            raise PolymarketAPIError("gave up on /markets")
+        read.append(day)
+        tally.update({"read": 4, "not final": 1, "too small": 1, "sports": 1})
+        return [m for m in markets if since <= to_epoch(m["closedTime"]) < until]
+    return closed_markets
+
+
+def test_a_kalshi_days_markets_go_from_scan_to_publish():
+    QUIET.clear()
+    api, w = _fresh()
+    day = "2026-11-18"
+    market = _kalshi_market(0, "2026-11-18T20:00:00Z", 50_000)
+    poly = blobs.head(api, "state")
+    read, prompts = [], []
+
+    def ask(client, prompt, items, schema, key, real=_fake_ask):
+        prompts.append(prompt)
+        return real(client, prompt, items, schema, key)
+    with Patch((kalshi_api, "closed_markets", _kalshi_reader([market], read)),
+               (sys.modules[__name__], "_fake_ask", ask)):
+        _closed_run(api, w, NOW, KRUN, [], _found)
+        assert read == upsets.window_of(day) and prompts == [judge.prompt("kalshi")]
+        assert _names(api, "site:") == {"site:kalshi/closed.json"} and blobs.head(api, "state") == poly
+        d = blobs.get_json(api, "site:kalshi/closed.json")[1]["days"][0]
+        own = len(upsets.list_window(day))
+        assert d["dropped"] == {"sports": own} and d["checked"] == 1 and d["closed_markets"] == 1 + own
+        [p] = d["picks"]
+        assert p["url"] == market["url"] and p["source"] == "kalshi" and "same_story" not in p
+        # the next day's run reads its new day only; Polymarket's published pick of the story marks Kalshi's
+        read.clear()
+        blobs.put_json(api, "site:closed.json", {"days": [{"day": day, "picks": [
+            {"condition_id": "0xpoly", "question": market["question"], "closed": market["closedTime"],
+             "kind": p["kind"]}]}]}, {})
+        published = blobs.head(api, "site:closed.json")["version"]
+        _closed_run(api, w, NOW + 86400, "daily:kalshi-2026-11-20", [], _found)
+        assert read == ["2026-11-19"] and blobs.head(api, "site:closed.json")["version"] == published
+
+        def picks():
+            doc = blobs.get_json(api, "site:kalshi/closed.json")[1]
+            return [p for d in doc["days"] for p in d["picks"]]
+        assert [p["same_story"] for p in picks()] == ["0xpoly"]
+        # ... and no longer once Polymarket's file cannot be read
+        blobs.put(api, "site:closed.json", b"not json", {})
+        _closed_run(api, w, NOW + 2 * 86400, "daily:kalshi-2026-11-21", [], _found)
+        assert picks() and not any("same_story" in p for p in picks())
+    prompts.clear()
+    with Patch((sys.modules[__name__], "_fake_ask", ask)):
+        _closed_run(api, w, NOW, "daily:2026-11-19", [_closed_market(1, "2026-11-18T20:00:00Z", 50_000)], _found)
+    assert prompts == [judge.JUDGE_PROMPT]
+
+
+def test_a_kalshi_scan_keeps_the_days_it_read():
+    api, w = _fresh()
+    days, read = upsets.window_of("2026-11-18"), []
+    w.results[KRUN] = {"daily:work": {"now": NOW, "work": {}}}
+
+    def scan(left=250.0, down=()):
+        with Patch((kalshi_api, "closed_markets", _kalshi_reader([], read, down))):
+            return steps.closed_scan(Ctx(api, w, "closed.scan", run=KRUN, left=left))
+    assert scan(left=100) == ("partial", {"left": len(days) - 1}) and read == days[:1]
+    assert scan(left=100) == ("partial", {"left": len(days) - 2}) and read == days[:2]
+    e = raises(lambda: scan(down={days[3]}), Later)
+    assert read == days[:3] and "closed:candidates" not in w.results[KRUN] and not _names(api, "site:"), e
+    scan()
+    assert read == days and w.results[KRUN]["closed:candidates"]["days"] == days
+
+
+def test_each_run_takes_its_own_sites_watched_stories():
+    api, w = _fresh()
+    mixed = ["gta", "link:some-slug", "kalshi:fed", "link:kalshi:KXFOO-27JAN01-T3.5"]
+    work = {"watched": [{"story": s} for s in mixed]}
+    poly, kal = Ctx(api, w, "watch.check"), Ctx(api, w, "watch.check", run=KRUN)
+    assert steps.watched_of(poly, work) == {"gta", "link:some-slug"}
+    assert steps.watched_of(kal, work) == {"fed", "link:kalshi:KXFOO-27JAN01-T3.5"}
+    back = {steps.published_story(c, s) for c in (poly, kal) for s in steps.watched_of(c, work)}
+    assert back == set(mixed)
+
+
+def test_the_catalog_holds_both_sites_from_either_run():
+    api, w = _fresh()
+
+    def seed(prefix, key):
+        blobs.put_json(api, f"site:{prefix}closed.json",
+                       {"days": [{"day": "2026-11-18", "picks": [{"condition_id": key, "slug": key}]}]}, {})
+        blobs.put_json(api, f"site:{prefix}open.json", {"days": [{"cards": [{"id": f"{key}-story"}]}]}, {})
+        blobs.put_json(api, f"site:{prefix}index.json", {"markets": [{"name": key, "slug": key}]}, {})
+
+    def sent(run):
+        api.other.clear()
+        steps._catalog(Ctx(api, w, "daily.end", run=run))
+        return [b for m, p, b in api.other if p == "/api/job/catalog"][0]
+    seed("", "poly")
+    assert [r["condition_id"] for r in sent(KRUN)["closed"]] == ["poly"]        # never published: adds nothing
+    seed("kalshi/", "kal")
+    for run in ("daily:2026-11-19", KRUN):
+        body = sent(run)
+        assert [r["condition_id"] for r in body["closed"]] == ["poly", "kal"], body
+        assert [r["story"] for r in body["open"]] == ["poly-story", "kal-story"], body
+        assert body["markets"][-1]["name"] == ("kal" if run == KRUN else "poly"), body
+    blobs.put(api, "site:kalshi/closed.json", b"not json", {})
+    assert [r["condition_id"] for r in sent("daily:2026-11-19")["closed"]] == ["poly"]     # never held up by Kalshi's
+    blobs.put(api, "site:closed.json", b"not json", {})
+    assert set(sent(KRUN)) == {"markets", "open"}                               # the API keeps the last picks
+
+
+def test_the_days_caps_are_halved_for_kalshi_only():
+    api, w = _fresh()
+    for name in ("open_searches", "open_reads", "open_out"):
+        full = C.BUDGET["caps"]["ok"][name]
+        assert steps.cap(Ctx(api, w, "open.read"), name) == full
+        assert steps.cap(Ctx(api, w, "open.read", run=KRUN), name) == full // 2
 
 
 def test_the_report_says_how_long_open_now_waited():

@@ -1,5 +1,5 @@
 // The files the backend publishes, served from D1 (docs/BACKEND.md): GET and HEAD
-// /api/data/{index,closed,open}.json and /api/data/markets/<name>.json, from the site:* blobs the step function
+// /api/data/{index,closed,open}.json, Kalshi's three under /api/data/kalshi/ and /api/data/markets/<name>.json, from the site:* blobs the step function
 // saves (blobs.ts). Each is stored as the gzip of the exact file in base64 parts, so the Worker decodes each part
 // and streams the bytes as they are with content-encoding gzip (encodeBody "manual"): it never inflates, parses
 // or rebuilds JSON, which keeps a large market page inside the free plan's 10 ms of CPU. The blob's version is

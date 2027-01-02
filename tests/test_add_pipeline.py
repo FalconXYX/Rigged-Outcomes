@@ -38,6 +38,7 @@ import fake_api  # noqa: E402
 import test_backend_fakeworker as F  # noqa: E402
 
 from pipeline import add_market as A  # noqa: E402
+from pipeline import kalshi_api  # noqa: E402
 from pipeline import polymarket_api as api  # noqa: E402
 from backend import add_steps, contract, outcomes  # noqa: E402
 from watchlist import sync  # noqa: E402
@@ -166,11 +167,11 @@ def new_result(fx):
 
 # ── the tests ────────────────────────────────────────────────────────────────
 
-def steps_run(fx, worker=None, counts=None, fail=None, name=None, slot=1):
+def steps_run(fx, worker=None, counts=None, fail=None, name=None, slot=1, cid=CID, slug=SLUG):
     """An add run through its three steps against the fake Worker; returns the worker and the run's id."""
     w = worker or F.FakeWorker()
     w.results_page = 3                                         # the whales' results come in pages
-    rid = w.add_run("add", f"{CID}:{slot}", input={"condition_id": CID, "slug": SLUG, "winner": "Yes", "name": name})
+    rid = w.add_run("add", f"{cid}:{slot}", input={"condition_id": cid, "slug": slug, "winner": "Yes", "name": name})
     with polymarket(fx, counts, fail), quiet():
         for _ in range(80):
             F.serve(w, "add")
@@ -199,8 +200,9 @@ def test_the_steps_put_the_same_page():
     from backend import site
     from watchlist import blobs
     _, index = site.read_index(w.blobs)
-    assert index == [dict(new["index"], v=h["version"])] and index[0]["topic"] == "politics"
     rh, record = blobs.get_json(w.blobs, f"market:{name}")
+    assert index == [dict(new["index"], added_at=rh["meta"]["added_at"], v=h["version"])]
+    assert index[0]["topic"] == "politics"
     assert record == {"entry": new["entry"], "index": new["index"], "data": new["data"]}
     assert rh["meta"]["condition_id"] == CID and rh["meta"]["v"] == h["version"]
     assert w.done[-1]["requests"] == [{"condition_id": CID, "status": "added", "name": name, "note": None}]
@@ -493,7 +495,8 @@ def test_the_site_blobs():
     h, page = blobs.get(c, f"site:markets/{name}.json")
     assert page == export.page_bytes(new["market"])
     ih, index = blobs.get_json(c, site.INDEX)
-    assert index == {"markets": [dict(new["index"], v=h["version"])], "updated_at": "2026-11-19T04:00:00-05:00"}
+    assert index == {"markets": [dict(new["index"], added_at=5, v=h["version"])],
+                     "updated_at": "2026-11-19T04:00:00-05:00"}
     rh, record = blobs.get_json(c, f"market:{name}")
     assert "market" not in record and rh["meta"]["v"] == h["version"] and rh["meta"]["added_at"] == 5
     try:
@@ -502,7 +505,7 @@ def test_the_site_blobs():
     except site.NameTaken:
         pass
     got = site.put_market(c, new["entry"], new["index"], new["market"], new["data"], CID, now=9)   # the same: again
-    assert site.read_index(c)[1] == [dict(new["index"], v=got["v"])]
+    assert site.read_index(c)[1] == [dict(new["index"], added_at=5, v=got["v"])]
     assert site.remove_market(c, name) and site.read_index(c)[1] == []
     assert blobs.head(c, f"market:{name}") is None and blobs.head(c, f"site:markets/{name}.json") is None
 
@@ -533,7 +536,8 @@ def test_the_originals_served_like_added_markets():
         index, page = export.export_one(fired, csv["clean"], csv["insiders"])
     h, served = blobs.get(c, site.page_blob("fired"))
     assert served == export.page_bytes(page)
-    assert next(e for e in entries if e["name"] == "fired") == json.loads(json.dumps(dict(index, v=h["version"])))
+    assert next(e for e in entries if e["name"] == "fired") == json.loads(
+        json.dumps(dict(index, added_at=4, v=h["version"])))
     rh = blobs.head(c, site.record_blob("fired"))
     assert rh["meta"]["entry"] == fired and rh["meta"]["added_at"] == 4 and rh["meta"]["v"] == h["version"]
     before = {x["name"]: x["version"] for x in blobs.heads(c, "")}
@@ -543,6 +547,140 @@ def test_the_originals_served_like_added_markets():
     assert {x["name"]: x["version"] for x in blobs.heads(c, "")} == before
     plan = A.plan(fired["slug"], None, "Yes", markets, site.added_entries(c))
     assert plan == (None, {"status": "added", "name": "fired", "note": "already on the main page", "changed": False})
+
+
+TICKER = "KXFOO-27JAN01-T3.5"                                  # a ticker with a dot
+KCID = kalshi_api.condition_id(TICKER)
+
+
+def kalshi_fixture(**market):
+    """A settled Kalshi market and two pages of its trades, as Kalshi's own rows."""
+    m = {"ticker": TICKER, "event_ticker": "KXFOO-27JAN01", "title": "Will the fixture happen?", "yes_sub_title": "",
+         "status": "finalized", "settlement_value_dollars": "1.0000", "settlement_ts": "2026-12-28T12:00:00Z",
+         "volume_fp": "20000.00", "close_time": "2026-12-28T12:00:00Z", **market}
+    rows = [{"trade_id": f"t{i}", "ticker": TICKER, "created_time": f"2026-12-{27 - i // 30:02d}T10:{i % 30:02d}:00Z",
+             "taker_outcome_side": "yes" if i % 3 else "no", "yes_price_dollars": "0.4000",
+             "no_price_dollars": "0.6000", "count_fp": f"{5000 if i % 10 == 1 else 3 + i}.00"} for i in range(60)]
+    return {"market": m, "trades": [rows[:30], rows[30:]]}
+
+
+@contextlib.contextmanager
+def kalshi(fx, fail=None):
+    """polymarket_api.get_json answering Kalshi's addresses from the fixture; fail(url, params) may raise first."""
+    def get_json(url, params=None, timeout=30, retry=api.RETRY):
+        params = dict(params or {})
+        if fail is not None:
+            fail(url, params)
+        path = url[len(kalshi_api.KALSHI_API):]
+        if path == f"/markets/{TICKER}" and fx["market"]:
+            return {"market": fx["market"]}
+        if path == "/events/KXFOO-27JAN01":
+            return {"event": {"event_ticker": "KXFOO-27JAN01", "series_ticker": "KXFOO", "title": "Fixture"}}
+        if path == "/series/KXFOO":
+            return {"series": {"ticker": "KXFOO", "title": "Foo", "categories": ["Politics"]}}
+        if path == "/historical/cutoff":
+            return {"trades_created_ts": "2026-11-01T00:00:00Z"}
+        if path == "/markets/trades":
+            i = int(params.get("cursor") or 0)
+            return {"trades": fx["trades"][i], "cursor": str(i + 1) if i + 1 < len(fx["trades"]) else ""}
+        if path == "/historical/trades":
+            return {"trades": [], "cursor": ""}
+        raise api.PolymarketAPIError(f"HTTP 404 from {url}", status=404)
+
+    orig = api.get_json
+    api.get_json = get_json
+    try:
+        yield
+    finally:
+        api.get_json = orig
+
+
+def kalshi_run(fx, fail=None, turns=20):
+    w = F.FakeWorker()
+    rid = w.add_run("add", f"{KCID}:1", input={"condition_id": KCID, "slug": TICKER.lower(), "winner": "Yes"})
+    saved = {k: os.environ.get(k) for k in ("WALLET_SCORES", "GEMINI_API_KEY")}
+    os.environ.update(WALLET_SCORES="on", GEMINI_API_KEY="not-a-key")
+    try:
+        with kalshi(fx, fail), quiet():
+            assert add_steps.score_on_add()
+            for _ in range(turns):
+                F.serve(w, "add")
+                if w.runs[rid]["state"] not in ("queued", "running"):
+                    break
+                for j in w.jobs.values():
+                    if j["state"] == "queued":
+                        j["run_after"] = 0
+    finally:
+        for k, v in saved.items():
+            os.environ.pop(k, None) if v is None else os.environ.update({k: v})
+    return w, rid
+
+
+def test_a_kalshi_market_is_added():
+    fx = kalshi_fixture()
+    w, rid = kalshi_run(fx)
+    assert w.runs[rid]["state"] == "done", [(j["id"], j["state"], j["error"]) for j in w.jobs.values()]
+    name = w.done[-1]["requests"][0]["name"]
+    assert w.done[-1]["requests"][0]["status"] == "added" and name == "kxfoo-27jan01-t3-5"
+    assert {j["kind"] for j in w.jobs.values()} == {"add.fetch", "add.export"}
+    data = page_of(w, name)[1]
+    page = json.loads(data)
+    assert page["traders"] is None
+    contracts = sum(float(t["count_fp"]) for p in fx["trades"] for t in p)
+    assert page["timeline"]["totalVolume"] == contracts
+    from watchlist import blobs
+    entry = blobs.get_json(w.blobs, f"market:{name}")[1]["entry"]
+    assert entry["source"] == "kalshi" and entry["url"].startswith("https://kalshi.com/markets/kxfoo/")
+    cut = {"n": 0}
+
+    def fail(url, params):                                     # the deadline while the second trade page loads
+        if url.endswith("/markets/trades") and params.get("cursor") == "1" and not cut["n"]:
+            cut["n"] += 1
+            raise outcomes.OutOfTime("the deadline")
+
+    w, rid = kalshi_run(fx, fail=fail)
+    assert [c["outcome"] for c in w.completes if "|add.fetch|" in c["job_id"]] == ["partial", "done"]
+    assert page_of(w, name)[1] == data
+
+
+def test_a_kalshi_market_that_cannot_be_added():
+    for fx, note in ((kalshi_fixture(status="active", yes_bid_dollars="0.4", yes_ask_dollars="0.5"),
+                      "the market is not closed on Kalshi"),
+                     (kalshi_fixture(settlement_value_dollars="0.5000"),
+                      "the market has not resolved to one winner on Kalshi"),
+                     (dict(kalshi_fixture(), market=None), "Kalshi no longer has the market"),
+                     (dict(kalshi_fixture(), trades=[[]]), "Kalshi served no trades for it")):
+        w, _ = kalshi_run(fx)
+        got = w.done[-1]["requests"][0]
+        assert (got["status"], got["note"]) == ("failed", note), got
+
+    def fail(url, params):
+        raise api.PolymarketAPIError("HTTP 503", status=503)
+
+    w, rid = kalshi_run(kalshi_fixture(), fail=fail, turns=1)                     # it waits, as for Polymarket
+    assert not w.done and [(c["outcome"], c["reason"]) for c in w.completes] == [("later", "polymarket_down")]
+
+
+def test_each_sites_card_stays_in_its_own_index():
+    from backend import site
+    from watchlist import blobs
+    w, _ = steps_run(fixture())
+    fx = kalshi_fixture()
+    rid = w.add_run("add", f"{KCID}:2", input={"condition_id": KCID, "slug": TICKER.lower(), "winner": "Yes"})
+    with kalshi(fx), quiet():
+        F.serve(w, "add")
+    assert w.runs[rid]["state"] == "done", w.done[-1]
+
+    def apart():
+        return [[e["name"] for e in blobs.get_json(w.blobs, b)[1]["markets"]] for b in (site.INDEX, site.KALSHI_INDEX)]
+    want = apart()
+    assert [len(names) for names in want] == [1, 1] and want[1] == ["kxfoo-27jan01-t3-5"], want
+    with quiet():
+        site.rebuild_index(w.blobs)
+        assert apart() == want
+        site.migrate(w.blobs)
+        assert apart() == want
+        assert site.repair(w.blobs)["failed"] == {} and apart() == want
 
 
 def test_fills_carry_over_between_steps():

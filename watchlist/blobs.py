@@ -73,7 +73,8 @@ def head(c, name):
     try:
         return c.request("GET", _path(name))
     except sync.ApiError as e:
-        if e.status == 404 and e.code == "no_blob":
+        # 400: a Worker from before Kalshi refuses its names, and Polymarket's run must go on
+        if (e.status == 404 and e.code == "no_blob") or (e.status == 400 and name.startswith("site:kalshi/")):
             return None
         raise
 

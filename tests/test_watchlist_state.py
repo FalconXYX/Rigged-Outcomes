@@ -196,6 +196,43 @@ def test_no_api():
                     os.environ[k] = v
 
 
+def test_kalshi_commands_keep_their_own_store_lists_and_state():
+    api = FakeApi()
+    with tempfile.TemporaryDirectory() as tmp:
+        old = (S.DB_PATH, S.JOB_DIR, S.SITE_DATA_DIR, S.sync.client)
+        S.DB_PATH, S.JOB_DIR, S.SITE_DATA_DIR = os.path.join(tmp, "w.db"), tmp, os.path.join(tmp, "site")
+        S.sync.client = lambda *a: api
+        try:
+            os.makedirs(S.SITE_DATA_DIR)
+            _site({"site_dir": S.SITE_DATA_DIR})
+            filled(store.connect(S.DB_PATH))
+            with quiet():
+                assert S.main(["push", "--seed"]) == 0
+            # Polymarket's blobs say nothing of Kalshi's state, nor does Kalshi's empty index
+            blobs.put(api, "site:kalshi/index.json", b'{"markets": []}', {})
+            with quiet():
+                assert S.main(["pull", "--site", "kalshi"]) == 0
+            mine = os.path.join(tmp, "kalshi")
+            assert os.path.exists(os.path.join(mine, "state_pulled.json")) and not rows(
+                store.connect(os.path.join(mine, "w.db")), "open_filings")
+            assert not os.path.exists(os.path.join(S.SITE_DATA_DIR, "kalshi", "closed.json"))
+            before = api.blobs["state"]["version"]
+            change(store.connect(os.path.join(mine, "w.db")), "kxfoo")
+            os.makedirs(os.path.join(S.SITE_DATA_DIR, "kalshi"))
+            _site({"site_dir": os.path.join(S.SITE_DATA_DIR, "kalshi")}, generated="2026-11-15T00:00:00+00:00")
+            with quiet():
+                assert S.main(["push", "--site", "kalshi"]) == 0
+            assert api.blobs["state"]["version"] == before and "state:kalshi" in api.blobs
+            assert blobs.get(api, "site:kalshi/closed.json")[1] != blobs.get(api, "site:closed.json")[1]
+            # a lost Kalshi state is refused, and the message names Kalshi's blob and --site
+            del api.blobs["state:kalshi"]
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                assert S.main(["pull", "--site", "kalshi"]) == 2
+            assert "restore state:kalshi VERSION" in err.getvalue() and "push --seed --site kalshi" in err.getvalue()
+        finally:
+            S.DB_PATH, S.JOB_DIR, S.SITE_DATA_DIR, S.sync.client = old
+
+
 def test_no_saved_state_starts_fresh_and_saves_the_first():
     """A fresh database (no state at all) is no refusal: the run starts from the store as it is, with a warning,
     and its push saves the first state; one saved by someone else meanwhile is never overwritten."""

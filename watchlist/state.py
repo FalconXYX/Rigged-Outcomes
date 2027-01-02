@@ -28,6 +28,9 @@ In the database, as blobs (watchlist.blobs):
     python3 -m watchlist.state push [--seed | --onto-head] [--by vercel|local] [--site-dir DIR]
     python3 -m watchlist.state prune [--dry-run]
 
+--site kalshi (every command; default polymarket) works on Kalshi's state:kalshi and site:kalshi/ lists, with a
+store, lists and job files of their own: a kalshi/ folder inside each of the defaults below.
+
 Every command takes --db PATH (default WATCHLIST_DB, else
 data/watchlist/watchlist.db). The API is WATCHLIST_API_URL with
 WATCHLIST_JOB_TOKEN (watchlist.sync), tried again for about 14 minutes
@@ -78,8 +81,10 @@ from watchlist.common import DAY, DB_PATH, JOB_DIR, SITE_DATA_DIR, day_str, iso,
 
 FORMAT = 1
 STATE = "state"                                         # blob name (the lists are site:closed.json, site:open.json)
+SITES = ("polymarket", "kalshi")
 # saved without a state on a fresh database: the added markets (and a run's scratch data)
-NOT_AFTER_STATE = ("market:", "site:index.json", "site:markets/", "scratch:")
+NOT_AFTER_STATE = ("market:", "site:index.json", "site:markets/", "scratch:",
+                   "state:kalshi", "site:kalshi/")      # Kalshi's say nothing of Polymarket's state
 # The tables the lists read and write, with their primary keys (the rows' order in a dump)
 TABLES = {
     "ai_labels": ("market_id", "rules_sha1"),
@@ -125,6 +130,11 @@ def _api_kind(e):
     """The kind of a refusal caused by an ApiError: outside when the API is down, else the setup's (a refused
     token) or the code's (a request the API cannot read)."""
     return problems.OUTSIDE if e.outage else problems.CONFIG if e.refused else problems.CRASH
+
+
+def blob_name(site):
+    """The state blob of a site's runs (contract.site_of)."""
+    return STATE if site == "polymarket" else f"{STATE}:{site}"
 
 
 # ── files: dump, verify, load ───────────────────────────────────────────────
@@ -321,9 +331,14 @@ def _backup_db(conn, db_path, now):
 
 # ── pull and push ────────────────────────────────────────────────────────────
 
-def _list_name(file_name):
-    """"closed.json" -> "site:closed.json"."""
-    return "site:" + file_name
+def _list_name(file_name, site="polymarket"):
+    """"closed.json" -> "site:closed.json", or Kalshi's "site:kalshi/closed.json"."""
+    return "site:" + ("" if site == "polymarket" else f"{site}/") + file_name
+
+
+def _flag(site):
+    """What a command typed for this site needs after it."""
+    return "" if site == "polymarket" else f" --site {site}"
 
 
 def _doc_files(doc):
@@ -353,26 +368,28 @@ def _pulled(job_dir, version, made_at, tables, now):
     _write(os.path.join(job_dir, "state_pulled.json"), json.dumps(doc).encode())
 
 
-def pull(conn, c, db_path=DB_PATH, force=False, site_dir=SITE_DATA_DIR, job_dir=JOB_DIR, now=None):
+def pull(conn, c, db_path=DB_PATH, force=False, site_dir=SITE_DATA_DIR, job_dir=JOB_DIR, now=None,
+         site="polymarket"):
     """Load the saved state into the store and the published lists into site_dir (the closed list merges its
     older days from closed.json). c: the API (sync.Client). Returns the manifest."""
     now = int(now if now is not None else now_epoch())
     if c is None:
         raise StateError(2, NO_API)
+    blob = blob_name(site)
     try:
-        h, doc = blobs.get_json(c, STATE)
+        h, doc = blobs.get_json(c, blob)
         lists = {}
         for name in SITE_FILES:
-            got, data = blobs.get(c, _list_name(name))
+            got, data = blobs.get(c, _list_name(name, site))
             if got is not None:
                 lists[name] = data
     except sync.ApiError as e:
         raise StateError(2, f"the saved state could not be downloaded ({e}); nothing was loaded", _api_kind(e))
     except blobs.BlobError as e:
         raise StateError(2, f"the saved state could not be downloaded ({e}); nothing was loaded. An earlier save "
-                            f"can be made live again: python3 -m watchlist.blobs versions state")
+                            f"can be made live again: python3 -m watchlist.blobs versions {blob}")
     if h is None:
-        _never_saved(c)
+        _never_saved(c, site)
         return _start_fresh(conn, c, lists, site_dir, job_dir, now)
     files = _doc_files(doc)
     manifest = verify(files)
@@ -394,17 +411,20 @@ def pull(conn, c, db_path=DB_PATH, force=False, site_dir=SITE_DATA_DIR, job_dir=
     return manifest
 
 
-def _never_saved(c):
+def _never_saved(c, site="polymarket"):
     """With no state in the database: raises StateError(2, CONFIG) unless the database is fresh. A list and a
     replaced state version are saved only after a state was (push, the daily run), and the API never
     deletes a state: holding one of them without a state means the state was lost or API_URL points at another
     database, and starting from nothing would record every first-entry 99c check again at today's prices. The
-    added markets (and a run's scratch data) do not count: an add may come before the first daily run."""
+    added markets (and a run's scratch data) do not count: an add may come before the first daily run. Only the
+    site's own blobs count; Kalshi's empty index is published before its first state."""
+    blob = blob_name(site)
     try:
-        held = sorted(str(h.get("name")) for h in blobs.heads(c, "")
-                      if not str(h.get("name")).startswith(NOT_AFTER_STATE))
+        names = [str(h.get("name")) for h in blobs.heads(c, "")]
+        held = sorted(n for n in names if (not n.startswith(NOT_AFTER_STATE) if site == "polymarket" else
+                                           n.startswith("site:kalshi/") and n != "site:kalshi/index.json"))
         try:
-            kept = blobs.versions(c, STATE)
+            kept = blobs.versions(c, blob)
         except sync.ApiError as e:
             if e.status != 404:
                 raise
@@ -415,8 +435,8 @@ def _never_saved(c):
         what = ", ".join(held + ([f"{len(kept)} replaced state version(s)"] if kept else []))
         raise StateError(2, f"the database holds {what} but no saved state: it was lost, or API_URL points at "
                             f"another database. Nothing was loaded. Make a kept state live again (python3 -m "
-                            f"watchlist.blobs versions state, then restore state VERSION), or save this computer's (python3 "
-                            f"-m watchlist.state push --seed)")
+                            f"watchlist.blobs versions {blob}, then restore {blob} VERSION), or save this "
+                            f"computer's (python3 -m watchlist.state push --seed{_flag(site)})")
 
 
 def _start_fresh(conn, c, lists, site_dir, job_dir, now):
@@ -432,7 +452,7 @@ def _start_fresh(conn, c, lists, site_dir, job_dir, now):
     return {"fresh": True}
 
 
-def _push_lists(c, by, site_dir, now):
+def _push_lists(c, by, site_dir, now, site):
     """Send each published list in site_dir that differs from the saved one; returns the file names sent."""
     present = {}
     for name in SITE_FILES:
@@ -446,9 +466,9 @@ def _push_lists(c, by, site_dir, now):
     try:
         have = {h.get("name"): h for h in blobs.heads(c, "site:")}
         for name, data in present.items():
-            if (have.get(_list_name(name)) or {}).get("sha256") == blobs.sha256(data):
+            if (have.get(_list_name(name, site)) or {}).get("sha256") == blobs.sha256(data):
                 continue
-            blobs.put(c, _list_name(name), data, {"by": by, "made_at": iso(now)})
+            blobs.put(c, _list_name(name, site), data, {"by": by, "made_at": iso(now)})
             sent.append(name)
     except sync.ApiError as e:
         raise StateError(3, f"the state was saved but the lists were not: {e}", _api_kind(e))
@@ -459,7 +479,7 @@ def _push_lists(c, by, site_dir, now):
 
 
 def push(conn, c, seed=False, onto_head=False, by="local", site_dir=SITE_DATA_DIR, job_dir=JOB_DIR,
-         now=None):
+         now=None, site="polymarket"):
     """Prune, then save the state (only when a table changed since this run's pull) and the published lists that
     changed. seed: the first state (there must be none); onto_head: over whatever is saved, not this run's pull.
     Returns {"version", "changed", "lists"}."""
@@ -472,8 +492,9 @@ def push(conn, c, seed=False, onto_head=False, by="local", site_dir=SITE_DATA_DI
     files = dump_files(conn, by=by, made_at=now, site_dir=site_dir)
     manifest = json.loads(files["manifest.json"])
     shas = {t: manifest["tables"][t]["sha256"] for t in TABLES}
+    blob = blob_name(site)
     try:
-        cur = blobs.head(c, STATE)
+        cur = blobs.head(c, blob)
     except sync.ApiError as e:
         raise StateError(3, f"the database did not answer ({e}); nothing was saved", _api_kind(e))
     pulled = None
@@ -485,7 +506,7 @@ def push(conn, c, seed=False, onto_head=False, by="local", site_dir=SITE_DATA_DI
         expect = None
     elif onto_head:
         if cur is None:
-            raise StateError(3, "No saved state in the database: seed it with --seed; nothing was saved")
+            raise StateError(3, f"No saved state in the database: seed it with --seed{_flag(site)}; nothing was saved")
         expect = cur["version"]
         log(f"  over the saved state {expect[:8]} (--onto-head): this store replaces it")
     else:
@@ -501,7 +522,7 @@ def push(conn, c, seed=False, onto_head=False, by="local", site_dir=SITE_DATA_DI
             f"save")
     else:
         try:
-            got = blobs.put_json(c, STATE, _doc(files), manifest, expect=expect)
+            got = blobs.put_json(c, blob, _doc(files), manifest, expect=expect)
         except sync.ApiError as e:
             if e.code == "moved":
                 raise StateError(3, MOVED, problems.OUTSIDE)
@@ -514,7 +535,7 @@ def push(conn, c, seed=False, onto_head=False, by="local", site_dir=SITE_DATA_DI
     _write(os.path.join(job_dir, "state_pushed.json"),
            json.dumps({"ok": True, "version": version, "changed": changed, "at": now}).encode())
     _pulled(job_dir, version, made_at, shas, now)
-    sent = _push_lists(c, by, site_dir, now)
+    sent = _push_lists(c, by, site_dir, now, site)
     return {"version": version, "changed": changed, "lists": sent}
 
 
@@ -525,9 +546,10 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("pull", "push", "prune"):
         p = sub.add_parser(name)
-        p.add_argument("--db", default=DB_PATH, help="the sqlite store (default WATCHLIST_DB, else data/watchlist/)")
+        p.add_argument("--site", choices=SITES, default="polymarket", help="whose state and lists")
+        p.add_argument("--db", help="the sqlite store (default WATCHLIST_DB, else data/watchlist/)")
         if name in ("pull", "push"):
-            p.add_argument("--site-dir", default=SITE_DATA_DIR, help="where the published lists live")
+            p.add_argument("--site-dir", help="where the published lists live")
     sub.choices["pull"].add_argument("--force", action="store_true",
                                      help="replace a local store that holds newer data (it is backed up first)")
     g = sub.choices["push"].add_mutually_exclusive_group()
@@ -537,16 +559,21 @@ def main(argv=None):
     sub.choices["push"].add_argument("--by", choices=("vercel", "local"), default="local")
     sub.choices["prune"].add_argument("--dry-run", action="store_true", help="say what would go, remove nothing")
     args = ap.parse_args(argv)
+    own = "" if args.site == "polymarket" else args.site      # never the other site's store, lists or state_pulled
+    db = args.db or os.path.join(os.path.dirname(DB_PATH), own, os.path.basename(DB_PATH))
+    site_dir = getattr(args, "site_dir", None) or os.path.join(SITE_DATA_DIR, own)
+    job_dir = os.path.join(JOB_DIR, own)
     try:
-        conn = store.connect(args.db)
+        conn = store.connect(db)
         if args.cmd == "prune":
             out = prune(conn, dry_run=args.dry_run)
             log(("would remove: " if args.dry_run else "removed: ") + ", ".join(f"{v} {k}" for k, v in out.items()))
         elif args.cmd == "pull":
-            pull(conn, sync.client(PATIENT_WAITS), db_path=args.db, force=args.force, site_dir=args.site_dir)
+            pull(conn, sync.client(PATIENT_WAITS), db_path=db, force=args.force, site_dir=site_dir, job_dir=job_dir,
+                 site=args.site)
         else:
             push(conn, sync.client(PATIENT_WAITS), seed=args.seed, onto_head=args.onto_head, by=args.by,
-                 site_dir=args.site_dir)
+                 site_dir=site_dir, job_dir=job_dir, site=args.site)
     except StateError as e:
         print(f"state {args.cmd}: {e}", file=sys.stderr, flush=True)
         return e.code

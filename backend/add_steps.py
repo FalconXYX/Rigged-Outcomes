@@ -22,6 +22,10 @@ pipeline/ modules, cut where a Vercel call can stop and carry on.
                where the step function's settings turn it on (WALLET_SCORES=on, with GEMINI_API_KEY) and the
                rubric's [backend] score_on_add is true.
 
+A Kalshi market (kalshi_api.is_kalshi; a resumed or later step reads the entry's "source") goes the same way, its
+market and trades from kalshi_api. Kalshi never says who made a trade: no add.whales, no whale limit, no rubric
+fills, an insiders file with its header only and no wallets.score.
+
 A market that cannot be added (not closed, a different result, too many trades or whales, nothing traded, a page
 that can't be built or whose card would say what the page doesn't, which put_market refuses before saving
 anything) is reported failed by the step that finds it, which stops the run. A step that stopped part way (a
@@ -91,7 +95,7 @@ def _stop(ctx, cid, status, name, note):
 
 def fetch(ctx):
     from pipeline import add_market as A
-    from pipeline import polymarket_api
+    from pipeline import kalshi_api, polymarket_api
     from backend import site
     from watchlist import filters
 
@@ -110,10 +114,11 @@ def fetch(ctx):
         if req is None:
             return ctx.done(stop_run=True)                # taken back, or reported already
         name = req.get("name") or None
+        kalshi = kalshi_api.is_kalshi(req["slug"], cid)
         try:
-            market = polymarket_api.fetch_market(A.bare_slug(req["slug"]))
+            market = (kalshi_api if kalshi else polymarket_api).fetch_market(A.bare_slug(req["slug"]))
         except ValueError:
-            return _stop(ctx, cid, "failed", name, "Polymarket no longer has the market")
+            return _stop(ctx, cid, "failed", name, f"{'Kalshi' if kalshi else 'Polymarket'} no longer has the market")
         try:
             winner = A.check_gamma(market, cid, req["winner"])
             entry, there = A.plan(req["slug"], name, winner, A.read_markets(), site.added_entries(ctx.api))
@@ -122,16 +127,24 @@ def fetch(ctx):
         if there is not None:
             return _stop(ctx, cid, "added", there["name"], there["note"])
         entry["topic"] = filters.topic(market)
+        if kalshi:
+            entry.update(source=market["source"], url=market["url"])
         fills, walk, before = A.Fills(market), {}, 0
 
+    kalshi = entry.get("source") == "kalshi"
+
     def save():
-        """The fills so far and the feed's place, for the next step (v2_pages updates walk before each page)."""
+        """The fills so far and the feed's place, for the next step (the feed updates walk before each page)."""
         ref = ctx.put_scratch("fills", _zip({"entry": entry, "condition_id": cid, "walk": walk, "fills": fills.dump()}))
         ctx.units(walk["pages"] - before)
         return ctx.partial({"fills": ref, "pages": walk["pages"]})
 
+    if kalshi:
+        feed = (kalshi_api.fill_rows(fills.market, p) for p in kalshi_api.trade_pages(entry["slug"], walk))
+    else:
+        feed = polymarket_api.v2_pages("trades", A.trade_params(cid), walk)
     try:
-        for page in polymarket_api.v2_pages("trades", A.trade_params(cid), walk):
+        for page in feed:
             fills.add_page(page)
             if fills.n > A.MAX_FILLS:
                 return _stop(ctx, cid, "failed", entry["name"],
@@ -149,7 +162,7 @@ def fetch(ctx):
         return save() if int(walk.get("pages") or 0) > before else ctx.partial(cur)
     ctx.units(walk.get("pages", 0) - before)
     if not fills.n:
-        return _stop(ctx, cid, "failed", entry["name"], "Polymarket served no trades for it")
+        return _stop(ctx, cid, "failed", entry["name"], f"{A.site_name(entry)} served no trades for it")
     try:
         csv_clean, positions = A.clean_text(fills)
         whales = A.whale_list(entry, A.frame(csv_clean))
@@ -157,19 +170,19 @@ def fetch(ctx):
         return _stop(ctx, cid, "failed", entry["name"], str(e))
     except ValueError as e:                                 # correct_outcome against the trades' own win status
         return _stop(ctx, cid, "failed", entry["name"], str(e)[:300])
-    if len(whales) > LISTS["add_max_whales"]:
+    if not kalshi and len(whales) > LISTS["add_max_whales"]:
         return _stop(ctx, cid, "failed", entry["name"],
                      f"too large to add automatically ({len(whales)} whales, over {LISTS['add_max_whales']})")
     ref = ctx.put_scratch("clean", gzip.compress(csv_clean.encode("utf-8"), 6, mtime=0))
     got = {"entry": entry, "condition_id": cid, "clean": ref, "fills": fills.n, "positions": positions,
            "whales": len(whales)}
-    if score_on_add() and ctx.left() >= SAVE_S:
+    if not kalshi and score_on_add() and ctx.left() >= SAVE_S:
         try:                                                # wallets.score's fills, so it never walks the feed again
             got["rubric_fills"] = ctx.put_scratch("rubric-fills", _zip({"walk": walk, "fills": fills.dump()}))
         except Exception as e:                              # it walks the feed itself then
             print(f"  ! the fills for the insider score were not saved: {type(e).__name__}: {e}", flush=True)
     n = LISTS["add_whale_batch"]
-    for i in range(0, len(whales), n):
+    for i in range(0, 0 if kalshi else len(whales), n):
         ctx.child("add.whales", str(i // n), {"whales": whales[i:i + n]})
     ctx.meta(condition_id=cid, name=entry["name"], whales=len(whales))
     return ctx.done(results=[("add:fetch", got)])
@@ -244,6 +257,7 @@ def whales(ctx):
 
 def export(ctx):
     from pipeline import add_market as A
+    from pipeline import scrape_insiders
     from backend import site
     from watchlist import sync
 
@@ -267,8 +281,11 @@ def export(ctx):
         return got
 
     entry = fetched["entry"]
+    kalshi = entry.get("source") == "kalshi"
     try:
-        csv_insiders = A.insiders_text(A.score(entry, A.frame(csv_clean), totals_for))
+        insiders = (scrape_insiders.insiders_frame([], entry["name"]) if kalshi
+                    else A.score(entry, A.frame(csv_clean), totals_for))
+        csv_insiders = A.insiders_text(insiders)
         for _ in range(3):
             index, page, files = A.build(entry, csv_clean, csv_insiders)
             try:
@@ -296,7 +313,7 @@ def export(ctx):
     ctx.api.request("PUT", "/api/job/catalog", {"markets": markets})
     report(ctx, cid, "added", entry["name"], None)
     ctx.meta(name=entry["name"])
-    if score_on_add():
+    if not kalshi and score_on_add():
         ctx.child("wallets.score", "0", {"name": entry["name"]})
     return ctx.done()
 

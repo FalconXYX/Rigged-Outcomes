@@ -6,8 +6,9 @@ fills read page by page (Fills), and its page and data record built in memory (c
 Nothing goes to git or to disk, and markets.json is never changed.
 
     python3 -m pipeline.add_market --condition-id 0x... --slug SLUG --outcome Yes [--dry-run]
+    python3 -m pipeline.add_market --slug TICKER --outcome Yes [--dry-run]          (a Kalshi market)
 
-The command checks the market on Polymarket and sends it to the site's API (WATCHLIST_API_URL, WATCHLIST_JOB_TOKEN, as
+The command checks the market on its site and sends it to the site's API (WATCHLIST_API_URL, WATCHLIST_JOB_TOKEN, as
 watchlist.sync reads them) as an approved add, the way the daily run sends a watched market that closed: the backend
 then adds it, as it does for a visitor. A market sent before keeps the request it has. --dry-run checks it only. A
 failure says why in one line (exit 2).
@@ -30,7 +31,8 @@ MAX_FILLS = 400_000                                     # about twice US x Iran'
 MAX_PAGE_BYTES = 10_000_000                             # the exported page, as the site loads it
 MAX_DATA_BYTES = 40_000_000                             # its clean and insiders CSVs
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{1,31}$")         # a page name (the site's API checks the same)
-MARKET_FIELDS = ("conditionId", "question", "closed", "outcomePrices")   # what a fill's row reads of the market
+MARKET_FIELDS = ("conditionId", "question", "closed", "outcomePrices",
+                 "source")                                       # what a fill's row and clean_text read of the market
 
 
 class AddError(Exception):
@@ -67,17 +69,23 @@ def page_name(slug, markets):
             return name
 
 
+def site_name(m):
+    """The site a market or its entry is from, as a reason names it."""
+    return "Kalshi" if m.get("source") == "kalshi" else "Polymarket"
+
+
 def check_gamma(market, condition_id, outcome):
     """The winner's name once Gamma's market is the one asked for: this condition id, closed, resolved to
     `outcome`. Raises AddError."""
     from watchlist import filters
+    where = site_name(market)
     if str(market.get("conditionId") or "").lower() != str(condition_id).lower():
-        raise AddError("Polymarket's market for that slug has a different condition id")
+        raise AddError(f"{where}'s market for that slug has a different condition id")
     if not market.get("closed"):
-        raise AddError("the market is not closed on Polymarket")
+        raise AddError(f"the market is not closed on {where}")
     win = filters.paid_out(market)
     if not win:
-        raise AddError("the market has not resolved to one winner on Polymarket")
+        raise AddError(f"the market has not resolved to one winner on {where}")
     if win[1].strip().lower() != str(outcome).strip().lower():
         raise AddError(f"it resolved {win[1]}, not {outcome}")
     return win[1]
@@ -200,7 +208,7 @@ def clean_text(fills):
     from pipeline import cleandata
     clean, _ = cleandata.clean_rows(fills.rows())
     if not clean:
-        raise AddError("Polymarket served no trades for it")
+        raise AddError(f"{site_name(fills.market)} served no trades for it")
     return cleandata.to_text(clean), len(clean)
 
 
@@ -269,23 +277,26 @@ def build(entry, clean_csv, insiders_csv, max_page_bytes=MAX_PAGE_BYTES, max_dat
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Send one closed market to the main page: the backend adds it.")
-    ap.add_argument("--condition-id", required=True)
-    ap.add_argument("--slug", required=True)
-    ap.add_argument("--outcome", required=True, help="the outcome it resolved to, as Polymarket names it")
-    ap.add_argument("--dry-run", action="store_true", help="check it on Polymarket and the main page only")
+    ap.add_argument("--condition-id", help="left out for a Kalshi market")
+    ap.add_argument("--slug", required=True, help="a Polymarket market's slug, or a Kalshi ticker")
+    ap.add_argument("--outcome", required=True, help="the outcome it resolved to, as its site names it")
+    ap.add_argument("--dry-run", action="store_true", help="check it on its site and the main page only")
     args = ap.parse_args(argv)
     from backend import site
-    from pipeline import polymarket_api
+    from pipeline import kalshi_api, polymarket_api
     from watchlist import sync
+    cid = args.condition_id or kalshi_api.condition_id(args.slug.strip().upper())
+    kalshi = kalshi_api.is_kalshi(args.slug, cid)
     c = sync.client()
     if c is None and not args.dry_run:
         print("No API configured (WATCHLIST_API_URL, WATCHLIST_JOB_TOKEN): the site's backend adds the market",
               file=sys.stderr)
         return 2
     try:
-        market = polymarket_api.fetch_market(bare_slug(args.slug))
-        winner = check_gamma(market, args.condition_id, args.outcome)
-        entry, there = plan(args.slug, None, winner, read_markets(), site.added_entries(c) if c is not None else ())
+        market = (kalshi_api if kalshi else polymarket_api).fetch_market(bare_slug(args.slug))
+        winner = check_gamma(market, cid, args.outcome)
+        slug = market["slug"] if kalshi else args.slug             # a ticker is typed in capitals, saved in lower case
+        entry, there = plan(slug, None, winner, read_markets(), site.added_entries(c) if c is not None else ())
         if there is not None or args.dry_run:
             print(f"{there['name']}: {there['note']}" if there else f"it can be added, as {entry['name']}")
             return 0

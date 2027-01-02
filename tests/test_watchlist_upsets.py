@@ -66,6 +66,14 @@ def test_ladder_choice():
     # settled after its own deadline, or under a day before it, or bound to an event that was over: nothing
     for m in (LUTNICK, GTA, MUSK):
         assert up.ladder_choice([m])[2] == "nothing", m["question"]
+    # Kalshi's number steps: each close day's hardest that came true, even if "At least 1" is the most traded
+    steps = [dict(mk(f"s{n}", "2026-11-30T00:00:00Z", w, vol), step=n, closedTime=t) for n, w, vol, t in (
+        (1, "Yes", 900_000, "2026-11-10T20:00:00Z"), (4, "Yes", 60_000, "2026-11-30T20:00:00Z"),
+        (8, "Yes", 20_000, "2026-11-30T20:00:00Z"), (20, "No", 400_000, "2026-11-30T20:00:00Z"))]
+    kept, folded, how = up.ladder_choice([up.filters.slim_market(m) for m in steps])
+    assert [m["id"] for m in kept] == ["s1", "s8"] and [m["id"] for m in folded] == ["s4", "s20"] and how == "happened"
+    dates = [dict(m, step=3) for m in (a, b)]                     # one number on a date ladder: by date, as before
+    assert [m["id"] for m in up.ladder_choice(dates)[0]] == ["b"]
     # a named answer is an answer
     named = dict(mk("n", "2026-11-30T00:00:00Z", "No"), outcomes='["Trump", "Harris"]', outcomePrices='["1", "0"]')
     assert up.happened(named) and up.ladder_choice([named])[2] == "happened"
@@ -1262,6 +1270,82 @@ def test_a_list_published_with_more_than_three_keeps_its_first_three():
     many = {f"2026-11-{d:02d}": _list(f"2026-11-{d:02d}") for d in range(1, 20)}
     assert [d["day"] for d in up.make_doc(many, to_epoch("2026-11-20T15:00:00Z"))["days"]] == \
         [f"2026-11-{d:02d}" for d in range(19, 5, -1)]      # the last 14 lists
+
+
+KALSHI_URL = "https://kalshi.com/markets/kxacme/acme-deal/kxacme-26nov"
+
+
+def _kalshi(m):
+    m["events"][0]["slug"] = "kxacme-26nov"
+    return dict(m, source="kalshi", url=KALSHI_URL)
+
+
+def test_a_kalshi_pick_has_its_own_link_and_source():
+    m = _market("k", "Will Acme buy Globex?", "Acme Globex", "e-k")
+    check = _check("weak", "Acme bought Globex.")
+    poly, kal = up.pick(m, None, [], check), up.pick(_kalshi(m), None, [], check)
+    assert kal["url"] == KALSHI_URL and kal["source"] == "kalshi"
+    assert list(poly) == ["condition_id", "question", "event_title", "url", "slug", "type", "winner", "closed", "verdict",
+                          "what_happened", "public_at", "surprise", "who_knew_first", "public_signals", "reason",
+                          "headlines", "same_event"], list(poly)
+    assert poly["url"] == "https://polymarket.com/event/ev-e-k" and set(kal) == set(poly) | {"source"}
+    assert up.pick_idents(kal)[0] == "kxacme-26nov" and "event:kxacme-26nov" in up.story_keys(kal)
+
+
+def test_event_slug():
+    assert up.event_slug("https://polymarket.com/event/gemini-carbon/") == "gemini-carbon"
+    assert up.event_slug(KALSHI_URL) == "kxacme-26nov"
+    assert up.event_slug("https://example.com/markets/x") == "" and up.event_slug(None) == ""
+
+
+def test_a_kalshi_market_never_settles_early():
+    assert up.settled_early(NVIDIA[0]) and not up.settled_early(dict(NVIDIA[0], source="kalshi"))
+
+
+def test_per_day_of_one():
+    picks = [_pk("a", "Will Acme buy Globex?"), _pk("b", "Will Initech buy Hooli?")]
+    days = {"2026-11-18": dict(_list("2026-11-18"), picks=picks)}
+    doc = up.make_doc(days, to_epoch("2026-11-20T15:00:00Z"), per_day=1)
+    assert doc["rules"]["per_day"] == 1 and doc["rules"]["at_least"] == 1 and doc["days"][0]["picks"] == picks[:1]
+    ms = [_market("a", "Will Acme buy Globex?", "Acme", "ea"), _market("b", "Will Initech buy Hooli?", "Initech", "eb")]
+    checks = {c: up.judge.settle(_check("weak", "It happened.")) for c in ("a", "b")}
+    d = up.run_day("2026-11-12", ms, store.connect(":memory:"), {}, checks, per_day=1)
+    assert d["checked"] == 2 and len(d["picks"]) == 1, d
+
+
+def test_same_story_of_open_cards():
+    def card(question, kind):
+        return {"id": question, "question": question, "kind": kind}
+    best = card("Will Sinners win Best Picture at the Oscars?", "jury_prize")
+    assert up.same_story(best, [card("Will Timothee Chalamet host the Oscars?", "jury_prize")]) is None
+    # one person leaving is one story, however the post is worded; two stories about a person are not
+    lutnick = card("Will Howard Lutnick leave the Trump administration before Jul 1, 2027?", "us_official")
+    other = card("Howard Lutnick out as Secretary of Commerce by January 31, 2027?", "us_official")
+    assert up.same_story(lutnick, [other]) is other
+    visits = [card(f"Will Howard Lutnick visit {x} before Jul 1, 2027?", "meeting_or_visit") for x in ("Cuba", "Peru")]
+    assert up.same_story(visits[0], visits[1:]) is None
+    ship = card("Will SpaceX launch another Starship before Feb 1, 2027?", "space_launch")
+    assert up.same_story(ship, [card("Will two SpaceX Starships dock together?", "space_launch")]) is None
+    kylie = card("Kylie Jenner and Timothée Chalamet engaged in 2026?", "couple")
+    twin = card("Will Kylie Jenner and Timothée Chalamet get engaged in 2026?", "couple")
+    assert up.same_story(kylie, [best, twin]) is twin
+    assert up.same_story(kylie, [dict(twin, kind="deal")]) is None
+    assert up.same_story(dict(kylie, kind=None), [dict(twin, kind=None)]) is None
+
+
+def test_same_story():
+    p = _pk("k", "Will Jensen Huang rejoin NVIDIA?", kind="company_exec")
+    twin = _pk("t", "Will Jensen Huang return as NVIDIA CEO?")
+    other = _pk("o", "Will NVIDIA buy Arm?", kind="deal")
+    assert up.same_story(p, [other, twin]) is twin
+    assert up.same_story(p, [other]) is None                           # two stories about one company
+    assert up.same_story(p, [dict(other, kind="company_exec")])        # one name and the same kind
+    elon = _pk("e", "Will Elon Musk leave the Tesla board?", kind="company_exec")
+    assert up.same_story(elon, [_pk("r", "Will Elon Musk buy Ryanair?", kind="deal")]) is None   # one person
+    assert up.same_story(p, [dict(twin, closed="2026-11-27T17:00:00+00:00")]) is None
+    assert up.same_story(p, [twin, dict(twin, condition_id="t2")]) is twin
+    assert up.same_story(_pk("x", "Will Acme fold?"), [_pk("y", "Is Acme sold?")]) is None      # no kind
+    assert up.same_story(_pk("x", "Who wins at the Oscars?"), [_pk("y", "Who hosts the Oscars?")]) is None
 
 
 if __name__ == "__main__":

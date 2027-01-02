@@ -534,6 +534,17 @@ def build_ranking(prep, insiders, traders):
     }
 
 
+# ── A Kalshi card's two figures ──────────────────────────────────────────────
+
+def purchase_figures(timeline):
+    """A Kalshi card's topPurchase (the timeline whale with the most dollars; None when there is none) and
+    largePurchases (the whales' dollars added up)."""
+    whales = timeline.get("whales") or []
+    top = max(whales, key=lambda w: w["dollar"] or 0, default=None)
+    return {"topPurchase": top and {"dollars": top["dollar"], "odds": top["odds"], "profit": top["profit"]},
+            "largePurchases": rs(sum(w["dollar"] or 0 for w in whales), 0)}
+
+
 # ── The card against the page (python3 -m backend.site check, the tests) ─────
 
 def card_problems(entry, page):
@@ -542,7 +553,8 @@ def card_problems(entry, page):
     the site computes them: the Timeline tab's whale bettors and crowd (web/src/views/timeline/stats.ts, no
     range), the Flagged traders tab's tiles (web/src/views/traders/model.ts), the card's preview (build_preview of
     the page's own timeline and traders), the flagged winnings (the net profit of the page's whales whose wallet is
-    flagged) and, when scored, the Insider score's band counts. One line per difference; [] when they agree."""
+    flagged), when scored, the Insider score's band counts and, on Kalshi, purchase_figures. One line per difference;
+    [] when they agree."""
     out = []
     tl, tr = page.get("timeline") or {}, page.get("traders")
 
@@ -593,6 +605,10 @@ def card_problems(entry, page):
             scored[t["spectrum"]["band"]] = scored.get(t["spectrum"]["band"], 0) + 1
     if bands != scored:
         differ("Insider score whales by band", bands, scored)
+    if "kalshi" in (entry.get("source"), page.get("source")):
+        for key, here in purchase_figures(tl).items():
+            if entry.get(key) != here:
+                differ(key, entry.get(key), here)
     return out
 
 
@@ -650,6 +666,10 @@ def export_one(m, clean, insiders=None, spectrum=None):
     summary = spectrum_summary(traders, prep)
     if summary is not None:
         entry["spectrum"] = summary
+    if m.get("source") == "kalshi":
+        for out in (entry, payload):
+            out.update(source=m["source"], url=m["url"])
+        entry.update(purchase_figures(timeline))
     return entry, payload
 
 

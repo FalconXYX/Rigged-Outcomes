@@ -388,6 +388,12 @@ def test_first_report_and_settled_late_in_code():
                                                            "endDate": "2026-12-31T00:00:00Z"}), q
 
 
+def test_prompt_names_the_site():
+    assert judge.prompt("polymarket") == judge.JUDGE_PROMPT
+    k = judge.prompt("kalshi")
+    assert "Kalshi settles" in k and "Polymarket" not in k
+
+
 def test_prompt_closed_check_6():
     p = judge.JUDGE_PROMPT
     assert judge.PROMPT_VERSION == "closed-check-6"                    # a new prompt checks every market again

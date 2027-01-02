@@ -291,9 +291,14 @@ def pool_reason(m, event, min_volume):
 MARKET_KEYS = ("id", "conditionId", "question", "slug", "description", "resolutionSource", "outcomes",
                "outcomePrices", "volume", "volumeNum", "endDate", "startDate", "createdAt", "updatedAt",
                "closedTime", "umaResolutionStatus", "resolutionStatus", "negRisk", "negRiskMarketID", "closed",
-               "active", "archived", "groupItemTitle", "gameId", "sportsMarketType", "tags")
+               "active", "archived", "groupItemTitle", "gameId", "sportsMarketType", "tags", "url", "source", "step")
 EVENT_KEYS = ("id", "ticker", "slug", "title", "seriesSlug", "series", "tags", "sport", "gameId", "negRisk",
-              "startDate", "endDate", "creationDate")
+              "startDate", "endDate", "creationDate", "url", "source")
+
+
+def link(item, fallback):
+    """A market's or event's own "url" when it is Kalshi's, else fallback (the Polymarket address)."""
+    return item.get("url") if item.get("source") == "kalshi" else fallback
 
 
 def slim_market(m):

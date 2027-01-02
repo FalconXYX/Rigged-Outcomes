@@ -156,6 +156,12 @@ def test_paid_out_reads_a_v2_markets_own_resolution_too():
     assert filters.paid_out(market(outcomePrices='["1", "0"]', resolutionStatus="proposed")) is None
 
 
+def test_slim_market_keeps_url_and_source():
+    s = filters.slim_market({"source": "kalshi", "url": "u", "events": [{"source": "kalshi", "url": "v"}]})
+    assert (s["source"], s["url"]) == ("kalshi", "u") and s["events"] == [{"source": "kalshi", "url": "v"}]
+    assert filters.link(s, "p") == "u" and filters.link({"url": "u"}, "p") == "p"
+
+
 def test_pool_reason():
     end = "2026-11-20T00:00:00Z"
     r = lambda **kw: filters.pool_reason(market(**{"endDate": end, **kw}), event=None, min_volume=10_000)  # noqa: E731

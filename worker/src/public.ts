@@ -1,11 +1,11 @@
 // What any visitor can do, with no sign-in: read and add timeline markers (and undo their own for 24
 // hours), put an open market on the site's one watchlist or take it off, and add a closed one to the main
 // page (which queues its add run and wakes the step function at once, queue.ts and wake.ts). A market pasted as
-// a Polymarket link on the home page is looked up on Polymarket (polymarket.ts), then added or watched the same
-// way. Every write carries a Turnstile token (a marker's undo carries the token its add returned instead), checked
-// before a daily limit is spent, and may only touch what the job listed in the catalog or what Polymarket itself
-// lists at a pasted link; the browser never supplies a market's text. The owner, with the job token, lists a
-// market's markers and removes any of them (backend.markers).
+// a Polymarket or kalshi.com link on the home page is looked up on that site (polymarket.ts, kalshi.ts), then
+// added or watched the same way; Kalshi's only with KALSHI on. Every write carries a Turnstile token (a marker's
+// undo carries the token its add returned instead), checked before a daily limit is spent, and may only touch what
+// the job listed in the catalog or what the site itself lists at a pasted link; the browser never supplies a
+// market's text. The owner, with the job token, lists a market's markers and removes any of them (backend.markers).
 
 import { MARKET_RANGES, MAX_MARKETS } from "./blobs";
 import { CONTRACT, toronto } from "./contract";
@@ -20,6 +20,7 @@ import {
   cleanLabel,
   fail,
   json,
+  kalshiOn,
   names,
   noContent,
   normSlug,
@@ -33,22 +34,43 @@ import {
   turnstile,
   visitorOf,
 } from "./lib";
+import { TICKER, fetchKalshiMarket, kalshiCid, lookupKalshi, parseKalshiLink } from "./kalshi";
 import { isBlocked, levelOf, readBudget } from "./ledger";
-import { type GammaMarket, SLUG, fetchMarket, isoUtc, linkSlug, linkStory, lookupLink, parseLink } from "./polymarket";
+import { type GammaMarket, LINK_PREFIX, type Looked, SLUG, fetchMarket, isoUtc, linkSlug, linkStory, lookupLink, parseLink } from "./polymarket";
 import { graphJobs, runId } from "./queue";
 import { wakeReady } from "./wake";
 
 /** Live markers a market's timeline holds at most. */
 const MARKERS_MAX = 60;
-/** Pasted-link watches at most: anyone can paste any open market, and the daily run asks Polymarket about each. */
+/** Pasted-link watches at most, both sites' together: anyone can paste any open market, and the daily run asks about each. */
 const LINK_WATCHES_MAX = 500;
 const UNDO_TOKEN = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** An Open now card's story (up to 200 characters), or a pasted market's ("link:<market slug>", polymarket.ts). */
-function story(v: unknown): string {
-  const s = text(v, "story", 5 + 250);
-  if (s.length > 200 && linkSlug(s) === null) fail(400, "bad_request", "story must be a string of 1 to 200 characters.");
+/** The story of a Kalshi market watched from a pasted link: "link:kalshi:<ticker>". */
+const KALSHI_LINK = `${LINK_PREFIX}kalshi:`;
+
+/** Whose pasted market a story names, or null for an Open now card's story. */
+export function pastedOf(story: string): { site: "Polymarket" | "Kalshi"; slug: string } | null {
+  if (story.startsWith(KALSHI_LINK)) {
+    const slug = story.slice(KALSHI_LINK.length);
+    return TICKER.test(slug) ? { site: "Kalshi", slug } : null;
+  }
+  const slug = linkSlug(story);
+  return slug === null ? null : { site: "Polymarket", slug };
+}
+
+/** A story of Kalshi's, which with KALSHI off is as one the catalog does not hold. */
+const kalshiStory = (s: string) => s.startsWith("kalshi:") || s.startsWith(KALSHI_LINK);
+
+/**
+ * An Open now card's story (up to 200 characters, after "kalshi:" for a Kalshi card), or a pasted market's.
+ * Without `kalshi`, Kalshi's forms get no room of their own.
+ */
+function story(v: unknown, kalshi: boolean): string {
+  const s = text(v, "story", (kalshi ? KALSHI_LINK.length : LINK_PREFIX.length) + 250);
+  const max = kalshi && s.startsWith("kalshi:") ? 207 : 200;
+  if (s.length > max && (kalshi ? pastedOf(s) : linkSlug(s)) === null) fail(400, "bad_request", "story must be a string of 1 to 200 characters.");
   return s;
 }
 
@@ -191,38 +213,40 @@ const onWatchlist = (env: Ctx["env"], s: string) => env.DB.prepare("SELECT 1 FRO
 
 /** Whether an open card's market is on the site's watchlist (the same answer for every visitor). */
 export async function getWatch({ env, url }: Ctx): Promise<Response> {
-  const s = story(url.searchParams.get("story") ?? "");
+  const s = story(url.searchParams.get("story") ?? "", kalshiOn(env));
+  if (!kalshiOn(env) && kalshiStory(s)) return json({ listed: false, watching: false });
   const [listed, on] = await env.DB.batch([
     env.DB.prepare("SELECT 1 FROM catalog WHERE kind = 'open' AND id = ?").bind(s),
     onWatchlist(env, s),
   ]);
-  // a pasted market can always be watched (its watch checked it on Polymarket)
-  return json({ listed: listed.results.length > 0 || linkSlug(s) !== null, watching: on.results.length > 0 });
+  // a pasted market can always be watched (its watch checked it on its site)
+  return json({ listed: listed.results.length > 0 || pastedOf(s) !== null, watching: on.results.length > 0 });
 }
 
 /**
  * Put an open card's market on the site's watchlist, for everyone, or a market pasted as a link (its story
- * "link:<market slug>", which Polymarket must have, still without a result: the daily run sends it to the main page
+ * "link:<market slug>" or "link:kalshi:<ticker>", which its site must have, still without a result: the daily run sends it to the main page
  * once it closes with one, watchlist.sync.story_markets; a resolved one is Add's, 409 resolved). Already on it:
  * nothing changes and no limit is spent.
  */
 export async function watch({ req, env }: Ctx): Promise<Response> {
   const body = await readBody(req, BODY.visitor);
-  const s = story(body.story);
-  const pasted = linkSlug(s);
+  const s = story(body.story, kalshiOn(env));
+  const off = !kalshiOn(env) && kalshiStory(s);
+  const pasted = off ? null : pastedOf(s);
   await turnstile(req, env, body.token, "watch");
   const visitor = await visitorOf(req, env);
   if (pasted === null) {
-    const listed = await env.DB.prepare("SELECT 1 FROM catalog WHERE kind = 'open' AND id = ?").bind(s).first();
+    const listed = !off && (await env.DB.prepare("SELECT 1 FROM catalog WHERE kind = 'open' AND id = ?").bind(s).first());
     if (!listed) fail(404, "unknown_story", "That market has left the open list.");
   }
   if (await onWatchlist(env, s).first()) return json({ watching: true });
   if (pasted !== null) {
     const links = await env.DB.prepare("SELECT count(*) AS n FROM watches WHERE story LIKE 'link:%'").first<number>("n");
     if ((links ?? 0) >= LINK_WATCHES_MAX) fail(409, "watchlist_full", `The watchlist holds ${LINK_WATCHES_MAX} pasted markets.`);
-    await quota(req, env, "lookup", visitor); // a made-up link asks Polymarket too
-    const m = await fetchMarket(env, pasted);
-    if (!m) fail(404, "unknown_link", "Polymarket has no market at that link.");
+    await quota(req, env, "lookup", visitor); // a made-up link asks its site too
+    const m = await (pasted.site === "Kalshi" ? fetchKalshiMarket : fetchMarket)(env, pasted.slug);
+    if (!m) unknownLink(pasted.site);
     // a resolved market comes in only through Add and its own daily limit; a 50-50 one is never added
     if (m.state === "resolved") fail(409, "resolved", "That market has closed with a winner: add it instead.");
     if (m.state === "void") fail(409, "void", "That market has closed with no single winner.");
@@ -238,7 +262,9 @@ export async function watch({ req, env }: Ctx): Promise<Response> {
  * Already off: nothing changes and no limit is spent.
  */
 export async function unwatch({ req, env, url }: Ctx): Promise<Response> {
-  const s = story(url.searchParams.get("story") ?? "");
+  const raw = url.searchParams.get("story") ?? "";
+  // Kalshi's forms even with KALSHI off: taking a story off still works
+  const s = story(raw, kalshiOn(env) || kalshiStory(raw));
   const body = await readBody(req, BODY.visitor);
   await turnstile(req, env, body.token, "unwatch");
   const visitor = await visitorOf(req, env);
@@ -264,6 +290,9 @@ const publicRequest = (r: RequestRow) => ({ status: takenOff(r) ? "removed" : r.
 
 const REQUEST_ROW = "SELECT status, name, decided_at, done_at, note, slug, winner FROM requests WHERE condition_id = ?";
 
+/** The catalog's closed pick of a condition id; with ?2 = 0 (KALSHI off) a kalshi.com one is not held. */
+const CLOSED_PICK = "FROM catalog WHERE kind = 'closed' AND id = ?1 AND (?2 OR json_extract(data, '$.url') NOT LIKE 'https://kalshi.com/%')";
+
 /**
  * A closed market's state for a visitor's card, which open pages ask every 15 seconds while it is on its way.
  * Nothing is restarted from here: the queue retries a step, and the cron's watchdog mends an add left with no run.
@@ -271,25 +300,29 @@ const REQUEST_ROW = "SELECT status, name, decided_at, done_at, note, slug, winne
 export async function getRequest({ env, url }: Ctx): Promise<Response> {
   const cid = conditionId(url.searchParams.get("cid"));
   const [listed, row] = await env.DB.batch([
-    env.DB.prepare("SELECT 1 FROM catalog WHERE kind = 'closed' AND id = ?").bind(cid),
+    env.DB.prepare(`SELECT 1 ${CLOSED_PICK}`).bind(cid, kalshiOn(env) ? 1 : 0),
     env.DB.prepare(REQUEST_ROW).bind(cid),
   ]);
   const r = row.results[0] as RequestRow | undefined;
   return json({ listed: listed.results.length > 0, request: r ? publicRequest(r) : null });
 }
 
+function unknownLink(site: "Polymarket" | "Kalshi"): never {
+  fail(404, site === "Kalshi" ? "kalshi_unknown_link" : "unknown_link", `${site} has no market at that link.`);
+}
+
 /**
- * A pasted market's request fields, from Polymarket (the fields the catalog's closed picks hold, as the daily run
+ * A pasted market's request fields, from its site (the fields the catalog's closed picks hold, as the daily run
  * sends a watched market's: watchlist.sync.watched_request): it must be the market of `cid`, closed with a winner.
  */
-function pastedPick(m: GammaMarket | null, cid: string): Record<string, string> {
-  if (!m || m.condition_id !== cid) fail(404, "unknown_link", "Polymarket has no market at that link.");
+function pastedPick(m: GammaMarket | null, cid: string, site: "Polymarket" | "Kalshi"): Record<string, string> {
+  if (!m || m.condition_id !== cid) unknownLink(site);
   if (m.state !== "resolved" || !m.winner || !m.closed_at) fail(409, "not_resolved", "That market has not closed with a winner.");
   return {
     condition_id: cid,
     slug: m.slug,
     question: m.question,
-    url: `https://polymarket.com/event/${m.event_slug ?? m.slug}`,
+    url: m.url ?? `https://polymarket.com/event/${m.event_slug ?? m.slug}`,
     winner: m.winner,
     closed: isoUtc(m.closed_at),
     day: toronto(m.closed_at).day,
@@ -305,18 +338,20 @@ function pastedPick(m: GammaMarket | null, cid: string): Record<string, string> 
  * page), which is approved again with a run of its own, like a new add, unless it is too large to ever add (409
  * add_failed). While the month's share of the budget blocks adds a new one is 429 busy. The question, links and dates are
  * copied from the catalog's pick, or for a market pasted as a link (`market`: its slug, with its condition id) read
- * from Polymarket (pastedPick).
+ * from its site (pastedPick): Kalshi's when the condition id is the hash of `market` in capitals.
  */
 export async function addRequest({ req, env, waitUntil, clock }: Ctx): Promise<Response> {
   const body = await readBody(req, BODY.visitor);
   const cid = conditionId(body.condition_id);
-  const pasted = body.market === undefined ? null : marketSlug(body.market);
+  const ticker = kalshiOn(env) && typeof body.market === "string" && TICKER.test(body.market) ? body.market : null;
+  const kalshi = ticker !== null && cid === (await kalshiCid(ticker.toUpperCase()));
+  const pasted = body.market === undefined ? null : kalshi ? ticker : marketSlug(body.market);
   await turnstile(req, env, body.token, "request");
   const visitor = await visitorOf(req, env);
 
   const [existing, pick] = await env.DB.batch([
     env.DB.prepare(REQUEST_ROW).bind(cid),
-    env.DB.prepare("SELECT slug, data FROM catalog WHERE kind = 'closed' AND id = ?").bind(cid),
+    env.DB.prepare(`SELECT slug, data ${CLOSED_PICK}`).bind(cid, kalshiOn(env) ? 1 : 0),
   ]);
   const old = existing.results[0] as RequestRow | undefined;
   if (old && (old.status !== "failed" || takenOff(old))) return json({ request: publicRequest(old) });
@@ -331,8 +366,8 @@ export async function addRequest({ req, env, waitUntil, clock }: Ctx): Promise<R
   let d: Record<string, string>;
   if (p) d = JSON.parse(p.data) as Record<string, string>;
   else if (pasted !== null) {
-    await quota(req, env, "lookup", visitor, [], await clock()); // a made-up link asks Polymarket too
-    d = pastedPick(await fetchMarket(env, pasted), cid);
+    await quota(req, env, "lookup", visitor, [], await clock()); // a made-up link asks its site too
+    d = pastedPick(await (kalshi ? fetchKalshiMarket : fetchMarket)(env, pasted), cid, kalshi ? "Kalshi" : "Polymarket");
   } else fail(404, "not_listed", "That market is no longer on the closed list.");
   const onMain = await env.DB.prepare("SELECT 1 FROM catalog WHERE kind = 'market' AND slug = ?").bind(normSlug(d.slug)).first();
   if (onMain) fail(409, "on_main", "That market is already on the main page.");
@@ -371,40 +406,46 @@ export async function addRequest({ req, env, waitUntil, clock }: Ctx): Promise<R
 
 // ---------- a pasted link: "+ Add a market" on the home page ----------
 
-/** Each link's Polymarket answer, kept 60 s in this isolate (a visitor's states are always read fresh from D1). */
-const LOOKUP_CACHE = new Map<string, { at: number; got: Awaited<ReturnType<typeof lookupLink>> }>();
+/** Each link's answer from its site, kept 60 s in this isolate (a visitor's states are always read fresh from D1). */
+const LOOKUP_CACHE = new Map<string, { at: number; got: Looked | null }>();
 const LOOKUP_MS = 60_000;
 
 /**
- * GET /api/lookup?link=<a Polymarket link>: its event and markets as Polymarket has them (polymarket.ts lookupLink),
+ * GET /api/lookup?link=<a Polymarket or kalshi.com link>: its event and markets as that site has them (polymarket.ts
+ * lookupLink, kalshi.ts lookupKalshi; Kalshi's carry `source` and `url`),
  * each with what the site holds of it: `main`, its page name once on the main page; `request`, its add (the
  * public shape GET /api/request gives); `story` and `watching`, its watch. `pick` is the market the link names
- * (or an event's only market). 400 bad_link for anything but a market link on polymarket.com, 404 unknown_link
- * when Polymarket has nothing there, 502 polymarket_down when it does not answer. Every answer spends one of the
+ * (or an event's only market). 400 bad_link for anything but a market link on polymarket.com (or, with KALSHI on,
+ * kalshi.com), 404 unknown_link (kalshi_unknown_link) when the site has nothing there, 502 polymarket_down
+ * (kalshi_down) when it does not answer. Every answer spends one of the
  * day's lookups, a kept one too: it still reads the states of up to 100 markets from D1.
  */
 export async function lookup({ req, env, url }: Ctx): Promise<Response> {
   // an <img> or script on another site would spend its visitors' lookups: browsers mark such requests themselves
   if (req.headers.has("sec-fetch-site") && !names(env.ALLOWED_ORIGINS).includes(req.headers.get("origin") ?? "")) fail(403, "bad_origin", "Lookups are for the site's own pages.");
-  const link = parseLink(url.searchParams.get("link"));
-  if (!link) fail(400, "bad_link", "That is not a link to a market on polymarket.com.");
+  const raw = url.searchParams.get("link");
+  const ticker = kalshiOn(env) ? parseKalshiLink(raw) : null;
+  const link = ticker === null ? parseLink(raw) : null;
+  if (ticker === null && !link) fail(400, "bad_link", "That is not a link to a market on polymarket.com.");
   await quota(req, env, "lookup", await visitorOf(req, env));
-  const key = `${link.event ?? ""}|${link.market ?? ""}`;
+  // a Polymarket key always holds "|", which no ticker does
+  const key = link ? `${link.event ?? ""}|${link.market ?? ""}` : `kalshi:${ticker}`;
   let hit = LOOKUP_CACHE.get(key);
   // fresh: the "+ Add a market" box after Watch was refused as resolved, which must not get the minute-old copy
   if (!hit || Date.now() - hit.at > LOOKUP_MS || url.searchParams.has("fresh")) {
-    hit = { at: Date.now(), got: await lookupLink(env, link) };
+    hit = { at: Date.now(), got: link ? await lookupLink(env, link) : await lookupKalshi(env, ticker!) };
     if (LOOKUP_CACHE.size > 200) LOOKUP_CACHE.clear();
     LOOKUP_CACHE.set(key, hit);
   }
   const got = hit.got;
-  if (!got) fail(404, "unknown_link", "Polymarket has no market at that link.");
+  if (!got) unknownLink(link ? "Polymarket" : "Kalshi");
+  const storyOf = (m: GammaMarket) => (m.source ? `${KALSHI_LINK}${m.slug}` : linkStory(m.slug));
   const each = (f: (m: GammaMarket) => string) => JSON.stringify(got.markets.map(f));
   const [reqs, watched, main] = await env.DB.batch([
     env.DB.prepare("SELECT condition_id, status, name, decided_at, done_at, note FROM requests WHERE condition_id IN (SELECT value FROM json_each(?))").bind(
       each((m) => m.condition_id),
     ),
-    env.DB.prepare("SELECT story FROM watches WHERE story IN (SELECT value FROM json_each(?))").bind(each((m) => linkStory(m.slug))),
+    env.DB.prepare("SELECT story FROM watches WHERE story IN (SELECT value FROM json_each(?))").bind(each(storyOf)),
     env.DB.prepare("SELECT id, slug FROM catalog WHERE kind = 'market' AND slug IN (SELECT value FROM json_each(?))").bind(each((m) => m.slug)),
   ]);
   const rows = new Map((reqs.results as (RequestRow & { condition_id: string })[]).map((r) => [r.condition_id, r]));
@@ -424,8 +465,9 @@ export async function lookup({ req, env, url }: Ctx): Promise<Response> {
         closed_at: m.closed_at,
         main: pages.get(m.slug) ?? null,
         request: r ? publicRequest(r) : null,
-        story: linkStory(m.slug),
-        watching: on.has(linkStory(m.slug)),
+        story: storyOf(m),
+        watching: on.has(storyOf(m)),
+        ...(m.source && { source: m.source, url: m.url }),
       };
     }),
   });

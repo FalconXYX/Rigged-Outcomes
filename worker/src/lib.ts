@@ -20,10 +20,14 @@ export interface Env {
   TURNSTILE_HOSTNAMES: string;
   TURNSTILE_STRICT: string;
   DEV: string;
+  /** "on": Kalshi runs as well as Polymarket (kalshiOn). */
+  KALSHI?: string;
   /** The step function: https://<vercel project>/api/step (with DEV=on, a local one may stand in). */
   STEP_URL?: string;
   /** Polymarket's Gamma API for a pasted link's lookup (polymarket.ts): https only; unset, Polymarket's own. */
   GAMMA_URL?: string;
+  /** Kalshi's API for a pasted link's lookup (kalshi.ts), as GAMMA_URL. */
+  KALSHI_URL?: string;
 }
 
 /**
@@ -234,6 +238,87 @@ export async function safeEqual(a: string, b: string): Promise<boolean> {
 }
 
 export const dev = (env: Env) => env.DEV === "on";
+export const kalshiOn = (env: Env) => env.KALSHI === "on";
+
+// ---------- a pasted link, and the site it names ----------
+
+/** The path of an http(s) address on one of `hosts` (no user, password or port), in lower-case parts, or null. */
+export function linkParts(raw: unknown, hosts: string[]): string[] | null {
+  if (typeof raw !== "string") return null;
+  let s = raw.trim();
+  if (!s || s.length > 1000 || /\s/.test(s)) return null;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = `https://${s}`;
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    return null;
+  }
+  if ((u.protocol !== "https:" && u.protocol !== "http:") || u.username || u.password || u.port) return null;
+  if (!hosts.includes(u.hostname.toLowerCase())) return null;
+  try {
+    return u.pathname.split("/").filter(Boolean).map((p) => decodeURIComponent(p).toLowerCase());
+  } catch {
+    return null;
+  }
+}
+
+/** An API's base URL: the stand-in `v` (https only, unless DEV=on lets a local one in), else the site's `own`. */
+export function apiBase(env: Env, v: string | undefined, own: string): string {
+  const s = (v ?? "").trim().replace(/\/+$/, "");
+  if (!s) return own;
+  if (s.startsWith("https://")) return s;
+  return dev(env) && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(s) ? s : own;
+}
+
+/** A site's answer to one request is read up to this many bytes (an event of a hundred markets is about 1 MB). */
+const API_MAX_BYTES = 4 * 1024 * 1024;
+const API_TIMEOUT_MS = 8000;
+
+/**
+ * One GET of a market site: its JSON, or null for 404 (and 400/422: "no such slug"); 502 <site>_down otherwise.
+ * Kalshi's allowance is per second and counted by address, which Workers share: its 429 is asked again once.
+ */
+export async function apiGet(base: string, path: string, site: "Polymarket" | "Kalshi", again = site === "Kalshi"): Promise<unknown> {
+  const [tag, code] = site === "Kalshi" ? ["kalshi", "kalshi_down"] : ["gamma", "polymarket_down"];
+  let res: Response;
+  try {
+    res = await fetch(`${base}${path}`, {
+      headers: { accept: "application/json", "user-agent": "rigged-outcomes-api" },
+      signal: AbortSignal.timeout(API_TIMEOUT_MS),
+    });
+  } catch (e) {
+    log({ event: `${tag}_unreachable`, path: path.split("?")[0], error: String(e) });
+    fail(502, code, `${site} did not answer.`);
+  }
+  if ([400, 404, 422].includes(res.status)) {
+    await res.body?.cancel();
+    return null;
+  }
+  if (res.status === 429 && again) {
+    await res.body?.cancel();
+    await new Promise((r) => setTimeout(r, 1000));
+    return apiGet(base, path, site, false);
+  }
+  if (!res.ok || !res.body) {
+    log({ event: `${tag}_refused`, path: path.split("?")[0], status: res.status });
+    await res.body?.cancel();
+    fail(502, code, `${site} answered ${res.status}.`);
+  }
+  let bytes: Uint8Array | null;
+  try {
+    bytes = await readCapped(res.body, API_MAX_BYTES);
+  } catch (e) {
+    log({ event: `${tag}_unreadable`, path: path.split("?")[0], error: String(e) });
+    fail(502, code, `${site}'s answer was cut off.`);
+  }
+  if (!bytes) fail(502, code, `${site}'s answer was too large.`);
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    fail(502, code, `${site}'s answer was not JSON.`);
+  }
+}
 
 /**
  * The address a visitor counts under: an IPv4 address as it is, and an IPv6 one as its /64 network

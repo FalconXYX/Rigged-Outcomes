@@ -148,6 +148,12 @@ For each market return:
 Markets:
 """
 
+
+def prompt(site):
+    """JUDGE_PROMPT naming the site whose markets it screens."""
+    return JUDGE_PROMPT.replace("Polymarket", "Kalshi") if site == "kalshi" else JUDGE_PROMPT
+
+
 QUERY_SCHEMA = {
     "type": "object",
     "properties": {"queries": {"type": "array", "items": {

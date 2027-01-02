@@ -97,7 +97,8 @@ def describe(e):
         import requests
         from pipeline.polymarket_api import PolymarketAPIError
         from watchlist import ai, news, sync
-        who = ("Polymarket did not answer" if isinstance(e, PolymarketAPIError) else
+        site = "Kalshi" if "kalshi.com" in str(getattr(e, "url", None) or "") else "Polymarket"
+        who = (f"{site} did not answer" if isinstance(e, PolymarketAPIError) else
                "Google News did not answer" if isinstance(e, news.NewsError) else
                "the model did not answer" if isinstance(e, ai.GeminiError) else
                "the site's API did not answer" if isinstance(e, sync.ApiError) else

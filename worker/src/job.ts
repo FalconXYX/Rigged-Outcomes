@@ -119,7 +119,8 @@ const CATALOG_KINDS = {
     entry(v: unknown, at: string): Entry {
       const e = obj(v, at);
       const d = {
-        story: text(e.story, `${at}.story`, 200),
+        // a Kalshi card's story is "kalshi:" and then up to the same 200
+        story: text(e.story, `${at}.story`, typeof e.story === "string" && e.story.startsWith("kalshi:") ? 207 : 200),
         question: text(e.question, `${at}.question`, 1000),
         url: link(text(e.url, `${at}.url`, 1000), 1000),
       };
@@ -263,8 +264,8 @@ export async function done({ req, env }: Ctx): Promise<Response> {
       note: clip(r.note, 500),
     };
   });
-  // an Open now card's story, or a pasted market's ("link:<market slug>", polymarket.ts)
-  const watched = list(body.watched ?? [], "watched", 1000).map((v, i) => text(v, `watched[${i}]`, 5 + 250));
+  // an Open now card's story, or a pasted market's ("link:<market slug>" or "link:kalshi:<ticker>", public.ts)
+  const watched = list(body.watched ?? [], "watched", 1000).map((v, i) => text(v, `watched[${i}]`, 12 + 250));
   const run =
     body.run === undefined || body.run === null
       ? null

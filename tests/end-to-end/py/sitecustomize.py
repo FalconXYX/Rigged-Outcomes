@@ -11,7 +11,8 @@ reach:
              otherwise. Each call is one line in $E2E_LOG_DIR/gemini.jsonl; a model request's line also has its
              model, the mode that answered it (null: the answer above), its prompt ("probe", "names", "steps",
              "out" or "other"), the sha1 of its input (16 hex characters) and worker_at (the Worker's clock while
-             a step runs, backend.outcomes.now()).
+             a step runs, backend.outcomes.now()). With E2E_GEMINI=real every Gemini request is sent instead, and is
+             still one line there, with its real status (none when no answer came); no key or header is logged.
   Models     the file $E2E_MODELS_FILE (stack.mjs: <state>/models.txt, empty at start; stack.models() writes it),
              read on every call: one line a model, "<model> <mode> [N]". For a model with a line, Open now's
              check that its model is free (the probe, "Reply with the word ok.") and Open now's three prompts
@@ -46,6 +47,7 @@ reach:
              $E2E_LOG_DIR/polymarket.jsonl.
   production parthjain.ca, any *.workers.dev Worker and api.github.com are refused as a connection error, so a
              mistake in the harness (a production address in a setting) fails loudly instead of writing there.
+  Kalshi     any host ending in kalshi.com is refused the same way, unless the run sets E2E_KALSHI=1.
 
 Polymarket, Google News and the stack's own local Worker are reached as usual.
 """
@@ -444,6 +446,17 @@ if os.environ.get("E2E_STUB") == "1":
             host = (urlparse(request.url).hostname or "").lower()
             if host == "generativelanguage.googleapis.com":
                 path = urlparse(request.url).path
+                if os.environ.get("E2E_GEMINI") == "real":
+                    kind = "models" if request.method == "GET" else \
+                        "decisions" if path.endswith("/decisions") else "model"
+                    extra = _fields(request) if kind == "model" else {}
+                    try:
+                        r = _send(self, request, *args, **kwargs)
+                    except Exception:
+                        _note(kind, request, None, **extra)
+                        raise
+                    _note(kind, request, r.status_code, **extra)
+                    return r
                 if request.method == "GET" and "/models" in path:
                     _note("models", request, 200)
                     return _answer(request, 200, {"models": [{"name": "models/gemini-flash-latest",
@@ -474,6 +487,8 @@ if os.environ.get("E2E_STUB") == "1":
                 return r
             if any(host == b or host.endswith("." + b) for b in _BLOCKED):
                 raise requests.exceptions.ConnectionError(f"e2e: {host} is production; the harness never reaches it")
+            if host.endswith("kalshi.com") and os.environ.get("E2E_KALSHI") != "1":
+                raise requests.exceptions.ConnectionError(f"e2e: {host} is real Kalshi; only with E2E_KALSHI=1")
             return _send(self, request, *args, **kwargs)
 
         requests.adapters.HTTPAdapter.send = send

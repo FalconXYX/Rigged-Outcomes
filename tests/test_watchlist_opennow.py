@@ -260,6 +260,8 @@ def test_the_card_shows_polymarkets_own_question():
     assert O.resolving_sentence("The resolution source is Acme's own press release. More text.") == \
         "The resolution source is Acme's own press release."
     assert O.resolving_sentence("Some text only") == "Some text only" and O.resolving_sentence("") == ""
+    rule = "This market resolves to Yes if Donald J. Roe Jr. is named U.S. Envoy by June 30."     # not cut at "U.S."
+    assert O.resolving_sentence(f"Background first. {rule} Otherwise No.") == rule
     # after "leave", a title becomes an office and a bare body takes "the" (who knows first still takes the names)
     for post, want in (("Secretary of Commerce", "office as Secretary of Commerce"), ("Senate", "the Senate"),
                        ("Israel's prime minister", "office as Israel's prime minister"),
@@ -961,6 +963,55 @@ def test_outcome_shapes_split_and_whole():
     assert O.text_sha1(both) == O.text_sha1(one)
     assert O.same_deadlines(["2026-12-30", "2026-12-31", "2027-01-31"]) == {
         "2026-12-30": "2026-12-31", "2026-12-31": "2026-12-31", "2027-01-31": "2027-01-31"}
+
+
+def _kalshi_event(eid, title, labels, end="2027-01-01T05:00:00Z"):
+    url = f"https://kalshi.com/markets/{eid}"
+    ms = [market(f"{eid}-{i}", f"{title}: {x}", end=end, description=f"If {x}, then the market resolves to Yes.",
+                 groupItemTitle=x, source="kalshi", url=url) for i, x in enumerate(labels)]
+    return event(eid, title, ms, source="kalshi", url=url)
+
+
+def test_kalshi_number_steps_rules_until_and_link():
+    steps = _kalshi_event("KXN", "How many widgets?", ["Above 10", "$5B or more", "3.5%", "at least £2", "Below -1%"])
+    assert O.outcome_shape(steps) == "one of" and O.outcome_shape(dict(steps, source=None)) == "several"
+    assert O.outcome_shape(_kalshi_event("KXM", "Which film?", ["99 Problems", "Umbrella"])) == "several"
+    traffic = _kalshi_event("KXT", "Target foot traffic growth in December", ["Above 104.5"])
+    visit = _kalshi_event("KXV", "Will Jane Roe visit Cuba before 2027?", ["Yes"])
+    r = O.Run(store.connect(":memory:"), NOW, walk=lambda: [traffic, visit])
+    assert {x["id"]: x["filing"].kind for x in r.build_pool()} == {"KXT": None, "KXV": "meeting_or_visit"}
+    e = O.pool_event(steps, steps["markets"])
+    assert e["rules"] == 'For "$5B or more": If $5B or more, then the market resolves to Yes.'
+    assert O.resolving_sentence(e["rules"]) == e["rules"]
+    assert e["markets"][0]["until"] == "2026-12-31"                    # midnight in Toronto: the day before
+    story = {"events": [e], "head": e}
+    pm = O.polymarket_block(story, NOW)
+    assert pm["url"] == "https://kalshi.com/markets/KXN" and pm["rules"] == e["rules"] and pm["until"] == "2026-12-31"
+    one = _kalshi_event("KXO", "Will Acme open a store?", ["Yes"])
+    assert not O.pool_event(one, one["markets"])["rules"].startswith("For ")
+
+
+def test_two_sites_cards_sort_by_rank_and_per_day_is_the_lists_size():
+    rows = [_srow(f"s{i}", [], deadline=d, kind=k) for i, (d, k) in enumerate(
+        (("2026-12-31", "us_official"), ("2026-11-20", "us_official"), ("2026-11-30", "merger_acquisition"),
+         ("2027-03-01", "us_official"), ("2026-11-20", "merger_acquisition"), ("2026-12-01", "us_official")))]
+    one = lambda rs, n=9: O.select(rs, [], [], NOW, per_decider=9, places=n)   # noqa: E731
+    both = sorted(one(rows[:3]) + one(rows[3:]), key=lambda p: p["rank"])
+    assert [p["id"] for p in both] == [p["id"] for p in one(rows)] and len(both) == 6
+    with tempfile.TemporaryDirectory() as tmp:
+        out, conn = os.path.join(tmp, "open.json"), store.connect(":memory:")
+        O.daily(conn=conn, now=NOW, client=FakeClient(), walk=lambda: EVENTS, search=fake_search, out_path=out,
+                sleep=lambda s: None, workers=1, per_day=1)
+        doc = json.load(open(out))
+        [card] = doc["days"][0]["cards"]
+        assert card["rank"] and "source" not in card
+        assert (doc["rules"]["per_day"], doc["rules"]["at_least"], doc["rules"]["timing"]) == (1, 1, O.TIMING_RULE)
+        timing = O.open_doc(conn, NOW, site="kalshi")["rules"]["timing"]
+        assert "Kalshi market names" in timing and "Polymarket" not in timing
+        r = O.Run(conn, NOW, per_day=1)
+        prev = {"cards": [{"id": "a", "entered": "d", "rank": [1]}, {"id": "b", "entered": "d"}]}
+        r.rows = lambda readings: ([_srow("a", []), _srow("b", [])], [], [])
+        assert [(p["id"], p["rank"]) for p in r.stale_list(prev, {})[0]] == [("a", [1])]
 
 
 def test_who_knows_names_are_people():
@@ -2068,7 +2119,7 @@ def _run(conn, now, client, out, search=fake_search):
 
 # a card as open.json publishes it; the stored card also keeps event_ids and slugs (O.INTERNAL_CARD_KEYS)
 CARD_KEYS = {"id", "label", "listed_since", "place", "kind", "group", "question", "timing", "headline", "who_knows",
-             "why_watched", "other_side", "polymarket", "headlines", "checked_at"}
+             "why_watched", "other_side", "polymarket", "headlines", "checked_at", "rank"}
 HEADLINE_KEYS = {"title", "source", "published", "url", "step", "on_card"}
 ROE_K, ACME_K, TURNER_K, RUR_K = (O.story_key(t) for t in (
     "Jane Roe out as Secretary of Widgets by...?", "Acme and Globex merger announced by...?",

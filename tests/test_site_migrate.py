@@ -35,6 +35,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helpers import run_checks  # noqa: E402
 import test_backend_fakeworker as F  # noqa: E402
 import test_export_whale_set as W  # noqa: E402
+import requests  # noqa: E402
 
 from pipeline import add_market as A  # noqa: E402
 from pipeline import export  # noqa: E402
@@ -44,16 +45,23 @@ from watchlist import blobs, sync  # noqa: E402
 NOW = 1_795_078_800
 
 
-def market(name, cid_byte, drop_whale=False):
+KALSHI = {"source": "kalshi", "url": "https://kalshi.com/markets/kxfixture"}
+
+
+def market(name, cid_byte, drop_whale=False, **more):
     """(entry, index, page, data, condition id) of the whale-set fixture market under another name; drop_whale:
-    its insiders file misses one whale, so its page can't be built (export.scored_rows)."""
-    entry = dict(W.ENTRY, name=name, slug=f"will-{name}-happen", output=name.capitalize())
+    its insiders file misses one whale, so its page can't be built (export.scored_rows). more: further entry fields; with
+    KALSHI the insiders file is its header only, as a Kalshi add writes it."""
+    entry = dict(W.ENTRY, name=name, slug=f"will-{name}-happen", output=name.capitalize(), **more)
     clean = W.fixture_clean()
     cid = "0x" + cid_byte * 32
     clean["market_id"] = cid
     clean_csv = clean.to_csv(index=False)
     insiders = A.score(entry, clean, W.totals_for)
-    index, page, data = A.build(entry, clean_csv, A.insiders_text(insiders))
+    text = A.insiders_text(insiders)
+    if entry.get("source") == "kalshi":
+        text = text.splitlines()[0] + "\n"
+    index, page, data = A.build(entry, clean_csv, text)
     if drop_whale:
         short = insiders[insiders["user_id"] != W.wallet(W.WHALES[0])]
         data = dict(data, **{f"{entry['output']}_insiders.csv": A.insiders_text(short)})
@@ -104,13 +112,16 @@ def served(c):
     /api/data/<path> (any ?v=: the live version)."""
     def get(api, path):
         h, doc = blobs.get_json(c, "site:" + path.split("?")[0])
-        assert h is not None, path
+        if h is None:
+            missing = requests.Response()
+            missing.status_code = 404
+            raise requests.HTTPError(path, response=missing)
         return doc, h["version"]
     return get
 
 
-def entry_of(c, name):
-    return next(e for e in site.read_index(c)[1] if e["name"] == name)
+def entry_of(c, name, blob=site.INDEX):
+    return next(e for e in site.read_index(c, blob)[1] if e["name"] == name)
 
 
 def page_of(c, name):
@@ -123,8 +134,10 @@ def in_step(c, m):
     entry, index, page, _, _ = m
     h, got = page_of(c, entry["name"])
     assert got == page, entry["name"]
-    assert entry_of(c, entry["name"]) == dict(index, v=h["version"]), entry["name"]
-    assert export.card_problems(entry_of(c, entry["name"]), got) == []
+    card = entry_of(c, entry["name"], site.index_blob(entry))
+    added_at = blobs.head(c, site.record_blob(entry["name"]))["meta"]["added_at"]
+    assert card == dict(index, added_at=added_at, v=h["version"]), entry["name"]
+    assert export.card_problems(card, got) == []
 
 
 @contextlib.contextmanager
@@ -199,6 +212,38 @@ def test_a_record_saved_meanwhile_is_not_overwritten():
     finally:
         A.build = real
     assert blobs.get_json(c, "market:alpha")[1]["note"] == "saved meanwhile"
+
+
+def test_each_site_keeps_its_own_index():
+    c = F.FakeWorker().blobs
+    a, k = market("alpha", "a1"), market("kappa", "c4", **KALSHI)
+    site.put_market(c, *a, now=NOW, added_at=1)
+    site.put_market(c, *k, now=NOW, added_at=2)
+
+    def apart():
+        for blob, m, added_at in ((site.INDEX, a, 1), (site.KALSHI_INDEX, k, 2)):
+            assert [(e["name"], e["added_at"]) for e in site.read_index(c, blob)[1]] == [(m[0]["name"], added_at)]
+            in_step(c, m)
+    apart()
+    with quiet():
+        site.rebuild_index(c, now=NOW + 60)
+        apart()
+        site.migrate(c, now=NOW + 120)
+        apart()
+        assert site.repair(c, now=NOW + 180)["rebuilt"] == []
+        apart()
+        for name in ("alpha", "kappa"):                                  # saved by other code
+            h, record = blobs.get_json(c, site.record_blob(name))
+            blobs.put_json(c, h["name"], record, dict(h["meta"], fingerprint="0" * 12), expect=h["version"])
+        assert site.repair(c, now=NOW + 240)["rebuilt"] == ["alpha", "kappa"]
+    apart()
+    lines = []
+    assert site.check(get=served(c), out=lines.append) == 0 and lines[-1].startswith("2 of 2"), lines
+    site.update_index(c, lambda es: [dict(es[0], largePurchases=1)], NOW, blob=site.KALSHI_INDEX)
+    assert site.check(get=served(c), out=lambda s: None) == 1
+    assert site.remove_market(c, "kappa")
+    assert site.read_index(c, site.KALSHI_INDEX)[1] == [] and [e["name"] for e in site.read_index(c)[1]] == ["alpha"]
+    assert site.remove_market(c, "alpha") and site.read_index(c)[1] == []
 
 
 def test_check_names_each_difference():

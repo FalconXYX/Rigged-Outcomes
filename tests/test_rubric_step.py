@@ -145,7 +145,7 @@ def test_an_add_scores_its_whales():
     assert built == pg and cid == P.CID
     from backend import site
     _, idx = site.read_index(w.blobs)
-    assert idx == [dict(index, v=h["version"])] and idx[0]["spectrum"]["name"] == "Insider score"
+    assert idx == [dict(index, added_at=added_at, v=h["version"])] and idx[0]["spectrum"]["name"] == "Insider score"
     assert sum(b["count"] for b in idx[0]["spectrum"]["bands"]) == len(traders)
     assert w.runs[rid]["meta"]["rubric"]["scored"] == len(traders)
 

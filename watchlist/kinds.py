@@ -1417,6 +1417,9 @@ _PLACE_ALIASES = {
 }
 _PLACE_RX = re.compile(r"(?<!\w)(" + "|".join(re.escape(p) for p in sorted(set(_PLACES) | set(_PLACE_ALIASES),
                                                                          key=len, reverse=True)) + r")(?!\w)", re.I)
+# Kinds about a person leaving a post: "Lutnick out as Secretary of Commerce" and "Will Lutnick leave the Trump
+# administration?" are settled by the same news.
+LEAVING_KINDS = frozenset({"us_official", "elected_head", "party_leader", "us_politician", "company_exec", "judge"})
 # Names that join nearly every market (the US and its President): never a family of their own. One card per
 # decider already keeps the President's own decisions to one place.
 GENERIC_NAMES = frozenset({"us", "u.s.", "u.s", "usa", "u.s.a.", "united states", "the united states", "america",

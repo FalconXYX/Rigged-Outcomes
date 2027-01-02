@@ -4,7 +4,7 @@ D1 database; docs/DEPLOY.md). Visitors write there; the daily run on Vercel
 (watchlist.steps) reads what they wrote, acts on it, and reports back. Here:
 
   Client   the API client (JSON, the job token in one header, retries)
-  watched  each story on the site's watchlist, looked up on Polymarket: a
+  watched  each story on the site's watchlist, looked up on its site: a
            watched market that closed with a result (watched_choice says
            which of a card's markets) is sent to the main page with POST
            /api/job/requests, recorded as approved as a visitor's add is;
@@ -15,6 +15,8 @@ D1 database; docs/DEPLOY.md). Visitors write there; the daily run on Vercel
            list's picks, the cards of the open list's two newest days)
 
     python3 -m watchlist.sync catalog [--closed PATH] [--open PATH]
+
+The paths are Polymarket's lists; Kalshi's picks and cards are the ones saved in the database.
 
 The API is WATCHLIST_API_URL with WATCHLIST_JOB_TOKEN (the environment
 first, then ../.env, like the Gemini key). With neither, the command says
@@ -39,6 +41,7 @@ import argparse
 import json
 import os
 import re
+import tempfile
 import time
 import traceback
 
@@ -147,36 +150,40 @@ def _read(path, default=None):
 
 LINK_PREFIX = "link:"
 """A watched market pasted as a link on the home page: its story is "link:<market slug>" (worker/src/polymarket.ts
-linkStory), never an Open now card's (those are plain words, opennow.story_key)."""
-LINK_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,249}$")
+linkStory), never an Open now card's (those are plain words, opennow.story_key). A Kalshi one is
+"link:kalshi:<ticker in lower case>"."""
+LINK_SLUG = re.compile(r"^(?:kalshi:([a-z0-9][a-z0-9.-]{0,249})|([a-z0-9][a-z0-9-]{0,249}))$")
 
 
 def link_slug(story):
-    """The market slug of a link story ("link:<market slug>"), or None for an Open now card's story."""
+    """The market slug of a link story ("link:<market slug>", "link:kalshi:<ticker>"), or None for an Open now card's
+    story."""
     s = str(story or "")
     if not s.startswith(LINK_PREFIX):
         return None
-    slug = s[len(LINK_PREFIX):]
-    return slug if LINK_SLUG.match(slug) else None
+    m = LINK_SLUG.match(s[len(LINK_PREFIX):])
+    return (m[1] or m[2]) if m else None
 
 
-def story_markets(conn, story, fetch_event=None, fetch_market=None):
-    """The Polymarket markets a watched open card is about, as Gamma has them now (open and closed): every market
+def story_markets(conn, story, site="polymarket", fetch_event=None, fetch_market=None):
+    """The markets a watched open card is about, as its site has them now (open and closed): every market
     of each event its cards asked about whole (a date ladder's every date, every outcome of an event where one
     wins), and the one market of each outcome split into its own story (a card's slug that is none of those
-    events' own; store.open_story_idents). [] when the store has no card for it; an event or a market Gamma no
+    events' own; store.open_story_idents). [] when the store has no card for it; an event or a market the site no
     longer has is left out. A link story (link_slug: a market pasted on the home page) is its one market, read by
-    its slug with no card. Raises PolymarketAPIError when Polymarket does not answer."""
-    from pipeline import polymarket_api
+    its slug with no card. Raises PolymarketAPIError when the site does not answer."""
+    from pipeline import kalshi_api, polymarket_api
     from watchlist import filters, net
-    fetch_event = fetch_event or net.fetch_event
-    fetch_market = fetch_market or polymarket_api.fetch_market
+    kalshi = site == "kalshi"
+    name = "Kalshi" if kalshi else "Polymarket"
+    fetch_event = fetch_event or (kalshi_api.fetch_event if kalshi else net.fetch_event)
+    fetch_market = fetch_market or (kalshi_api if kalshi else polymarket_api).fetch_market
     pasted = link_slug(story)
     if pasted is not None:
         try:
             m = fetch_market(pasted)
-        except ValueError:                           # polymarket_api.fetch_market: not on Gamma any more
-            log(f"  watched {story!r}: Polymarket no longer has its market {pasted}")
+        except ValueError:                           # fetch_market: the site does not have it any more
+            log(f"  watched {story!r}: {name} no longer has its market {pasted}")
             return []
         return [m] if m.get("conditionId") else []
     ids, slugs = store.open_story_idents(conn, story)
@@ -184,10 +191,10 @@ def story_markets(conn, story, fetch_event=None, fetch_market=None):
     for eid in ids:
         try:
             ev = fetch_event(eid)
-        except polymarket_api.PolymarketAPIError as e:
-            if e.status != 404:
+        except (polymarket_api.PolymarketAPIError, ValueError) as e:     # ValueError: Kalshi's "no such event"
+            if not isinstance(e, ValueError) and e.status != 404:
                 raise
-            log(f"  watched {story!r}: Polymarket no longer has its event {eid}")
+            log(f"  watched {story!r}: {name} no longer has its event {eid}")
             continue
         head = {k: ev.get(k) for k in ("id", "slug", "title")}
         known.add(ev.get("slug"))
@@ -199,8 +206,8 @@ def story_markets(conn, story, fetch_event=None, fetch_market=None):
             continue
         try:
             m = fetch_market(s)
-        except ValueError:                           # polymarket_api.fetch_market: not on Gamma any more
-            log(f"  watched {story!r}: Polymarket no longer has its market {s}")
+        except ValueError:
+            log(f"  watched {story!r}: {name} no longer has its market {s}")
             continue
         out.setdefault(m.get("conditionId"), m)
     return [m for cid, m in out.items() if cid]
@@ -211,9 +218,10 @@ def watched_choice(markets):
     list chooses its pick (watchlist.upsets), or None while it waits:
       - a market that resolved (filters.paid_out) the way that means the story happened (Yes; No on "continues
         through" and "will there be no"): of those that closed first (the earliest Toronto day; the closed list's
-        $10,000 floor first, when one is over it), each event's shortest date (on a date ladder the real event: the later dates
+        $5,000 floor first, when one is over it), each event's shortest date (on a date ladder the real event: the later dates
         resolved on the same news; of an event where one outcome wins, the winner), then the most money traded
-        (markets settled by the same news count once);
+        (markets settled by the same news count once). Kalshi's number steps ("At least 1", "At least 5") wait until
+        all of their event have settled, and the hardest one that came true stands for them;
       - none did: once every one of them has closed (a date that passed with nothing happening waits while a
         later date is still open, so the card goes on), the last day's market with a clear result, the most
         traded; none with a clear result (a 50-50 resolution, or not resolved yet) waits."""
@@ -227,6 +235,15 @@ def watched_choice(markets):
         ts = to_epoch(m.get("closedTime"))
         return None if ts is None else local_start(ts)
 
+    def event_id(m):
+        return str(filters.event_of(m).get("id") or m.get("conditionId"))
+
+    def stands(m, happened):
+        steps = [x for x in markets if x.get("step") is not None and event_id(x) == event_id(m)]
+        if m.get("step") is None or len({x["step"] for x in steps}) < 2:
+            return True
+        return all(day(x) is not None for x in steps) and m["step"] == max(x["step"] for x in steps if x in happened)
+
     def most_traded(ms):
         listed = [m for m in ms if filters.volume(m) >= upsets.MIN_VOLUME] or ms
         return max(listed, key=lambda m: (filters.volume(m), str(m.get("conditionId"))))
@@ -235,14 +252,17 @@ def watched_choice(markets):
     happened = [m for m in resolved if winner(m).strip().lower() == kinds.happened_side(m.get("question"))]
     if happened:
         happened = [m for m in happened if filters.volume(m) >= upsets.MIN_VOLUME] or happened
+        happened = [m for m in happened if stands(m, happened)]
+    if happened:
         first = min(day(m) for m in happened)
         events = {}
         for m in happened:
             if day(m) == first:
-                events.setdefault(str(filters.event_of(m).get("id") or m.get("conditionId")), []).append(m)
+                events.setdefault(event_id(m), []).append(m)
         return most_traded([min(ms, key=lambda m: (to_epoch(m.get("endDate")) or 0, -filters.volume(m)))
                             for ms in events.values()])
-    if not markets or any(not m.get("closed") for m in markets):
+    # a Kalshi market closed and not settled has no day yet, and may be the winner its settled siblings lost to
+    if not markets or any(not m.get("closed") or (m.get("source") == "kalshi" and day(m) is None) for m in markets):
         return None
     days = [day(m) for m in markets if day(m) is not None]
     last = [m for m in resolved if days and day(m) == max(days)]
@@ -255,8 +275,9 @@ def watched_request(m):
     from watchlist import filters
     ts = to_epoch(m.get("closedTime"))
     ev = filters.event_of(m)
+    url = filters.link(m, f"https://polymarket.com/event/{ev.get('slug') or m.get('slug')}")
     return {"condition_id": str(m["conditionId"]).lower(), "slug": m.get("slug") or "", "question": m.get("question") or "",
-            "url": f"https://polymarket.com/event/{ev.get('slug') or m.get('slug')}", "winner": filters.paid_out(m)[1],
+            "url": url, "winner": filters.paid_out(m)[1],
             "closed": iso(ts), "day": local_day(ts)}
 
 
@@ -268,14 +289,14 @@ def main_page_slugs(added, markets_path=None):
 
 
 def send_watched(c, stories, on_main, markets_of):
-    """The daily run's look at the site's watchlist: for each watched story, its market as Polymarket has it now
+    """The daily run's look at the site's watchlist: for each watched story, its market as its site has it now
     (markets_of(story): story_markets) and the one it sends to the main page (watched_choice), recorded by POST
     /api/job/requests as approved, as a visitor's add is, so the add step adds it in the same run. One already on the
     main page (on_main: main_page_slugs) is not sent; one already sent is kept as it is by the API, or approved again
-    after an add that stopped part way. A story Polymarket did not answer for waits for the next daily run. Returns
+    after an add that stopped part way. A story its site did not answer for waits for the next daily run. Returns
     (rows, finished): the API's requests for the markets sent (AddRequest rows), and the stories done with (their
     market on the main page, or its request added or failed: one still approved is sent again the next day; a pasted
-    market Polymarket no longer has, or resolved with no single winner), which the run's report takes off the
+    market its site no longer has, or resolved with no single winner), which the run's report takes off the
     watchlist once Open now no longer lists them. Raises ApiError for a refused token."""
     from pipeline import add_market
     from watchlist import filters
@@ -284,7 +305,7 @@ def send_watched(c, stories, on_main, markets_of):
         try:
             ms = markets_of(story)
             m = watched_choice(ms)
-        except Later:                                # Polymarket is down: the step comes back for all of them
+        except Later:                                # the site is down: the step comes back for all of them
             raise
         except Exception as e:                       # one story never stops the others
             kind = problems.classify(e)
@@ -387,7 +408,8 @@ CATALOG_KEEPS = "visitors' controls keep the last one"
 
 def catalog(c, **paths):
     """PUT /api/job/catalog; its markets left out (the API keeps the last ones) when the added ones cannot be
-    read. Nothing is sent when the API did not answer that read (its waits go to the report instead)."""
+    read. Nothing is sent when the API did not answer that read (its waits go to the report instead), or when
+    Kalshi's saved lists cannot be read: a section sent replaces the last one whole, so it holds both sites' rows."""
     if c is None:
         log(NO_API)
         return None
@@ -403,6 +425,24 @@ def catalog(c, **paths):
     body = catalog_payload(added=added, **paths)
     if added is None:
         body.pop("markets", None)
+    from watchlist import blobs
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            theirs = {name: os.path.join(tmp, f"{name}.json") for name in ("closed", "open")}
+            for name, path in theirs.items():
+                h, doc = blobs.get_json(c, f"site:kalshi/{name}.json") if name in body else (None, None)
+                if h is not None:
+                    with open(path, "w") as f:
+                        json.dump(doc, f)
+            rows = catalog_payload(os.path.join(tmp, "no-markets.json"), theirs["closed"], theirs["open"])
+    except ApiError as e:
+        _api_problem(e, "Kalshi's lists could not be read", f"the catalog was not sent; {CATALOG_KEEPS}")
+        return None
+    except blobs.BlobError as e:
+        problems.note(f"Kalshi's lists are damaged ({e}); the catalog was not sent; {CATALOG_KEEPS}")
+        return None
+    for kind, got in rows.items():
+        body[kind] += got
     try:
         got = c.request("PUT", "/api/job/catalog", body)
         log(f"catalog: {got}")
@@ -421,4 +461,5 @@ if __name__ == "__main__":
     p.add_argument("--closed", default=CLOSED_JSON)
     p.add_argument("--open", default=OPEN_JSON)
     args = ap.parse_args()
-    catalog(client(), closed_path=args.closed, open_path=args.open)
+    from watchlist import sync                  # blobs catches this module's ApiError, not __main__'s
+    sync.catalog(sync.client(), closed_path=args.closed, open_path=args.open)

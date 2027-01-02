@@ -12,7 +12,7 @@ partial (its cursor), and the job is claimed again.
                   again where other code built their page, their card
                   disagrees with it or they have no topic yet
                   (backend.site.repair, within REPAIR_S)
-  watch.check     each watched card's markets on Polymarket, once a day: one
+  watch.check     each watched card's markets on the run's site, once a day: one
                   that closed with a result goes to the main page
                   (POST /api/job/requests; the Worker starts its add run)
   closed.scan     the lists to make (yesterday's, and any to make again),
@@ -61,6 +61,9 @@ what a card needs, so when they gave up or did not finish the day keeps the
 last list's cards ("not updated today"), never a list made from part of
 them. The waits go into the run's report, never onto the page.
 
+A Kalshi run (contract.site_of) has the same jobs, with its own state (state:kalshi) and published files
+(site:kalshi/...); only the catalog holds both sites.
+
 The state (the state blob, watchlist.state's format 1) is read by any job
 into its own memory and saved only by main-lane jobs, with the
 version it loaded as expect: a save another job moved first is merged again
@@ -76,12 +79,13 @@ import json
 import os
 import random
 import threading
+from collections import Counter
 
 from backend import contract as C
 from backend import outcomes
 from backend.outcomes import Later, OutOfTime
 from watchlist import ai, blobs, filters, judge, kinds as K, news, opennow, problems, state, store, sync, upsets
-from watchlist.common import Budget, days_from, local_bounds, local_day, local_iso, log
+from watchlist.common import Budget, day_shift, days_from, local_bounds, local_day, local_iso, log
 
 STEP_TRIES = C.STEP["state_save_tries"]
 MODEL_NEED = C.JOB_KINDS["closed.judge"]["need_s"]      # a model request: up to 120 s, and room to report
@@ -92,7 +96,6 @@ NEWS_FAILS = 3                                          # searches in a row Goog
 NEWS_SEND = 10                                          # searches a checkpoint: each one is a call to the Worker
 BAD_ANSWER_RETRIES = 2                                   # a check batch answered badly: asked again, then refused
 TRACKED = {t: state.TABLES[t] for t in ("ai_labels", "closed_checks", "open_filings", "open_answers")}
-SITE = {"closed": "site:closed.json", "open": "site:open.json", "index": "site:index.json"}
 READ_LEFT = ("steps 1", "steps 2")                      # what open.read can leave: first and second step readings
 OUT_LEFT = ("already out",)                             # what open.out can leave
 PROBE_EVERY_S = 600                                     # a busy model is checked again this long after the last check
@@ -127,11 +130,17 @@ def job(ctx, name, default=None):
 def cap(ctx, name):
     """A cap of the claim's budget (ctx.budget), or None when the claim has none."""
     v = _get(ctx.budget, name)
-    return None if v is None else int(v)
+    if v is None:
+        return None
+    return int(v * C.CONTRACT["kalshi"]["caps_share"]) if site_of(ctx) == "kalshi" else int(v)
 
 
 def run_id(ctx):
     return job(ctx, "run_id")
+
+
+def site_of(ctx):
+    return C.site_of(run_id(ctx))
 
 
 def from_run(ctx):
@@ -207,6 +216,7 @@ class State:
 
     def __init__(self, ctx):
         self.ctx, self.api = ctx, ctx.api
+        self.name = state.blob_name(site_of(ctx))
         self.conn, self.version, self.shas = None, None, None
 
     def load(self):
@@ -214,13 +224,13 @@ class State:
             self.conn.close()
         self.conn = store.connect(":memory:")
         global _KEPT
-        h, kept = blobs.head(self.api, state.STATE), _KEPT
+        h, kept = blobs.head(self.api, self.name), _KEPT
         if h and kept and kept[0] == h["version"]:
             self.conn.deserialize(kept[1])
             self.version, _, self.shas = kept
             return self
         _KEPT = kept = None                                      # frees the old image before the download
-        h, doc = blobs.get_json(self.api, state.STATE, h)
+        h, doc = blobs.get_json(self.api, self.name, h)
         if h is None:
             self.version, self.shas = None, {t: blobs.sha256(b"") for t in state.TABLES}
             return self
@@ -247,7 +257,7 @@ class State:
             if shas == self.shas:
                 return got                                       # nothing changed: nothing to save
             try:
-                h = blobs.put_json(self.api, state.STATE, state._doc(files), json.loads(files["manifest.json"]),
+                h = blobs.put_json(self.api, self.name, state._doc(files), json.loads(files["manifest.json"]),
                                    expect=self.version)
             except sync.ApiError as e:
                 if e.code == "moved":
@@ -338,12 +348,18 @@ def get_scratch(ctx, ref):
     return doc if h is not None else None
 
 
-def get_site(ctx, name):
-    """A published file (site:closed.json, site:open.json, site:index.json), parsed, or None."""
+def _published(site, name):
+    """The published name of a site's file: "closed", or "kalshi/closed"."""
+    return name if site == "polymarket" else f"{site}/{name}"
+
+
+def get_site(ctx, name, site=None):
+    """A published file (closed, open or index) of the run's own site, or of the one given, parsed, or None."""
+    blob = f"site:{_published(site or site_of(ctx), name)}.json"
     try:
-        h, doc = blobs.get_json(ctx.api, SITE[name])
+        h, doc = blobs.get_json(ctx.api, blob)
     except blobs.BlobError as e:
-        log(f"  ! {SITE[name]} is damaged ({e}); counted as none")
+        log(f"  ! {blob} is damaged ({e}); counted as none")
         return None
     return doc if h is not None else None
 
@@ -351,7 +367,7 @@ def get_site(ctx, name):
 def put_site(ctx, name, data):
     """Publish a list: site:closed.json or site:open.json, byte for byte (the Worker serves it at /api/data/)."""
     from watchlist import publish
-    return publish.put_list(ctx.api, name, data, made_at=ctx.now())
+    return publish.put_list(ctx.api, _published(site_of(ctx), name), data, made_at=ctx.now())
 
 
 def added_entries(ctx):
@@ -390,8 +406,20 @@ def requested_of(work):
     return frozenset(str(r["condition_id"]).lower() for r in rows if isinstance(r, dict) and r.get("condition_id"))
 
 
-def watched_of(work):
-    return {str(w["story"]) for w in work.get("watched") or [] if isinstance(w, dict) and w.get("story")}
+def watched_of(ctx, work):
+    """The watched stories of the run's own site. Kalshi's are kalshi:<story> (given without the prefix) and
+    link:kalshi:<ticker> (given whole)."""
+    kalshi, out = site_of(ctx) == "kalshi", set()
+    for w in work.get("watched") or []:
+        story = str(w.get("story") or "") if isinstance(w, dict) else ""
+        if story and story.startswith(("kalshi:", "link:kalshi:")) == kalshi:
+            out.add(story.removeprefix("kalshi:"))
+    return out
+
+
+def published_story(ctx, story):
+    """A story of watched_of as the watchlist holds it."""
+    return f"kalshi:{story}" if site_of(ctx) == "kalshi" and not story.startswith("link:") else story
 
 
 def note(ctx, message):
@@ -694,8 +722,14 @@ def daily_begin(ctx):
     st = State(ctx).load()
     st.save(lambda conn: state.prune(conn, now))
     ctx.checkpoint(results=[{"key": "daily:work", "value": {"now": now, "day": local_day(now), "work": work}}])
-    log(f"daily run {local_day(now)}: {len(work['watched'])} watched card(s)")
-    repair_pages(ctx)
+    log(f"daily run {local_day(now)}: {len(watched_of(ctx, work))} watched card(s)")
+    if site_of(ctx) == "polymarket":
+        repair_pages(ctx)
+        return
+    index = f"site:{_published(site_of(ctx), 'index')}.json"      # the site's pages load it before the first add
+    if blobs.head(ctx.api, index) is None:
+        blobs.put_json(ctx.api, index, {"markets": [], "updated_at": C.toronto_iso(now)},
+                       {"by": "vercel", "markets": 0}, expect=None)
 
 
 def repair_pages(ctx):
@@ -724,7 +758,7 @@ def repair_pages(ctx):
 def watch_check(ctx):
     from pipeline import polymarket_api
     work = work_of(ctx)["work"]
-    stories = sorted(watched_of(work))
+    stories = sorted(watched_of(ctx, work))
     if not stories:
         ctx.checkpoint(results=[{"key": "watch:done", "value": {"finished": []}}])
         return
@@ -733,7 +767,7 @@ def watch_check(ctx):
 
     def markets_of(story):
         try:
-            return sync.story_markets(st.conn, story)
+            return sync.story_markets(st.conn, story, site_of(ctx))
         except (polymarket_api.PolymarketAPIError, OutOfTime) as e:
             down = isinstance(e, OutOfTime) or problems.classify(e) == problems.OUTSIDE
             if down and int(job(ctx, "laters", 0)) < 3:
@@ -741,10 +775,38 @@ def watch_check(ctx):
             raise
 
     _, finished = sync.send_watched(ctx.api, stories, on_main, markets_of)
-    ctx.checkpoint(results=[{"key": "watch:done", "value": {"finished": sorted(set(finished))}}])
+    ctx.checkpoint(results=[{"key": "watch:done", "value": {"finished": sorted({published_story(ctx, s) for s in finished})}}])
 
 
 # ── the closed list ──────────────────────────────────────────────────────────
+
+def _kalshi_days(ctx, days):
+    """({day: {"markets", "left_out"}}, days still unread): Kalshi's closed markets of the days, read a Toronto day
+    at a time and saved after each (a day takes over a minute). The days this run, or the newest daily run of the last
+    3, has saved are not read again."""
+    from pipeline import kalshi_api
+    today = C.run_day(run_id(ctx))
+    runs = [run_id(ctx)] + [f"daily:{C.CONTRACT['kalshi']['slot']}{day_shift(today, -i)}" for i in (1, 2, 3)]
+    have = {}
+    for run in runs:
+        doc = get_scratch(ctx, {"blob": scratch_name(run, "closed-days")})
+        if doc is not None:
+            have = {d: doc[d] for d in days if d in doc}
+            break
+    missing = [d for d in days if d not in have]
+    for i, d in enumerate(missing):
+        # the first is always read: the job is claimed again at once, so a claim with no progress would only
+        # use up its partials
+        if i and _short(ctx, 120):
+            return have, len(missing) - i
+        tally = Counter()
+        got = kalshi_api.closed_markets(*local_bounds(d), min_volume=upsets.MIN_VOLUME, tally=tally)
+        # "markets closed" counts what Polymarket's does: not the unsettled or the too small
+        have[d] = {"markets": [filters.slim_market(m) for m in got],
+                   "left_out": {k: n for k, n in tally.items() if k not in ("read", "not final", "too small")}}
+        put_scratch(ctx, "closed-days", have)
+    return have, 0
+
 
 def closed_scan(ctx):
     from pipeline import polymarket_api
@@ -758,13 +820,23 @@ def closed_scan(ctx):
     days = days_from(upsets.scan_from(lists[0]), lists[-1])
     since, until = local_bounds(days[0])[0], local_bounds(days[-1])[1]
     try:
-        closed = net.closed_markets(since, until, min_volume=upsets.MIN_VOLUME)
+        if site_of(ctx) == "kalshi":
+            read, left = _kalshi_days(ctx, days)
+            if left:
+                return ctx.partial({"left": left})
+            closed = [m for d in days for m in read[d]["markets"]]
+        else:
+            read = {}
+            closed = net.closed_markets(since, until, min_volume=upsets.MIN_VOLUME)
     except polymarket_api.PolymarketAPIError as e:
         later = polymarket_later(ctx, e)
         if later is None:
             raise
         raise later
     out = upsets.scan_days([filters.slim_market(m) for m in closed], st.conn, days)
+    for d, got in read.items():                         # what Kalshi's reader left out counts as closed and dropped
+        out[d]["dropped"] = dict(Counter(out[d]["dropped"]) + Counter(got["left_out"]))
+        out[d]["closed_markets"] += sum(got["left_out"].values())
     n = sum(len(d["markets"]) for d in out.values())
     ref = put_scratch(ctx, "closed-scan", {"now": now, "lists": lists, "days": out})
     ctx.checkpoint(results=[{"key": "closed:candidates", "value": {"ref": ref, "days": days, "lists": lists,
@@ -986,7 +1058,7 @@ def closed_judge(ctx):
             return ctx.partial({"refused": sorted(refused), "bad": bad})
         batch = todo[i:i + judge.JUDGE_BATCH]
         try:
-            got, model = judge._ask(client, judge.JUDGE_PROMPT, [judge.card(m, h) for m, _, h in batch],
+            got, model = judge._ask(client, judge.prompt(site_of(ctx)), [judge.card(m, h) for m, _, h in batch],
                                     judge.CHECK_SCHEMA, "checks")
         except (ai.GeminiError, ValueError) as e:
             ids = {m["conditionId"] for m, _, _ in batch}
@@ -1032,12 +1104,14 @@ def closed_publish(ctx):
     now = run_now(ctx)
     base = work_of(ctx)["work"]
     work = fresh_work(ctx, base)
-    requested, watched = requested_of(work), watched_of(base)
+    requested, watched = requested_of(work), watched_of(ctx, base)
     prev = get_site(ctx, "closed") or {}
     checks = _checks_done(ctx)
     st = State(ctx).load()
 
     lists = _lists(ctx)
+    kalshi = site_of(ctx) == "kalshi"
+    per_day = C.CONTRACT["kalshi"]["closed_per_day"] if kalshi else upsets.PER_DAY
 
     def merge(conn):
         fold(conn, ctx, ("closed.label:",))
@@ -1057,15 +1131,23 @@ def closed_publish(ctx):
         for day in lists:
             window = {d: scan[d] for d in upsets.window_of(day) if d in scan}
             got = upsets.run_day(day, None, conn, watched=watched, before=earlier, requested=requested,
-                                 labels=labels, checks=have, scanned=window, now=now)
+                                 labels=labels, checks=have, scanned=window, now=now, per_day=per_day)
             got["counted_at"] = local_iso(now)
             old[day] = got
         # the markets the lists counted as not checked (upsets.UNCHECKED), each once: the sum of the lists' counts,
         # as a market is on its own close day's list only (a window of more days would put it on several)
         missed = sum(1 for _, m, _, _ in cands if upsets.due(m, now) and m["conditionId"] not in have)
-        return upsets.make_doc(old, now), missed
+        return upsets.make_doc(old, now, per_day=per_day), missed
 
     doc, missed = st.save(merge)
+    if kalshi:
+        theirs = upsets.earlier_picks(get_site(ctx, "closed", "polymarket"))
+        for p in (p for d in doc["days"] for p in d.get("picks") or []):
+            match = upsets.same_story(p, theirs)
+            if match:
+                p["same_story"] = match["condition_id"]
+            else:
+                p.pop("same_story", None)
     put_site(ctx, "closed", upsets.dumps(doc))
     if missed:
         note(ctx, f"the closed list could not check {missed} market(s); their lists are made again at the next run")
@@ -1089,8 +1171,9 @@ def slim_event(e):
     """A pool event (opennow.pool_event) as the later steps read it: of Polymarket's own fields ("gamma"), only
     those they use."""
     g = e["gamma"]
+    theirs = {k: g[k] for k in ("url", "source") if k in g}              # Kalshi's: the cards' link and site
     tags = [{"label": t.get("label")} if isinstance(t, dict) else t for t in g.get("tags") or []]
-    return dict(e, gamma={"id": g.get("id"), "title": g.get("title"), "tags": tags},
+    return dict(e, gamma={"id": g.get("id"), "title": g.get("title"), "tags": tags, **theirs},
                 markets=[dict(m, gamma={k: m["gamma"].get(k) for k in ("id", "question", "description", "endDate")})
                          for m in e["markets"]])
 
@@ -1148,11 +1231,12 @@ def _no_events(ctx):
 
 
 def open_walk(ctx):
-    from pipeline import polymarket_api
+    from pipeline import kalshi_api, polymarket_api
     from watchlist import net
     now = run_now(ctx)
+    walk = kalshi_api.open_events if site_of(ctx) == "kalshi" else net.walk_open_events
     try:
-        events = net.walk_open_events(min_volume=K.MIN_VOLUME)
+        events = walk(min_volume=K.MIN_VOLUME)
         if not events:
             raise polymarket_api.PolymarketAPIError("the open walk came back empty", status=503)
     except polymarket_api.PolymarketAPIError as e:
@@ -1210,11 +1294,16 @@ def open_name(ctx):
         note(ctx, f"Open now: naming stopped ({ai._scrub(r.names_down)[:120]}); unnamed stories wait for the next run")
 
 
+def _open_per_day(ctx):
+    return C.CONTRACT["kalshi"]["open_per_day"] if site_of(ctx) == "kalshi" else K.PER_DAY
+
+
 def _open_run(ctx, st, pool, now, cache, **knobs):
     """A Run of the day's open list on this job's state copy, its news from the stored searches (cache)."""
     return opennow.make_run(st.conn, now, pool=pool, news_cache=cache,
                             before_news=lambda r: cache.prefetch([k for _, _, k in r.news_keys()]),
-                            naming=False, label_cache_only=True, catch_up=catching_up(ctx), **knobs)
+                            naming=False, label_cache_only=True, catch_up=catching_up(ctx), per_day=_open_per_day(ctx),
+                            **knobs)
 
 
 def open_news(ctx):
@@ -1408,6 +1497,7 @@ def open_publish(ctx):
         note(ctx, f"Open now: the step readings stopped ({ai._scrub(str(carry['steps_down']))[:120]}); the list was "
                   f"made without them")
     st = State(ctx).load()
+    per_day = _open_per_day(ctx)
 
     def merge(conn):
         fold(conn, ctx, ("open.name:", "open.read:", "open.out:"))
@@ -1419,7 +1509,7 @@ def open_publish(ctx):
                                  before_news=lambda r: cache.prefetch([k for _, _, k in r.news_keys()]),
                                  cached_news=True, naming=False, label_cache_only=True, read_steps=False,
                                  budget=Budget(0), catch_up=catching_up(ctx), carry=carry,
-                                 written_at=int(ctx.now()))
+                                 written_at=int(ctx.now()), per_day=per_day)
         except opennow.NotStored as e:
             note(ctx, f"the catch-up changed nothing: the day's news searches are not all stored ({e})")
             return None
@@ -1427,11 +1517,28 @@ def open_publish(ctx):
     summary = st.save(merge)
     if summary is None:
         return
-    put_site(ctx, "open", _open_bytes(opennow.open_doc(st.conn, now)))
+    doc = opennow.open_doc(st.conn, now, per_day=per_day, site=site_of(ctx))
+    if site_of(ctx) == "kalshi":
+        _kalshi_cards(ctx, doc)
+    put_site(ctx, "open", _open_bytes(doc))
     day = opennow.latest_day(st.conn)
     waited = _waits(ctx)
     ctx.meta(left=opennow.left_unread(day), **({"waited": waited} if waited else {}))
     log(f"open list published: {summary['day']} {summary['status']}, {len(summary['picks'])} card(s)")
+
+
+def _kalshi_cards(ctx, doc):
+    """Kalshi's open.json as published: each card's same_story (Polymarket's published card on the same story: the
+    same id, else upsets.same_story) and its id as the watchlist holds it."""
+    theirs = {}
+    for d in (get_site(ctx, "open", "polymarket") or {}).get("days") or []:     # newest first
+        for c in d.get("cards") or []:
+            theirs.setdefault(c["id"], c)
+    for c in (c for d in doc["days"] for c in d["cards"]):
+        match = theirs.get(c["id"]) or upsets.same_story(c, theirs.values())
+        if match:
+            c["same_story"] = match["id"]
+        c["id"] = published_story(ctx, c["id"])
 
 
 def _gates(ctx):
@@ -1467,20 +1574,29 @@ def _open_bytes(doc):
 
 def _catalog(ctx, kinds=("markets", "closed", "open")):
     """PUT /api/job/catalog: the main page's markets, the closed list's picks, the open list's cards (kinds: the
-    sections to send; the API keeps the others as they were)."""
-    paths = {}
-    for name in ("closed", "open"):
-        doc = get_site(ctx, name) if name in kinds else None
-        if doc is not None:
-            paths[f"{name}_path"] = os.path.join(ctx.tmp, f"{name}.json")
-            with open(paths[f"{name}_path"], "w") as f:
-                json.dump(doc, f)
-        else:
-            paths[f"{name}_path"] = os.path.join(ctx.tmp, f"no-{name}.json")
-    if "markets" in kinds:
-        body = sync.catalog_payload(markets_path=sync.MARKETS_FILE, added=added_entries(ctx), **paths)
-    else:
-        body = sync.catalog_payload(markets_path=os.path.join(ctx.tmp, "no-markets.json"), added=None, **paths)
+    sections to send; the API keeps the others as they were). A section sent replaces the last one whole, so it holds
+    both sites' rows; one with no readable file of Polymarket's is not sent, whatever Kalshi has."""
+    body = {}
+    for site in ("polymarket", "kalshi"):
+        paths = {}
+        for name in ("closed", "open"):
+            doc = get_site(ctx, name, site) if name in kinds else None
+            if doc is not None:                             # the run's own closed.json is what _report reads
+                own = "" if site == site_of(ctx) else f"{site}-"
+                paths[f"{name}_path"] = os.path.join(ctx.tmp, f"{own}{name}.json")
+                with open(paths[f"{name}_path"], "w") as f:
+                    json.dump(doc, f)
+            else:
+                paths[f"{name}_path"] = os.path.join(ctx.tmp, f"no-{name}.json")
+        if "markets" in kinds and site == "polymarket":     # the API adds every added market's record itself
+            body = sync.catalog_payload(markets_path=sync.MARKETS_FILE, added=added_entries(ctx), **paths)
+            continue
+        got = sync.catalog_payload(markets_path=os.path.join(ctx.tmp, "no-markets.json"), added=None, **paths)
+        for kind, rows in got.items():
+            if site == "polymarket":
+                body[kind] = rows
+            elif kind in body:
+                body[kind] += rows
     if body:
         ctx.api.request("PUT", "/api/job/catalog", body)
 
@@ -1541,7 +1657,7 @@ def _deadline_problem(ctx):
     if job(ctx, "run_kind") != "daily" or not rid.startswith("daily:"):
         return []
     got = int(job(ctx, "run_deadline", 0) or 0)
-    if not got or got >= C.toronto_at(rid.split(":", 1)[1], want_at):
+    if not got or got >= C.toronto_at(C.run_day(rid), want_at):
         return []
     return [f"the daily run's deadline was {_hm(got)}, not {want_at}: the Worker runs an older contract, so Open now "
             f"could not wait for its model (deploy the Worker)"]
@@ -1558,6 +1674,8 @@ def _report(ctx, conn, mode, watched=()):
     closed_path = os.path.join(ctx.tmp, "closed.json")
     summary = sync.run_summary(conn, closed_path if os.path.exists(closed_path) else os.path.join(ctx.tmp, "none"),
                                started_at=run_now(ctx))
+    if site_of(ctx) == "kalshi":
+        summary = f"Kalshi: {summary}"
     status = "partial" if found else "success"
     body = {"requests": [], "watched": sorted(watched),
             "run": {"mode": mode, "status": status, "started_at": run_now(ctx), "finished_at": int(ctx.now()),

@@ -83,6 +83,21 @@ def test_no_section_when_nothing_waits():
     assert "waited" not in status.text(doc(runs=quiet))
 
 
+def test_kalshis_failed_steps_and_adds_are_marked():
+    d = doc(runs=[{"id": "add:0xk:1", "kind": "add", "state": "failed", "created_at": t("09:00"), "meta": {}},
+                  {"id": "add:0xp:1", "kind": "add", "state": "done", "created_at": t("09:00"), "meta": {}}])
+    d["requests"] = [{"condition_id": "0xk", "url": "https://kalshi.com/markets/kxfoo"},
+                     {"condition_id": "0xp", "url": "https://polymarket.com/event/x"}]
+    d["failed_jobs"] = [{"id": f"{run}|{kind}|0", "kind": kind, "error": "boom", "updated_at": t("09:05")}
+                        for run, kind in (("daily:kalshi-2026-11-30", "closed.scan"), ("add:0xk:1", "add.fetch"),
+                                          ("add:0xp:1", "add.page"), (RUN, "open.walk"))]
+    lines = status.text(d).splitlines()
+    assert "  Nov 30 09:00  failed    add:0xk:1  (Kalshi)" in lines, lines
+    assert "  Nov 30 09:00  done      add:0xp:1" in lines
+    assert [x.split("  ", 2)[2] for x in lines if x.endswith(": boom")] == [
+        "Kalshi closed.scan: boom", "Kalshi add.fetch: boom", "add.page: boom", "open.walk: boom"], lines
+
+
 class FakeClient:
     """sync.Client's request() over a status answer and each run's gate:* results; records the paths asked."""
 

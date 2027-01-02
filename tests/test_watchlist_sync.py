@@ -26,6 +26,7 @@ from helpers import run_checks  # noqa: E402
 import requests  # noqa: E402
 
 from fake_api import FakeApi  # noqa: E402
+from pipeline import kalshi_api, polymarket_api  # noqa: E402
 from watchlist import ai, blobs, store, sync  # noqa: E402
 from watchlist.common import to_epoch  # noqa: E402
 
@@ -171,15 +172,17 @@ def test_the_catalog_and_the_runs_summary():
                    dict(card, id="acme")]}, {"day": "2026-11-12", "cards": [dict(card, id="old")]}]}, open(opened, "w"))
         added = {"name": "market:gemini-carbon", "meta": {"entry": {"name": "gemini-carbon", "slug": "gemini-carbon-ship",
                                                                     "output": "GeminiCarbon", "correct_outcome": "Yes"}}}
-        c, _ = fake_client([(200, {"blobs": [added]}), (200, {"market": 2, "closed": 1, "open": 2})])
+        none = (404, {"error": "no_blob"})                           # Kalshi has published no list yet
+        c, _ = fake_client([(200, {"blobs": [added]}), none, none, (200, {"market": 2, "closed": 1, "open": 2})])
         sync.catalog(c, closed_path=closed, open_path=opened, markets_path=markets)
         summary = sync.run_summary(conn, closed, NOW)
         # a missing file leaves its section out (the API keeps the last one)
         assert set(sync.catalog_payload(markets, os.path.join(tmp, "none.json"), opened)) == {"markets", "open"}
     calls = c.session.calls
     assert [(x["method"], x["url"].split("example")[1]) for x in calls] == [
-        ("GET", "/api/job/blobs?prefix=market:"), ("PUT", "/api/job/catalog")]
-    cat = calls[1]["json"]
+        ("GET", "/api/job/blobs?prefix=market:"), ("GET", "/api/job/blobs/site:kalshi%2Fclosed.json"),
+        ("GET", "/api/job/blobs/site:kalshi%2Fopen.json"), ("PUT", "/api/job/catalog")]
+    cat = calls[-1]["json"]
     assert cat["markets"] == [{"name": "usiran", "slug": "us-strikes-iran"},
                               {"name": "gemini-carbon", "slug": "gemini-carbon-ship"}]
     assert cat["closed"] == [dict({k: pick[k] for k in ("condition_id", "slug", "question", "url", "winner",
@@ -209,6 +212,26 @@ def test_the_catalog_leaves_the_markets_out_when_the_added_ones_cannot_be_read()
         sync.catalog(api, markets_path=markets, closed_path=os.path.join(tmp, "x"), open_path=os.path.join(tmp, "y"))
         assert api.other[-1][2] == {"markets": [{"name": "usiran", "slug": "us-strikes-iran"},
                                                 {"name": "gemini-carbon", "slug": "g-c"}]}
+
+
+def test_the_catalog_by_hand_keeps_kalshis_rows():
+    with tempfile.TemporaryDirectory() as tmp, captured() as text:
+        closed, opened = os.path.join(tmp, "closed.json"), os.path.join(tmp, "open.json")
+        json.dump({"days": [{"day": "2026-11-13", "picks": [{"condition_id": "0xa", "slug": "a"}]}]}, open(closed, "w"))
+        json.dump({"days": [{"cards": [{"id": "jane roe"}]}]}, open(opened, "w"))
+        api, paths = FakeApi(), {"closed_path": closed, "open_path": opened, "markets_path": os.path.join(tmp, "no")}
+        blobs.put_json(api, "site:kalshi/closed.json",
+                       {"days": [{"day": "2026-11-13", "picks": [{"condition_id": "0xk", "slug": "k"}]}]}, {})
+        blobs.put_json(api, "site:kalshi/open.json", {"days": [{"cards": [{"id": "kalshi:fed"}]}]}, {})
+        sync.catalog(api, **paths)
+        body = api.other[-1][2]
+        assert [r["condition_id"] for r in body["closed"]] == ["0xa", "0xk"]
+        assert [r["story"] for r in body["open"]] == ["jane roe", "kalshi:fed"]
+        # Kalshi's lists not read: nothing is sent, so its rows are not dropped
+        api.other.clear()
+        api.fail_next(503, "server", method="GET", path="kalshi")
+        sync.catalog(api, **paths)
+        assert api.other == [] and "Kalshi's lists could not be read" in text.getvalue()
 
 
 def test_a_client_can_wait_longer():
@@ -464,6 +487,110 @@ def test_the_daily_run_sends_the_watched_markets_that_closed():
     with captured() as text:
         assert sync.send_watched(api, ["won"], set(), markets_of) == ([], [])
     assert "the next daily run sends them" in text.getvalue()
+
+
+def km(ticker, result=None, **kw):
+    """Kalshi's own market row, its event the ticker's first two parts: open, or with result "yes", "no" or "even"
+    settled that way, or "pending" (closed, not settled yet)."""
+    m = {"ticker": ticker, "event_ticker": "-".join(ticker.split("-")[:2]), "title": f"Will {ticker} happen?",
+         "yes_sub_title": "", "status": "active", "volume_fp": "50000.00", "close_time": "2027-01-01T00:00:00Z",
+         "yes_bid_dollars": "0.4000", "yes_ask_dollars": "0.6000", **kw}
+    if result == "pending":
+        m["status"] = "determined"
+    elif result:
+        m.update(status="finalized", settlement_ts="2026-11-14T17:50:42Z",
+                 settlement_value_dollars={"yes": "1.0000", "no": "0.0000", "even": "0.5000"}[result])
+    return m
+
+
+@contextlib.contextmanager
+def kalshi(markets, down=False):
+    """polymarket_api.get_json answering Kalshi's addresses for these market rows; a Polymarket address fails."""
+    rows = {m["ticker"]: m for m in markets}
+
+    def get_json(url, params=None, **kw):
+        assert url.startswith(kalshi_api.KALSHI_API), url
+        if down:
+            raise polymarket_api.PolymarketAPIError("HTTP 503", status=503)
+        parts, params = url[len(kalshi_api.KALSHI_API):].strip("/").split("/"), params or {}
+        if parts == ["markets"]:
+            return {"markets": [m for m in rows.values() if m["event_ticker"] == params["event_ticker"]]}
+        if parts == ["historical", "markets"]:
+            return {"markets": []}
+        if parts[0] == "markets" and parts[1] in rows:
+            return {"market": rows[parts[1]]}
+        if parts[0] == "events" and any(m["event_ticker"] == parts[1] for m in rows.values()):
+            return {"event": {"event_ticker": parts[1], "series_ticker": "KXFOO", "title": "T",
+                              "mutually_exclusive": True}}
+        if parts[0] == "series":
+            return {"series": {"ticker": "KXFOO", "title": "Foo", "categories": ["Politics"]}}
+        raise polymarket_api.PolymarketAPIError("HTTP 404", status=404)
+
+    orig = polymarket_api.get_json
+    polymarket_api.get_json = get_json
+    try:
+        yield
+    finally:
+        polymarket_api.get_json = orig
+
+
+def test_kalshis_watched_markets_are_looked_up_on_kalshi():
+    assert sync.link_slug("link:kalshi:kxfoo-27jan01-t3.5") == "kxfoo-27jan01-t3.5"
+    for not_link in ("link:kxfoo-27jan01-t3.5", "link:kalshi:KXFOO", "link:kalshi:", "kalshi:fed"):
+        assert sync.link_slug(not_link) is None
+    conn = store.connect(":memory:")
+    base = {"place": "stays", "label": "listed", "listed_since": "2026-11-12"}
+    store.save_open_day(conn, "2026-11-12", "updated", "2026-11-12T04:00:00Z", [
+        dict(base, id="won", event_ids=["KXWON-1", "KXNONE-1"], slugs=["kxwon-1", "kxwon-1-a"]),
+        dict(base, id="split", event_ids=[], slugs=["kxsplit-1-b", "kxgone-1-a"]),
+        # its loser is settled, the other outcome not yet: that one may be the winner
+        dict(base, id="half", event_ids=["KXHALF-1"], slugs=["kxhalf-1"])])
+    rows = [km("KXWON-1-A", "no"), km("KXWON-1-B", "yes"), km("KXSPLIT-1-B", "yes"), km("KXHALF-1-A", "no"),
+            km("KXHALF-1-B", "pending"), km("KXFOO-27JAN01-T3.5", "yes"), km("KXOPEN-1-A"),
+            km("KXPEND-1-A", "pending"), km("KXEVEN-1-A", "even")]
+    stories = ["won", "split", "half", "link:kalshi:kxfoo-27jan01-t3.5", "link:kalshi:kxopen-1-a",
+               "link:kalshi:kxpend-1-a", "link:kalshi:kxeven-1-a", "link:kalshi:kxgone-1-a"]
+    api = RequestsApi()
+    markets_of = lambda s: sync.story_markets(conn, s, "kalshi")  # noqa: E731
+    with kalshi(rows), captured() as text:
+        _, finished = sync.send_watched(api, stories, set(), markets_of)
+    sent = [b for m, p, b in api.log if (m, p) == ("POST", "/api/job/requests")][0]["requests"]
+    assert [(r["slug"], r["winner"], r["day"]) for r in sent] == [
+        ("kxwon-1-b", "Yes", "2026-11-14"), ("kxsplit-1-b", "Yes", "2026-11-14"),
+        ("kxfoo-27jan01-t3.5", "Yes", "2026-11-14")]
+    assert all(r["condition_id"] == kalshi_api.condition_id(r["slug"].upper())
+               and r["url"].startswith("https://kalshi.com/markets/kxfoo/") for r in sent)
+    # the ones sent are approved, not done with yet; a pasted market settled with no winner, or gone, is
+    assert finished == ["link:kalshi:kxeven-1-a", "link:kalshi:kxgone-1-a"]
+    assert "Kalshi no longer has its event KXNONE-1" in text.getvalue()
+    assert "Kalshi no longer has its market kxgone-1-a" in text.getvalue() and "Polymarket" not in text.getvalue()
+    for story in ("won", "split"):                                       # an outage is not a market gone
+        try:
+            with kalshi(rows, down=True):
+                markets_of(story)
+            raise AssertionError("not raised")
+        except polymarket_api.PolymarketAPIError:
+            pass
+
+
+def test_a_number_questions_hardest_step_is_sent_once_all_have_settled():
+    def step(n, result=None, kind="greater_or_equal", **kw):
+        limit = {"cap_strike": n} if kind == "less" else {"floor_strike": n}
+        m = km(kw.pop("ticker", f"KXAWARDS-1-{n}"), result, strike_type=kind, **limit, **kw)
+        return kalshi_api.as_market(m, {"series_ticker": "KXAWARDS"}, {})
+
+    choose = lambda ms: (sync.watched_choice(ms) or {}).get("slug")  # noqa: E731
+    one, three, five = step(1, "yes", volume_fp="900000.00"), step(3, "yes"), step(5, "no")
+    assert choose([one, three, five]) == "kxawards-1-3"
+    # a step still open, or closed and not settled, may be the harder one that comes true
+    assert choose([one, three, step(5)]) is None and choose([one, step(3, "pending"), five]) is None
+    # one settled with no winner is settled; the closed list's floor comes first, as for any other market
+    assert choose([one, three, step(5, "even")]) == "kxawards-1-3"
+    assert choose([one, step(3, "yes", volume_fp="200.00"), five]) == "kxawards-1-1"
+    # "Below 36", "Below 30": the lower the harder
+    assert choose([step(36, "yes", "less"), step(30, "yes", "less"), step(25, "no", "less")]) == "kxawards-1-30"
+    # a ladder of dates for one number goes by its dates, as before: the first that came true, at once
+    assert choose([step(100, "yes", ticker="KXAWARDS-1-JUN"), step(100, ticker="KXAWARDS-1-DEC")]) == "kxawards-1-jun"
 
 
 if __name__ == "__main__":

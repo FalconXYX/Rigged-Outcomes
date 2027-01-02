@@ -3,18 +3,16 @@
 // gamma-api by default) and read the way the add run and the daily run read them: closed with one winner
 // (watchlist.filters.paid_out: UMA's record of the resolution, or a v2 market's own), and a market watched from a
 // link is the story "link:<market slug>" (watchlist.sync.link_slug resolves it in the daily run). Every field a
-// request records comes from Gamma here, never from the browser.
+// request records comes from Gamma here, never from the browser. A kalshi.com link is read the same way by
+// kalshi.ts, into the same shapes.
 
-import { CONDITION_ID, type Env, dev, fail, log, readCapped } from "./lib";
+import { CONDITION_ID, type Env, apiBase, apiGet, linkParts } from "./lib";
 
 /** The story of a market watched from a pasted link (watchlist.sync.LINK_PREFIX). */
 export const LINK_PREFIX = "link:";
 /** A Polymarket slug as this Worker accepts one: lower case, digits and dashes (watchlist.sync.LINK_SLUG). */
 export const SLUG = /^[a-z0-9][a-z0-9-]{0,249}$/;
 const GAMMA = "https://gamma-api.polymarket.com";
-/** Gamma's answer to one request is read up to this many bytes (an event of a hundred markets is about 1 MB). */
-const MAX_BYTES = 4 * 1024 * 1024;
-const TIMEOUT_MS = 8000;
 /** The markets of one event a lookup lists at most (the link's own market is always among them). */
 export const MAX_MARKETS = 100;
 
@@ -22,24 +20,8 @@ export type Link = { event: string | null; market: string | null };
 
 /** A link's event and market slugs, or null for anything but a Polymarket market link. */
 export function parseLink(raw: unknown): Link | null {
-  if (typeof raw !== "string") return null;
-  let s = raw.trim();
-  if (!s || s.length > 1000 || /\s/.test(s)) return null;
-  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = `https://${s}`;
-  let u: URL;
-  try {
-    u = new URL(s);
-  } catch {
-    return null;
-  }
-  if ((u.protocol !== "https:" && u.protocol !== "http:") || u.username || u.password || u.port) return null;
-  if (!["polymarket.com", "www.polymarket.com"].includes(u.hostname.toLowerCase())) return null;
-  let parts: string[];
-  try {
-    parts = u.pathname.split("/").filter(Boolean).map((p) => decodeURIComponent(p).toLowerCase());
-  } catch {
-    return null;
-  }
+  const parts = linkParts(raw, ["polymarket.com", "www.polymarket.com"]);
+  if (!parts) return null;
   if (!parts.every((p) => SLUG.test(p))) return null;
   if (parts[0] === "event" && (parts.length === 2 || parts.length === 3)) return { event: parts[1], market: parts[2] ?? null };
   if (parts[0] === "market" && parts.length === 2) return { event: null, market: parts[1] };
@@ -117,6 +99,9 @@ export type GammaMarket = {
   closed_at: number | null;
   event_slug: string | null;
   event_title: string | null;
+  /** Kalshi's markets alone (kalshi.ts) */
+  source?: "kalshi";
+  url?: string;
 };
 
 export function readMarket(m: unknown, event?: { slug?: unknown; title?: unknown } | null): GammaMarket | null {
@@ -140,49 +125,7 @@ export function readMarket(m: unknown, event?: { slug?: unknown; title?: unknown
   };
 }
 
-/** Gamma's base URL: GAMMA_URL (https only, unless DEV=on lets a local stand-in in), else Polymarket's own. */
-function gammaBase(env: Env): string {
-  const v = (env.GAMMA_URL ?? "").trim().replace(/\/+$/, "");
-  if (!v) return GAMMA;
-  if (v.startsWith("https://")) return v;
-  return dev(env) && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(v) ? v : GAMMA;
-}
-
-/** One Gamma GET: its JSON, or null for 404 (and 400/422: Gamma's "no such slug"); 502 polymarket_down otherwise. */
-async function gammaGet(env: Env, path: string): Promise<unknown> {
-  let res: Response;
-  try {
-    res = await fetch(`${gammaBase(env)}${path}`, {
-      headers: { accept: "application/json", "user-agent": "rigged-outcomes-api" },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-  } catch (e) {
-    log({ event: "gamma_unreachable", path: path.split("?")[0], error: String(e) });
-    fail(502, "polymarket_down", "Polymarket did not answer.");
-  }
-  if ([400, 404, 422].includes(res.status)) {
-    await res.body?.cancel();
-    return null;
-  }
-  if (!res.ok || !res.body) {
-    log({ event: "gamma_refused", path: path.split("?")[0], status: res.status });
-    await res.body?.cancel();
-    fail(502, "polymarket_down", `Polymarket answered ${res.status}.`);
-  }
-  let bytes: Uint8Array | null;
-  try {
-    bytes = await readCapped(res.body, MAX_BYTES);
-  } catch (e) {
-    log({ event: "gamma_unreadable", path: path.split("?")[0], error: String(e) });
-    fail(502, "polymarket_down", "Polymarket's answer was cut off.");
-  }
-  if (!bytes) fail(502, "polymarket_down", "Polymarket's answer was too large.");
-  try {
-    return JSON.parse(new TextDecoder().decode(bytes));
-  } catch {
-    fail(502, "polymarket_down", "Polymarket's answer was not JSON.");
-  }
-}
+const gammaGet = (env: Env, path: string) => apiGet(apiBase(env, env.GAMMA_URL, GAMMA), path, "Polymarket");
 
 const enc = encodeURIComponent;
 
@@ -209,12 +152,19 @@ export async function fetchEvent(env: Env, slug: string): Promise<{ slug: string
   return { slug, title: head.title, markets };
 }
 
+/** A lookup's answer, from either site. */
+export type Looked = {
+  event: { slug: string; title: string | null; source?: "kalshi"; url?: string } | null;
+  markets: GammaMarket[];
+  pick: string | null;
+};
+
 /**
  * What a pasted link is about, from Gamma: its event (null for a /market/ link whose market has none) and its
  * markets (MAX_MARKETS at most, the link's own always among them), and the one the link names (`pick`: its
  * market, or an event's only market). null when Polymarket has no market there.
  */
-export async function lookupLink(env: Env, link: Link): Promise<{ event: { slug: string; title: string | null } | null; markets: GammaMarket[]; pick: string | null } | null> {
+export async function lookupLink(env: Env, link: Link): Promise<Looked | null> {
   if (link.event) {
     const ev = await fetchEvent(env, link.event);
     if (ev && ev.markets.length) {

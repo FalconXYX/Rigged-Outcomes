@@ -76,17 +76,20 @@ def test_pages():
         it = iter(answers)
         return fake(lambda path, params: next(it))
 
+    def blamed(state=None):                              # the address a run's report names the site from
+        return raises(lambda: list(K.pages("/markets", {}, "markets", state=state)), K.PolymarketAPIError).url
+
     with feed({"markets": [1], "cursor": "a"}, {"markets": [2], "cursor": ""}) as calls:
         assert list(K.pages("/markets", {}, "markets")) == [[1], [2]]
         assert calls[1][1] == {"cursor": "a"}
     with feed({"markets": [1], "cursor": "a"}, {"markets": [2], "cursor": "a"}):
-        raises(lambda: list(K.pages("/markets", {}, "markets")), K.PolymarketAPIError)
+        assert "kalshi.com" in blamed()
     with feed(*[{"markets": [], "cursor": c} for c in "abc"]):
-        raises(lambda: list(K.pages("/markets", {}, "markets")), K.PolymarketAPIError)
+        assert "kalshi.com" in blamed()
     with feed({"cursor": ""}):
-        raises(lambda: list(K.pages("/markets", {}, "markets")), K.PolymarketAPIError)
+        assert "kalshi.com" in blamed()
     with feed({"markets": [2], "cursor": "a"}):          # resumed, and answered with the same cursor
-        raises(lambda: list(K.pages("/markets", {}, "markets", state={"cursor": "a"})), K.PolymarketAPIError)
+        assert "kalshi.com" in blamed({"cursor": "a"})
 
 
 def test_pacing():
@@ -165,6 +168,52 @@ def test_open_market():
     few = translate(kmarket(yes_bid_dollars="0.0000", yes_ask_dollars="0.9600", last_price_dollars="0.0900"))
     assert few["outcomePrices"] == '["0.09", "0.91"]'
     assert translate(kmarket(yes_bid_dollars="0.2000", yes_ask_dollars="0.7000"))["outcomePrices"] == '["0.45", "0.55"]'
+
+
+def test_deadline():
+    def end(text):
+        found = K._deadline(text)
+        return found and found.strftime("%Y-%m-%d")
+
+    assert end("before Jan 1, 2027") == end("before Jan 2027") == end("Before 2027?") == "2027-01-01"
+    assert end("Before March, 2027") == "2027-03-01"
+    for text in ("by June 30, 2027", "on or before June 30, 2027", "In or before June 30, 2027"):
+        assert end(text) == "2027-07-01", text
+    assert end("in 2026") == end("in Dec 2026") == end("in December 2026") == "2027-01-01"
+    assert end("in Jan 2027") == "2027-02-01" and end("before 2027, or by Mar 1, 2027") == "2027-03-02"
+    assert end("before Feb 30, 2027") is None and end("by 2027") is None and end("in 2026-27") is None
+
+
+def test_open_deadline():
+    def ends(title, close, **kw):
+        return translate(kmarket(title=title, yes_sub_title="", close_time=close, **kw))["endDate"]
+
+    millennium = "Will all remaining Millennium Prize Problems be solved before 2028?"
+    assert ends(millennium, "2028-01-07T15:00:00Z") == "2028-01-01T05:00:00Z"
+    album = "Will Frank Ocean release a new album in 2026?"
+    assert ends(album, "2027-01-01T15:00:00Z") == "2027-01-01T05:00:00Z"
+    report = "Will Amazon.com, Inc. report above 1575000 Employees in 2026?"
+    assert ends(report, "2028-03-31T15:00:00Z") == "2028-03-31T15:00:00Z"
+    rules = "If Alphabet announces a layoff after Issuance and before Jan 1, 2027, then the market resolves to Yes."
+    assert ends("Will Alphabet issue layoffs this year?", "2027-01-08T15:00:00Z",
+                rules_primary=rules) == "2027-01-01T05:00:00Z"
+    powell = "Will Jerome Powell leave before Jan 31, 2028?"
+    assert ends(powell, "2028-01-31T04:59:00Z") == "2028-01-31T04:59:00Z"
+    assert translate(settled("KXA-27-B", title=millennium))["endDate"] == "2027-03-02T00:00:00Z"
+
+
+def test_label_left_off():
+    def question(title, label):
+        m = translate(kmarket(title=title, yes_sub_title=label))
+        assert m["groupItemTitle"] == label
+        return m["question"]
+
+    maxwell = "Will Ghislaine Maxwell be released from custody before Jan 1, 2027?"
+    assert question(maxwell, "Before 2027") == maxwell
+    winds = "Winds of Winter release date announced?"
+    assert question(winds, "Before Jan 1, 2027") == f"{winds}: Before Jan 1, 2027"
+    assert question("Will it pass?", "YES") == "Will it pass?"
+    assert question("Who will recognize Palestine?", "Finland") == "Who will recognize Palestine?: Finland"
 
 
 def test_ids():
@@ -330,6 +379,12 @@ def feeds(live, archived, missing=False):
         return {"trades": live[i], "cursor": str(i + 1) if i + 1 < len(live) else ""}
 
     return fake(answer)
+
+
+def test_is_kalshi():
+    cid = K.condition_id("KXFOO-27JAN01-T3.5")
+    assert K.is_kalshi("kxfoo-27jan01-t3.5", "0x" + cid[2:].upper())
+    assert not K.is_kalshi("kxfoo-27jan01-t3", cid) and not K.is_kalshi("", None)
 
 
 def test_trade_pages():

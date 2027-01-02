@@ -159,6 +159,28 @@ def test_the_command_sends_the_market():
     assert (code, sent) == (2, []) and "not closed" in out
 
 
+def test_the_command_takes_a_kalshi_ticker():
+    from backend import site
+    from pipeline import kalshi_api
+    from watchlist import sync
+    ticker = "KXFOO-27JAN01-T3.5"
+    market = {"slug": ticker.lower(), "conditionId": kalshi_api.condition_id(ticker), "source": "kalshi", "closed": True,
+              "resolutionStatus": "resolved", "outcomes": '["Yes", "No"]', "outcomePrices": '["1", "0"]'}
+    asked, added = [], []
+    saved = sync.client, kalshi_api.fetch_market, site.added_entries
+    sync.client, site.added_entries = lambda: object(), lambda c: added
+    kalshi_api.fetch_market = lambda t: asked.append(t) or market
+    try:
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = A.main(["--slug", ticker, "--outcome", "Yes", "--dry-run"])
+            added.append({"name": "kxfoo-27jan01-t3-5", "slug": ticker.lower()})
+            assert A.main(["--slug", ticker, "--outcome", "Yes", "--dry-run"]) == 0
+    finally:
+        sync.client, kalshi_api.fetch_market, site.added_entries = saved
+    assert (code, asked) == (0, [ticker] * 2) and out.getvalue().splitlines() == [
+        "it can be added, as kxfoo-27jan01-t3-5", "kxfoo-27jan01-t3-5: already on the main page"], out.getvalue()
+
+
 def test_the_command_needs_the_api():
     from watchlist import ai
     old = (os.environ.pop("WATCHLIST_API_URL", None), os.environ.pop("WATCHLIST_JOB_TOKEN", None), ai.ENV_FILE)

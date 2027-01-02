@@ -2,16 +2,17 @@
 // migrations to a fresh --persist-to directory, starts `wrangler dev` on 127.0.0.1:8788 (WRANGLER_TEST_PORT picks
 // another, e.g. while `npm run dev` holds 8788; it refuses if anything already listens there) with every setting
 // passed by --var and wake-ups sent to a stand-in for the step function on the next port but one (it records
-// each one, signature and all), Polymarket's Gamma stood in for on the port after it (test/gamma.mjs), and runs
+// each one, signature and all), Polymarket's Gamma stood in for on the port after it (test/gamma.mjs), Kalshi's API
+// on the next (test/kalshi.mjs), and runs
 // test/smoke.mjs, then the job's own Python client against it
 // (test/client.py; SKIP_CLIENT=1 leaves it out). Then it back-dates every saved part two days, every saved file 4 days, every watched
 // story 40 days (one 400), stores a search 3 days old and a marker 40 days old, adds an approved add with no run, and checks the cron's prune and
-// watchdog (smoke.mjs --prune); then it restarts the Worker twice: with Turnstile's always-failing test secret,
-// and with production settings (DEV off, strict Turnstile). It stops every process it started. Local only:
+// watchdog (smoke.mjs --prune); then it restarts the Worker three times: with Turnstile's always-failing test secret,
+// with production settings (DEV off, strict Turnstile), and with KALSHI on. It stops every process it started. Local only:
 // nothing here talks to a Cloudflare or Vercel account. WRANGLER_TEST_DIR picks where the throwaway state and
 // logs go (default: the system temp dir); KEEP_STATE=1 keeps them afterwards.
 
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { copyFileSync, createWriteStream, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { createConnection } from "node:net";
@@ -19,6 +20,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fakeGamma } from "./gamma.mjs";
+import { fakeKalshi } from "./kalshi.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = Number(process.env.WRANGLER_TEST_PORT || 8788);
@@ -28,6 +30,9 @@ const STEP = `http://127.0.0.1:${STEP_PORT}`;
 /** Polymarket's Gamma, stood in for (test/gamma.mjs): the smoke test's pasted links */
 const GAMMA_PORT = PORT + 3;
 const GAMMA = `http://127.0.0.1:${GAMMA_PORT}`;
+/** Kalshi's API, stood in for (test/kalshi.mjs) */
+const KALSHI_PORT = PORT + 4;
+const KALSHI = `http://127.0.0.1:${KALSHI_PORT}`;
 const WRANGLER = join(ROOT, "node_modules", "wrangler", "bin", "wrangler.js");
 const FAILING_SECRET = "2x0000000000000000000000000000000AA";
 const env = { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" };
@@ -44,6 +49,8 @@ const VARS = {
   WAKE_SECRET: "test-wake-secret",
   WAKE_GATE: "test-wake-gate",
   GAMMA_URL: GAMMA,
+  KALSHI_URL: KALSHI,
+  KALSHI: "off",
 };
 const vars = (extra = {}) => Object.entries({ ...VARS, ...extra }).flatMap(([k, v]) => ["--var", `${k}:${v}`]);
 
@@ -128,14 +135,22 @@ function fakeStep() {
 
 const sql = (command) => exec(process.execPath, [WRANGLER, "d1", "execute", "rigged-outcomes", "--local", "--persist-to", state, "--command", command]);
 
+/** A statement's rows from the local database. */
+const rows = (command) =>
+  new Promise((resolve, reject) => {
+    const args = [WRANGLER, "d1", "execute", "rigged-outcomes", "--local", "--persist-to", state, "--json", "--command", command];
+    execFile(process.execPath, args, { cwd: ROOT, env }, (e, out) => (e ? reject(e) : resolve(JSON.parse(out)[0].results)));
+  });
+
 let code = 1;
 let worker;
 let step;
 let gamma;
+let kalshi;
 try {
   code = await exec(process.execPath, [join(ROOT, "test", "unit.mjs")], { stdio: ["ignore", "inherit", "inherit"] });
   if (code !== 0) throw new Error("the unit checks failed");
-  for (const port of [PORT, PORT + 1, STEP_PORT, GAMMA_PORT]) {
+  for (const port of [PORT, PORT + 1, STEP_PORT, GAMMA_PORT, KALSHI_PORT]) {
     if (await listening(port)) {
       throw new Error(`something already listens on port ${port}; stop it first, or pick another with WRANGLER_TEST_PORT (this test never stops what it didn't start)`);
     }
@@ -146,6 +161,7 @@ try {
   }
   step = await fakeStep();
   gamma = await fakeGamma(GAMMA_PORT);
+  kalshi = await fakeKalshi(KALSHI_PORT);
   worker = await startWorker();
   code = await exec(process.execPath, [join(ROOT, "test", "smoke.mjs"), BASE, `--step=${STEP}`, `--gamma=${GAMMA}`], { stdio: ["ignore", "inherit", "inherit"] });
   if (code === 0 && !process.env.SKIP_CLIENT) {
@@ -170,12 +186,22 @@ try {
   const phases = [
     [{ TURNSTILE_SECRET: FAILING_SECRET }, "--bot-fail"],
     [{ DEV: "off", TURNSTILE_STRICT: "on", TURNSTILE_HOSTNAMES: "parthjain.ca" }, "--production"],
+    [{ KALSHI: "on" }, "--kalshi", `--gamma=${GAMMA}`, `--kalshi-api=${KALSHI}`],
   ];
-  for (const [extra, flag] of phases) {
+  for (const [extra, flag, ...more] of phases) {
     if (code !== 0) break;
     worker = await startWorker(extra);
-    code = await exec(process.execPath, [join(ROOT, "test", "smoke.mjs"), BASE, flag, `--step=${STEP}`], { stdio: ["ignore", "inherit", "inherit"] });
+    code = await exec(process.execPath, [join(ROOT, "test", "smoke.mjs"), BASE, flag, `--step=${STEP}`, ...more], { stdio: ["ignore", "inherit", "inherit"] });
     await stopWorker(worker);
+  }
+  if (code === 0) {
+    const got = await rows("SELECT run_id, count(*) AS n, min(priority) AS lo, max(priority) AS hi FROM jobs WHERE run_id LIKE '%:kalshi-%' GROUP BY run_id ORDER BY run_id");
+    const want = JSON.stringify([
+      { run_id: "catchup:kalshi-2027-12-07", n: 4, lo: 4, hi: 4 },
+      { run_id: "daily:kalshi-2027-12-07", n: 15, lo: 4, hi: 4 },
+    ]);
+    if (JSON.stringify(got) !== want) throw new Error(`Kalshi's jobs aren't all priority 4: ${JSON.stringify(got)}`);
+    console.log("Kalshi's jobs are all priority 4");
   }
 } catch (e) {
   console.log(`FAIL ${e.message}`);
@@ -184,6 +210,7 @@ try {
   await stopWorker(worker);
   step?.close();
   gamma?.close();
+  kalshi?.close();
   log.end();
   if (code !== 0 && existsSync(logPath)) console.log(`Worker log: ${logPath}\n${readFileSync(logPath, "utf8").split("\n").slice(-25).join("\n")}`);
   if (!process.env.KEEP_STATE && code === 0) rmSync(state, { recursive: true, force: true });

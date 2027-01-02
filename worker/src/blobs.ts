@@ -62,7 +62,7 @@ const head = (r: BlobRow) => ({
 
 function blobName(v: string): string {
   if (!BLOB_NAME.test(v)) {
-    fail(400, "bad_request", "The blob name must be state, site:index.json, site:closed.json, site:open.json, site:markets/<page name>.json, market:<page name> or scratch:<run>:<name>.");
+    fail(400, "bad_request", "The blob name must be state, site:index.json, site:closed.json, site:open.json, state:kalshi, the three lists under site:kalshi/, site:markets/<page name>.json, market:<page name> or scratch:<run>:<name>.");
   }
   return v;
 }

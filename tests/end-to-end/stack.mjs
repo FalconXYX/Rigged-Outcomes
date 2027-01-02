@@ -290,7 +290,7 @@ export async function startStack(opts) {
         WAKE_SECRET,
         WATCHLIST_API_URL: worker.url,
         WATCHLIST_JOB_TOKEN: JOB_TOKEN,
-        GEMINI_API_KEY: "e2e-stub-gemini-key",
+        GEMINI_API_KEY: opts.pyEnv?.GEMINI_API_KEY ?? "e2e-stub-gemini-key", // a run with real Gemini brings its own
         RO_TMP_ROOT: dirs.tmp,
         ...(scores ? { WALLET_SCORES: "on", E2E_GEMINI_MODE_FILE: modeFile } : {}),
       },

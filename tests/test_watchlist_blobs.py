@@ -164,6 +164,17 @@ def test_the_name_in_the_path():
     assert api.log[-1][1] == "/api/job/blobs?prefix=market:"
 
 
+def test_a_worker_from_before_kalshi():
+    class Old(FakeApi):
+        def request(self, method, path, body=None):
+            if "kalshi/" in path or "nonsense" in path:
+                raise sync.ApiError(400, "bad_request", "The blob name must be ...")
+            return super().request(method, path, body)
+
+    assert blobs.get_json(Old(), "site:kalshi/index.json") == (None, None)
+    raises(lambda: blobs.head(Old(), "nonsense"), sync.ApiError)
+
+
 def test_kept_versions():
     """The state's and the lists' last 3 replaced versions are kept: readable, restorable, never rewritten."""
     api = FakeApi()

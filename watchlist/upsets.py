@@ -261,6 +261,8 @@ def settled_early(market):
     early, whatever Polymarket's end date says; nor is a market that closed on or after the day its question
     names (deadline_day: "Will it snow in Detroit by November 15?" closed Nov 16, its end date Nov 19 only leaves
     time to resolve it)."""
+    if market.get("source") == "kalshi":        # its endDate is Kalshi's expected expiry, not a deadline
+        return False
     closed, end = to_epoch(market.get("closedTime")), to_epoch(market.get("endDate"))
     q = str(market.get("question") or "")
     if closed is None or end is None or EVENT_DEADLINE.search(q):
@@ -275,7 +277,8 @@ def ladder_choice(markets):
     """(kept, folded, how): one closed event's markets (of a day, or of a list's whole window), checked once a close
     day. If any resolved the way that means the event happened (happened), keep on each Toronto close day the
     shortest-dated of those (in a date ladder that is the real event; later dates resolved on the same news; an
-    event's outcomes that happened on different days are different news) and fold the rest under them
+    event's outcomes that happened on different days are different news; of Kalshi's number steps, "At least 1" and
+    "At least 5", the day's hardest) and fold the rest under them
     ("happened"), a market that did not happen with them, whatever its day (the losing actor's market of a James
     Bond event, settled after midnight, under the winner's); otherwise, if any settled more than a day before its
     own end date (settled_early), keep the most traded of those and fold the rest ("early"); otherwise nothing
@@ -283,11 +286,12 @@ def ladder_choice(markets):
     markets = list(markets)
     hit = [m for m in markets if happened(m)]
     if hit:
+        numbers = len({m.get("step") for m in markets} - {None}) > 1
         days = defaultdict(list)
         for m in hit:
             days[_close_day(m) or ""].append(m)
-        kept = [min(ms, key=lambda m: (to_epoch(m.get("endDate")) or 0, -filters.volume(m)))
-                for _, ms in sorted(days.items())]
+        kept = [min(ms, key=lambda m: (-(m.get("step") or 0) if numbers else 0, to_epoch(m.get("endDate")) or 0,
+                                       -filters.volume(m))) for _, ms in sorted(days.items())]
         return kept, [m for m in markets if not any(m is k for k in kept)], "happened"
     early = [m for m in markets if settled_early(m)]
     if early:
@@ -398,14 +402,20 @@ def name_key(word, kind=None):
     return f"w:{w}|{kind or ''}" if w in HUB_NAMES else f"w:{w}"
 
 
+def event_slug(url):
+    """The event's slug in a Polymarket "/event/<slug>" or a kalshi.com/markets/ address, else ""."""
+    url = str(url or "")
+    known = "/event/" in url or "kalshi.com/markets/" in url
+    return url.rstrip("/").rsplit("/", 1)[-1] if known else ""
+
+
 def story_keys(p, conn=None, extra=()):
-    """The keys that mark a pick's story, for one card a story in a list: its Polymarket event (the event slug in its
+    """The keys that mark a pick's story, for one card a story in a list: its event (the event slug in its
     url), the names in its question, its event's title and its sentence about what happened (proper_nouns; a
     country's, HUB_NAMES, with the pick's kind: name_key), the "Open now" card its market was on (its story key), and
     extra (market_keys: the open list's story and decider keys of its events)."""
     keys = set(extra or ())
-    url = str(p.get("url") or "")
-    ev = url.rstrip("/").rsplit("/", 1)[-1] if "/event/" in url else ""
+    ev = event_slug(p.get("url"))
     if ev:
         keys.add(f"event:{ev}")
     for w in proper_nouns(p.get("question")) | proper_nouns(p.get("event_title"), title=True) | \
@@ -418,6 +428,31 @@ def story_keys(p, conn=None, extra=()):
         if card and card.get("id"):
             keys.add(f"story:{card['id']}")
     return frozenset(keys)
+
+
+def same_story(p, others):
+    """The pick or open card of others (the other site's) on the same story as p, or None. A closed pick: closed
+    within 3 days of it, sharing two or more story names, or one and the same kind. Open cards (no "closed"): the
+    same kind and two or more shared names, or one person leaving a post. The most shared wins, then the first."""
+    def closed_near(o):
+        a, b = to_epoch(p.get("closed")), to_epoch(o.get("closed"))
+        return a is not None and b is not None and abs(a - b) <= 3 * DAY
+
+    mine, best, most = story_keys(p), None, 0
+    for o in others:
+        shared = {k.split("|")[0] for k in mine & story_keys(o) if not k.startswith("event:")}
+        n = sum(not (k.endswith("s") and k[:-1] in shared) for k in shared)      # "Oscars" and "Oscar" are one name
+        text = " | ".join(str(x.get(k)) for x in (p, o) for k in ("question", "what_happened")).lower()
+        n -= sum(f"{a[2:]} {b[2:]}" in text for a in shared for b in shared)    # so are a first and last name
+        same_kind = p.get("kind") is not None and p.get("kind") == o.get("kind")
+        if "closed" in p or "closed" in o:
+            enough = (n >= 2 or (n == 1 and same_kind)) and closed_near(o)
+        else:
+            person = len(shared) > n and p.get("kind") in kinds.LEAVING_KINDS      # a first and last name shared
+            enough = same_kind and (n >= 2 or person)      # any one name paired unrelated Oscar cards
+        if enough and n > most:
+            best, most = o, n
+    return best
 
 
 def _first(p, requested):
@@ -493,9 +528,7 @@ def kept_picks(before, picks, could_not, requested=frozenset(), window=None, wat
 
 def pick_idents(p):
     """The event slug (in its url) and market slug of a published pick, the way the open list records its cards."""
-    url = str(p.get("url") or "")
-    ev = url.rstrip("/").rsplit("/", 1)[-1] if "/event/" in url else ""
-    return [x for x in (ev, p.get("slug")) if x]
+    return [x for x in (event_slug(p.get("url")), p.get("slug")) if x]
 
 
 # ── the pool ─────────────────────────────────────────────────────────────────
@@ -735,7 +768,7 @@ def pick(market, label, folded, check, open_since=None, words=None, watched=Fals
         "condition_id": market["conditionId"],
         "question": market.get("question"),
         "event_title": ev.get("title") or market.get("question"),
-        "url": f"https://polymarket.com/event/{ev.get('slug') or market.get('slug')}",
+        "url": filters.link(market, f"https://polymarket.com/event/{ev.get('slug') or market.get('slug')}"),
         "slug": market.get("slug"),                        # the market's own slug (markets.json takes it)
         "type": (label or {}).get("type"),
         "winner": filters.paid_out(market)[1],
@@ -752,6 +785,8 @@ def pick(market, label, folded, check, open_since=None, words=None, watched=Fals
                             key=lambda h: h.get("published") or ""),
         "same_event": [x.get("question") for x in folded],
     }
+    if market.get("source") == "kalshi":
+        out["source"] = "kalshi"
     if open_since:
         out["on_open_list_from"] = open_since
     for k, v in (words or {}).items():
@@ -837,7 +872,7 @@ def window_candidates(scanned, day, labels, conn):
 
 
 def run_day(day, markets, conn, labels, checks, watched=None, before=None, requested=frozenset(), scanned=None,
-            now=None):
+            now=None, per_day=PER_DAY):
     """The list of one Toronto day ("YYYY-MM-DD", or epoch seconds in it): the best checked markets that closed on
     it (list_window). markets: the closed markets (each counted on the Toronto day of its closedTime; the ones
     outside the days the count reads, window_of, are left out), or scanned: {day: {"markets", "dropped",
@@ -879,7 +914,7 @@ def run_day(day, markets, conn, labels, checks, watched=None, before=None, reque
     marked = {str(p.get("condition_id") or "").lower() for p in earlier or []
               if on_watchlist(conn, pick_idents(p), watched)}
     kept_ = kept_picks(before, picks, could_not, requested, (own[0], day), marked)
-    shown = choose(picks + kept_, requested=requested, keys=keys, conn=conn)
+    shown = choose(picks + kept_, per_day, requested=requested, keys=keys, conn=conn)
     verdicts = Counter(p["verdict"] for p in picks)
     stay = sum(1 for p in shown if p in kept_)
     log(f"  {day}" + (f" ({own[0]} to {day})" if own[0] != day else "") + f": {n_closed} closed, "
@@ -972,17 +1007,17 @@ def by_day(closed):
     return out
 
 
-def make_doc(days, now, keep_days=KEEP_DAYS):
+def make_doc(days, now, keep_days=KEEP_DAYS, per_day=PER_DAY):
     """The published list (closed.json) from {day: list}, newest list first, the last keep_days lists, each
-    with at most PER_DAY picks (a list an older count published with more keeps its first ones, in choose()
+    with at most per_day picks (a list an older count published with more keeps its first ones, in choose()
     order)."""
     lists = sorted(days.values(), key=lambda d: d["day"], reverse=True)[:keep_days]
     return {
         "generated_at": local_iso(now),
-        "rules": {"min_volume": MIN_VOLUME, "per_day": PER_DAY, "at_least": AT_LEAST, "window_days": WINDOW_DAYS,
-                  "news_days_before": judge.NEWS_BEFORE_DAYS, "prompt_version": judge.PROMPT_VERSION,
-                  "winner": WINNER},
-        "days": [dict(d, picks=d["picks"][:PER_DAY]) if len(d.get("picks") or []) > PER_DAY else d for d in lists],
+        "rules": {"min_volume": MIN_VOLUME, "per_day": per_day, "at_least": min(AT_LEAST, per_day),
+                  "window_days": WINDOW_DAYS, "news_days_before": judge.NEWS_BEFORE_DAYS,
+                  "prompt_version": judge.PROMPT_VERSION, "winner": WINNER},
+        "days": [dict(d, picks=d["picks"][:per_day]) if len(d.get("picks") or []) > per_day else d for d in lists],
     }
 
 

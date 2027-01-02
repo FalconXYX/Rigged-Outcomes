@@ -14,6 +14,9 @@
 //   node test/smoke.mjs http://localhost:8788 --production     only: production settings (--var DEV:off --var TURNSTILE_STRICT:on):
 //                                                              the dummy token fails the hostname check, test headers and
 //                                                              the development endpoints are refused, no wake-up goes out
+//   node test/smoke.mjs http://localhost:8788 --kalshi --gamma=URL --kalshi-api=URL   only: Kalshi's runs, addresses and
+//                                                              pasted links (a Worker started with --var KALSHI:on, on a state
+//                                                              with no Kalshi run or file yet; --kalshi-api test/kalshi.mjs)
 //   node test/smoke.mjs http://localhost:8788 --prune --step=URL   only: the cron's daily prune and its mending of an add
 //                                                              with no run, once test/run.mjs has back-dated the state
 // Exits 1 on any failed check, 2 when Cloudflare's siteverify could not be reached ("network": run again).
@@ -21,15 +24,18 @@
 import { createHmac } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { cidOf } from "./gamma.mjs";
+import { kalshiCidOf } from "./kalshi.mjs";
 
 const BASE = (process.argv[2] ?? "http://localhost:8788").replace(/\/$/, "");
 const BOT_FAIL = process.argv.includes("--bot-fail");
 const PRODUCTION = process.argv.includes("--production");
 const PRUNE = process.argv.includes("--prune");
+const KALSHI = process.argv.includes("--kalshi");
 const STEP = process.argv.find((a) => a.startsWith("--step="))?.slice("--step=".length);
 const GAMMA = process.argv.find((a) => a.startsWith("--gamma="))?.slice("--gamma=".length);
+const KALSHI_API = process.argv.find((a) => a.startsWith("--kalshi-api="))?.slice("--kalshi-api=".length);
 const WAKE_SECRET = "test-wake-secret";
-const MODE = BOT_FAIL ? " (bot-check failure)" : PRODUCTION ? " (production settings)" : PRUNE ? " (prune)" : "";
+const MODE = BOT_FAIL ? " (bot-check failure)" : PRODUCTION ? " (production settings)" : PRUNE ? " (prune)" : KALSHI ? " (Kalshi)" : "";
 const RUN = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const DAY_KEY = `t-${RUN}`;
 const JOB = "dev-job-token";
@@ -732,6 +738,121 @@ async function links() {
   expect("links: the 101st is 429 limit", await look(ev(`${P}-q100-nothing`), { visitor: "lq" }), 429, "limit");
   expect("links: ...and a watch of a made-up link", await at("/api/watch", { method: "POST", visitor: "lq", body: { story: `link:${P}-q101-nothing`, token: TOKEN } }), 429, "limit");
   expect("links: ...and an add of one", await at("/api/request", { method: "POST", visitor: "lq", body: { condition_id: cidOf(`${P}-q102-nothing`), market: `${P}-q102-nothing`, token: TOKEN } }), 429, "limit");
+
+  // KALSHI off: its links are bad, and its stories and picks count as not in the catalog, also when they are
+  const ticker = `${P.toUpperCase()}-MANY-T1.5`;
+  const kpick = kalshiPick(ticker);
+  const kstory = `kalshi:off ${RUN}`;
+  const open = Object.values(stories).map((story) => ({ story, question: "Will it happen?", url: "https://polymarket.com/event/a" }));
+  const kcat = await call("PUT", "/api/job/catalog", { auth: JOB, body: { closed: [...CLOSED, kpick], open: [...open, { story: kstory, question: "Will K happen?", url: kpick.url }] } });
+  check("off: Kalshi rows in the catalog", kcat.body?.closed === 71 && kcat.body.open === 4, kcat.body);
+  expect("off: a kalshi.com link is 400 bad_link", await look(`https://kalshi.com/markets/x/y/${P}-one`), 400, "bad_link");
+  for (const s of [kstory, `link:kalshi:${ticker.toLowerCase()}`]) {
+    const g = await at(`/api/watch?story=${encodeURIComponent(s)}`);
+    check(`off: ${s} reads as not listed, not watched`, g.status === 200 && g.body?.listed === false && g.body.watching === false, g.body);
+    expect(`off: ...and can't be watched`, await at("/api/watch", { method: "POST", body: { story: s, token: TOKEN } }), 404, "unknown_story");
+    const off = await at(`/api/watch?story=${encodeURIComponent(s)}`, { method: "DELETE", body: { token: TOKEN } });
+    check("off: ...while taking it off still answers", off.status === 200 && off.body?.watching === false, off.body);
+  }
+  expect("off: a kalshi.com pick is 404 not_listed", await add({ condition_id: kpick.condition_id }, "lk"), 404, "not_listed");
+  check("off: ...and reads as not listed", (await at(`/api/request?cid=${kpick.condition_id}`)).body?.listed === false);
+  expect("off: a pasted dotted ticker is no Polymarket slug", await add({ condition_id: kpick.condition_id, market: ticker.toLowerCase() }, "lk"), 400, "bad_request");
+  await call("PUT", "/api/job/catalog", { auth: JOB, body: { closed: CLOSED, open } });
+}
+
+/** A Kalshi closed pick as the catalog holds it. */
+function kalshiPick(ticker) {
+  return {
+    condition_id: kalshiCidOf(ticker),
+    slug: ticker.toLowerCase(),
+    question: "Will K happen?",
+    url: `https://kalshi.com/markets/k/k/${ticker.toLowerCase()}`,
+    winner: "No",
+    closed: "2026-11-12T10:00:00Z",
+    day: "2026-11-12",
+  };
+}
+
+// ---------- KALSHI on: a pasted kalshi.com link (test/kalshi.mjs stands in for Kalshi) ----------
+
+async function kalshiLinks() {
+  const P = `k${RUN}`;
+  const T = (rest) => `${P}-${rest}`.toUpperCase();
+  const day = { "x-test-day": `${DAY_KEY}-kalshi` };
+  const at = (path, opts = {}) => call(opts.method ?? "GET", path, { ...opts, headers: { ...day, ...(opts.headers ?? {}) } });
+  const look = (link) => at(`/api/lookup?link=${encodeURIComponent(link)}`);
+  const page = (t) => `https://kalshi.com/markets/${P}/series-test/${t.toLowerCase()}`;
+  const add = (body, visitor = "ka") => at("/api/request", { method: "POST", visitor, body: { token: TOKEN, ...body } });
+  const watch = (story) => at("/api/watch", { method: "POST", visitor: "kw", body: { story, token: TOKEN } });
+  const watching = async (story) => (await at(`/api/watch?story=${encodeURIComponent(story)}`)).body;
+  const pasted = (t) => ({ condition_id: kalshiCidOf(t), market: t.toLowerCase() });
+  const linkOf = (t) => `link:kalshi:${t.toLowerCase()}`;
+  const fail = (on) => fetch(`${KALSHI_API}/__fail?on=${on ? 1 : 0}`);
+
+  // both sites' links in the same minute; Polymarket's answer as ever
+  const [k, p] = await Promise.all([look(`${page(T("ONE"))}?x=1#y`), look(`https://polymarket.com/event/${P}-one`)]);
+  const m = k.body?.markets?.[0];
+  check("kalshi link: an event of one market, picked", k.status === 200 && k.body?.pick === `${P}-one-m` && k.body.markets.length === 1, k.body);
+  check("kalshi link: ...its event", k.body?.event?.slug === `${P}-one` && k.body.event.title === `Event ${T("ONE")}?` && k.body.event.source === "kalshi" && k.body.event.url === page(T("ONE")), k.body?.event);
+  check("kalshi link: ...its market", m?.question === `Will ${T("ONE")} happen?` && m.condition_id === kalshiCidOf(T("ONE-M")) && m.state === "resolved" && m.winner === "Yes" &&
+    m.closed_at === Date.parse("2026-12-17T06:46:49Z") / 1000 && m.source === "kalshi" && m.url === page(T("ONE")) && m.story === linkOf(T("ONE-M")), m);
+  check("kalshi link: Polymarket's answers beside it, with no source or url", p.body?.pick === `${P}-one-m` && !("source" in p.body.markets[0]) && !("url" in p.body.markets[0]) && !("source" in p.body.event) && p.body.markets[0].story === `link:${P}-one-m`, p.body);
+  const many = await look(page(T("MANY")));
+  check("kalshi link: an event of four and their states, none picked", many.body?.pick === null &&
+    many.body.markets?.map((x) => `${x.slug.slice(-4)}:${x.state}:${x.winner}`).join() === "t1.5:resolved:No,t2.5:open:null,t3.5:closed:null,t4.5:void:null" &&
+    many.body.markets[0].question === `Will ${T("MANY")} happen?: Above 1.5`, many.body);
+  const own = await look(page(T("MANY-T1.5")));
+  check("kalshi link: a market's own link picks it", own.body?.pick === `${P}-many-t1.5` && own.body.markets?.length === 1 && own.body.event?.slug === `${P}-many`, own.body);
+  const archived = await look(page(T("OLD")));
+  check("kalshi link: an archived market", archived.body?.pick === `${P}-old-m` && archived.body.markets?.[0]?.state === "resolved", archived.body);
+  const big = (await look(page(T("BIG")))).body?.markets?.map((x) => `${x.slug.split("-m").pop()}:${x.winner}`) ?? [];
+  check("kalshi link: a hundred markets at most: the winner, the open ones, then the losers most traded", big.length === 100 &&
+    big[0] === "119:Yes" && big[1] === "118:null" && big[89] === "30:null" && big[90] === "29:No" && big[99] === "20:No", big);
+  expect("kalshi link: one Kalshi doesn't have is 404 kalshi_unknown_link", await look(page(T("NOTHING"))), 404, "kalshi_unknown_link");
+
+  // Add: from Kalshi's fields, by the ticker's hash
+  const no = T("MANY-T1.5");
+  expect("kalshi add: a forged condition id is no Kalshi market", await add({ condition_id: `0x${hex(64, "1")}`, market: no.toLowerCase() }), 400, "bad_request");
+  expect("kalshi add: an open market is 409 not_resolved", await add(pasted(T("MANY-T2.5"))), 409, "not_resolved");
+  expect("kalshi add: one settled at 0.5 too", await add(pasted(T("MANY-T4.5"))), 409, "not_resolved");
+  expect("kalshi add: an unknown one is 404 kalshi_unknown_link", await add(pasted(T("NOTHING-M"))), 404, "kalshi_unknown_link");
+  const added = await add(pasted(no));
+  check("kalshi add: approved", added.status === 201 && added.body?.request?.status === "approved", added);
+  const row = (await call("GET", "/api/job/status", { auth: JOB })).body?.requests?.find((x) => x.condition_id === kalshiCidOf(no));
+  check("kalshi add: recorded from Kalshi's fields", row?.slug === no.toLowerCase() && row.url === page(T("MANY")) && row.winner === "No" && row.closed === "2026-12-17T06:46:49+00:00" && row.day === "2026-12-17", row);
+  const poly = await add({ condition_id: cidOf(`${P}-one-m`), market: `${P}-one-m` });
+  check("kalshi add: Polymarket's add still works", poly.status === 201, poly);
+
+  // Watch: a pasted market, and an Open now card
+  const open = linkOf(T("MANY-T2.5"));
+  check("kalshi watch: an open dotted ticker", (await watch(open)).body?.watching === true);
+  check("kalshi watch: ...listed and watched", (await watching(open))?.listed === true && (await watching(open))?.watching === true);
+  check("kalshi watch: ...the job reads it", (await call("GET", "/api/job/work", { auth: JOB })).body?.watched?.some((x) => x.story === open));
+  expect("kalshi watch: a resolved one is refused", await watch(linkOf(no)), 409, "resolved");
+  expect("kalshi watch: one settled at 0.5 too", await watch(linkOf(T("MANY-T4.5"))), 409, "void");
+  expect("kalshi watch: the run's report takes it", await call("POST", "/api/job/done", { auth: JOB, body: { watched: [open] } }), 204);
+  check("kalshi watch: ...and it is off the watchlist", (await watching(open))?.watching === false);
+  const card = `kalshi:${"c".repeat(200)}`;
+  const cat = await call("PUT", "/api/job/catalog", { auth: JOB, body: { open: [{ story: card, question: "Will C happen?", url: page(T("ONE")) }] } });
+  check("kalshi watch: a card of 207 characters in the catalog", cat.body?.open === 1 && cat.body.skipped.length === 0, cat.body);
+  check("kalshi watch: ...watched", (await watch(card)).body?.watching === true && (await watching(card))?.listed === true);
+
+  // its allowance used up: asked again once after a second
+  const busy = (n) => fetch(`${KALSHI_API}/__busy?n=${n}`);
+  await busy(1);
+  check("kalshi busy: one 429 is asked again", (await look(page(T("MANY-T3.5")))).body?.markets?.[0]?.state === "closed");
+  await busy(2);
+  expect("kalshi busy: two in a row are 502 kalshi_down", await look(page(T("MANY-T4.5"))), 502, "kalshi_down");
+
+  // Kalshi not answering: 502, nothing written
+  await fail(true);
+  const down = linkOf(T("BIG-M1"));
+  expect("kalshi down: a lookup is 502 kalshi_down", await look(page(T("BIG-M1"))), 502, "kalshi_down");
+  expect("kalshi down: an add", await add(pasted(T("OLD-M"))), 502, "kalshi_down");
+  expect("kalshi down: a watch", await watch(down), 502, "kalshi_down");
+  await fail(false);
+  check("kalshi down: ...nothing was watched", (await watching(down))?.watching === false);
+  check("kalshi down: ...or recorded", (await at(`/api/request?cid=${kalshiCidOf(T("OLD-M"))}`)).body?.request === null);
 }
 
 // ---------- the queue, the cron and the wake-ups (docs/BACKEND.md) ----------
@@ -923,6 +1044,7 @@ async function queue() {
   const rd = (await claim("model")).body?.job;
   check("catch-up: its jobs say where to read from", rd?.kind === "open.read" && rd.input?.catch_up === true && rd.input.from_run === "daily:2026-12-02", rd);
   check("catch-up: made once", !(await tick())?.created?.includes("catchup:2026-12-02"));
+  check("KALSHI off: no Kalshi run, Polymarket's done and before 20:00", (await runOf("daily:kalshi-2026-12-02"))?.error === "no_run");
   // an hour past the catch-up's deadline its finals still waiting have failed, and so has the run
   await setClock(iso("2026-12-02T19:02:00Z"));
   await tick();
@@ -1230,20 +1352,90 @@ async function queue() {
   expect("dev: the clock put back", await call("POST", "/api/dev/clock", { auth: JOB, body: { now: null } }), 200);
 }
 
+const ver = () => crypto.randomUUID().replace(/-/g, "");
+const name = (n) => encodeURIComponent(n).replace(/%3A/g, ":"); // as watchlist/blobs.py quotes it: the "/" as %2F
+async function save(blob, text, partChars = 500_000) {
+  const b64 = gzipSync(Buffer.from(text)).toString("base64");
+  const parts = [];
+  for (let i = 0; i < b64.length; i += partChars) parts.push(b64.slice(i, i + partChars));
+  const v = ver();
+  for (const [i, p] of parts.entries()) await call("PUT", `/api/job/blobs/${name(blob)}/${v}/${i}`, { auth: JOB, body: { data: p } });
+  const c = await call("POST", `/api/job/blobs/${name(blob)}/${v}`, { auth: JOB, body: { parts: parts.length, bytes: text.length, sha256: hex(64, "a"), meta: {} } });
+  check(`data: ${blob} saved in ${parts.length} part(s)`, c.status === 200, c);
+  return v;
+}
+
+/** KALSHI on: its daily run and catch-up after Polymarket's, on two winter days no other phase uses, and its addresses. */
+async function kalshiOnly() {
+  const made = async () => (await tick())?.created ?? [];
+  const mine = (ids) => ids.filter((id) => id.includes("kalshi-"));
+  /** Every ready job of the daily lanes done; daily.begin reports `meta`. */
+  async function drain(meta) {
+    for (let more = true; more; ) {
+      more = false;
+      for (const lane of ["main", "news", "model"]) {
+        const job = (await claim(lane)).body?.job;
+        if (!job) continue;
+        more = true;
+        await complete(job, "done", meta && job.kind === "daily.begin" ? { run_meta: meta } : {});
+      }
+    }
+  }
+
+  await setClock(iso("2027-12-07T09:00:00Z")); // 04:00 Toronto
+  let ids = await made();
+  check("kalshi: Polymarket's run is made first, alone", ids.includes("daily:2027-12-07") && mine(ids).length === 0, ids);
+  check("kalshi: no run while Polymarket's is live", mine(await made()).length === 0);
+  await drain();
+  check("kalshi: Polymarket's run is done", (await runOf("daily:2027-12-07"))?.run?.state === "done");
+  ids = await made();
+  check("kalshi: its run once Polymarket's is done", mine(ids).join() === "daily:kalshi-2027-12-07", ids);
+  const k = await runOf("daily:kalshi-2027-12-07");
+  check("kalshi: 15 jobs, queued, its deadline 23:00 Toronto",
+    k?.jobs?.length === 15 && k.run.state === "queued" && k.run.slot === "kalshi-2027-12-07" && k.run.deadline === iso("2027-12-08T04:00:00Z"), k?.run);
+  check("kalshi: none a second time", mine(await made()).length === 0);
+  await drain({ left: 1 });
+  await setClock(iso("2027-12-07T15:01:00Z")); // 10:01 Toronto
+  ids = await made();
+  check("kalshi: its own catch-up, for its own run's stories", ids.join() === "catchup:kalshi-2027-12-07", ids);
+  const read = (await claim("model")).body?.job;
+  check("kalshi: ...which reads from Kalshi's run", read?.kind === "open.read" && read.input?.from_run === "daily:kalshi-2027-12-07", read);
+  await complete(read, "done");
+  await drain();
+
+  await setClock(iso("2027-12-08T09:00:00Z"));
+  await made();
+  await drain();
+  await setClock(iso("2027-12-09T01:00:00Z")); // 20:00 Toronto, Dec 8
+  ids = await made();
+  check("kalshi: no run from 20:00", (await runOf("daily:2027-12-08"))?.run?.state === "done" && mine(ids).length === 0, ids);
+
+  // past half the month's CPU (level tight, which still runs Polymarket's) Kalshi skips the day. The heavy step is a
+  // day earlier, or the day's own cap would make the level stop
+  await setClock(iso("2027-12-09T09:00:00Z"));
+  await made();
+  await complete((await claim("main")).body?.job, "done", { usage: { cpu_ms: 6_000_000, wall_ms: 1000, units: 0 } });
+  await drain();
+  await setClock(iso("2027-12-10T09:00:00Z"));
+  await made();
+  await drain();
+  ids = await made();
+  const level = (await backend())?.budget?.level;
+  check("kalshi: no run at tight", level === "tight" && (await runOf("daily:2027-12-10"))?.run?.state === "done" && mine(ids).length === 0, [level, ids]);
+
+  for (const file of ["kalshi/index.json", "kalshi/closed.json", "kalshi/open.json"]) {
+    expect(`kalshi: ${file} before it is saved is 404 no_file`, await call("GET", `/api/data/${file}`), 404, "no_file");
+    const text = JSON.stringify({ file, run: RUN });
+    await save(`site:${file}`, text);
+    check(`kalshi: ${file} answers the saved file`, (await (await fetch(`${BASE}/api/data/${file}`)).text()) === text);
+  }
+  await save("state:kalshi", "{}");
+  expect("kalshi: its state can't be deleted", await call("DELETE", "/api/job/blobs/state:kalshi", { auth: JOB }), 400, "bad_request");
+  await call("POST", "/api/dev/clock", { auth: JOB, body: { now: null } });
+}
+
 /** The files the backend publishes (/api/data/...), from site:* blobs saved as the step function saves them. */
 async function dataFiles() {
-  const ver = () => crypto.randomUUID().replace(/-/g, "");
-  const name = (n) => encodeURIComponent(n).replace(/%3A/g, ":"); // as watchlist/blobs.py quotes it: the "/" as %2F
-  async function save(blob, text, partChars = 500_000) {
-    const b64 = gzipSync(Buffer.from(text)).toString("base64");
-    const parts = [];
-    for (let i = 0; i < b64.length; i += partChars) parts.push(b64.slice(i, i + partChars));
-    const v = ver();
-    for (const [i, p] of parts.entries()) await call("PUT", `/api/job/blobs/${name(blob)}/${v}/${i}`, { auth: JOB, body: { data: p } });
-    const c = await call("POST", `/api/job/blobs/${name(blob)}/${v}`, { auth: JOB, body: { parts: parts.length, bytes: text.length, sha256: hex(64, "a"), meta: {} } });
-    check(`data: ${blob} saved in ${parts.length} part(s)`, c.status === 200, c);
-    return v;
-  }
   const get = (path, headers = {}, method = "GET") => fetch(`${BASE}${path}`, { method, headers });
 
   const none = await get("/api/data/index.json");
@@ -1596,6 +1788,10 @@ try {
   if (BOT_FAIL) await botFailOnly();
   else if (PRODUCTION) await productionOnly();
   else if (PRUNE) await pruneOnly();
+  else if (KALSHI) {
+    await kalshiOnly();
+    await kalshiLinks();
+  }
   else await suite();
 } catch (e) {
   failed.push(`threw: ${e?.stack ?? e}`);

@@ -30,6 +30,7 @@ CONTRACT = {
     "add_run_s": 129600,
     "final_grace_s": 3600
   },
+  "kalshi": { "slot": "kalshi-", "priority": 4, "until": "20:00", "closed_per_day": 3, "open_per_day": 3, "caps_share": 0.5 },
   "run_kinds": ["daily", "catchup", "add"],
   "run_priority": { "add": 1, "daily": 2, "catchup": 3 },
   "run_terminal": ["done", "partial", "failed", "cancelled", "missed", "skipped"],
@@ -184,7 +185,8 @@ CONTRACT = {
   },
   "data": {
     "prefix": "/api/data/",
-    "files": ["index.json", "closed.json", "open.json"],
+    "files": ["index.json", "closed.json", "open.json", "kalshi/index.json", "kalshi/closed.json",
+              "kalshi/open.json"],
     "market_path": "markets/",
     "blob_prefix": "site:",
     "list_cache": "public, max-age=0, must-revalidate",
@@ -193,14 +195,15 @@ CONTRACT = {
     "part_chars": 500000
   },
   "blob_names": {
-    "state": "^state$",
-    "site": "^site:(index|closed|open)\\.json$",
+    "state": "^state(:kalshi)?$",
+    "site": "^site:(kalshi/)?(index|closed|open)\\.json$",
     "site_market": "^site:markets/[a-z0-9][a-z0-9-]{1,31}\\.json$",
     "market": "^market:[a-z0-9][a-z0-9-]{1,31}$",
     "scratch": "^scratch:[0-9a-f]{16}:[a-z0-9_.-]{1,40}$",
     "rubric": "^rubric:[a-z0-9][a-z0-9-]{1,31}$"
   },
-  "history_blobs": ["state", "site:index.json", "site:closed.json", "site:open.json"],
+  "history_blobs": ["state", "site:index.json", "site:closed.json", "site:open.json",
+                    "state:kalshi", "site:kalshi/index.json", "site:kalshi/closed.json", "site:kalshi/open.json"],
   "prune": {
     "runs_days": 30,
     "jobs_days": 14,
@@ -232,6 +235,17 @@ def handler_path(kind):
     """("module", "function") of a job kind's step handler."""
     module, _, func = JOB_KINDS[kind]["handler"].partition(":")
     return module, func
+
+
+def site_of(run_id):
+    """"kalshi" or "polymarket": whose run this is, by its slot ("daily:kalshi-<day>")."""
+    slot = str(run_id or "").partition(":")[2]
+    return "kalshi" if slot.startswith(CONTRACT["kalshi"]["slot"]) else "polymarket"
+
+
+def run_day(run_id):
+    """The day a daily or catch-up run is for: the last 10 characters of its slot."""
+    return str(run_id)[-10:]
 
 
 # ── Toronto time (every day, schedule and limit the backend keeps is in Toronto time) ──

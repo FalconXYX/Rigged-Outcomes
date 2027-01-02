@@ -1,6 +1,6 @@
 // npm run unit: the Worker's pure pieces, in a second and with no Worker running: the wake-up signature (the
 // contract's test vector), the error retry waits, the budget levels, Toronto time across a
-// change of clocks, the daily limits' day, the bot check's site and action, a visitor's address hashed, where wake-ups may go, and a pasted Polymarket link read. src/ is bundled with the esbuild that
+// change of clocks, the daily limits' day, the bot check's site and action, a visitor's address hashed, where wake-ups may go, and a pasted Polymarket or kalshi.com link read. src/ is bundled with the esbuild that
 // comes with wrangler. Exits 1 on any failed check.
 
 import { build } from "esbuild";
@@ -14,7 +14,8 @@ export { levelOf, readBudget, blockedText, capsOf } from "./src/ledger";
 export { retryDelay } from "./src/queue";
 export { cleanLabel, limitDay, daysBefore, turnstile, visitorOf } from "./src/lib";
 export { CONTRACT, toronto, torontoAt, hhmm } from "./src/contract";
-export { watch, addRequest } from "./src/public";
+export { watch, addRequest, pastedOf } from "./src/public";
+export { parseKalshiLink, kalshiCid, settled } from "./src/kalshi";
 export { parseLink, linkSlug, linkStory, winnerOf, stateOf, gammaTime, isoUtc, readMarket } from "./src/polymarket";
 `;
 const out = await build({ stdin: { contents: entry, resolveDir: ROOT, loader: "ts" }, bundle: true, format: "esm", platform: "neutral", write: false });
@@ -153,6 +154,27 @@ const read = m.readMarket({ slug: "Trump-Vetoes-X", conditionId: cidV2.toUpperCa
 check("market: read from Gamma, the new condition ids too", read?.slug === "trump-vetoes-x" && read.condition_id === cidV2 && read.question === "Trump vetoes it?" && read.state === "resolved" &&
   read.winner === "Yes" && read.closed_at === 1797490009 && read.event_slug === "trump-vetoes-x-by", read);
 check("market: none without a condition id or a question", m.readMarket({ slug: "x", conditionId: "0x12", question: "Q?" }) === null && m.readMarket({ slug: "x", conditionId: cidV2, question: "" }) === null && m.readMarket(null) === null);
+
+// a pasted kalshi.com link ends in the ticker; the condition id is kalshi_api.condition_id's
+const K = (s) => m.parseKalshiLink(s);
+check("kalshi link: an event's, a market's and a short one", [
+  "https://kalshi.com/markets/kxfeddecision/fed-meeting/kxfeddecision-27jan", "kalshi.com/markets/kxfeddecision/KXFEDDECISION-27JAN?x=1#y", "https://www.kalshi.com/markets/kxfeddecision-27jan/",
+].every((s) => K(s) === "kxfeddecision-27jan") && K("https://kalshi.com/markets/kxhighny/highest-temperature/kxhighny-26nov15-b51.5") === "kxhighny-26nov15-b51.5");
+check("kalshi link: anything else is no link", [
+  "", null, "https://kalshi.com/", "https://kalshi.com/markets", "https://kalshi.com/events/kxfed", "https://kalshi.com/markets/a/b/c/d", "https://evil.com/markets/kxfed",
+  "https://kalshi.com.evil.com/markets/kxfed", "https://user@kalshi.com/markets/kxfed", "https://kalshi.com/markets/-x", "https://kalshi.com/markets/a%20b", "https://polymarket.com/markets/kxfed",
+].every((s) => K(s) === null));
+for (const [ticker, want] of [
+  ["KXFEDDECISION-27JAN-C26", "0x0f7de3d9fdab2415145f5cf701529f1a63eb61de40d061785abb3b90f83ad93f"],
+  ["KXHIGHNY-26NOV15-B51.5", "0xe74b6423043fb6b81359ef15e798513594dc916e7b1fb5ea190d9a670182d2df"],
+  ["KXHIGHNY-26NOV15-T56", "0x87cd1e444cf5e88bfd2973aa77c705bb1fa18dee4e2540ea821bf4e08695eca3"],
+]) check(`kalshi: ${ticker}'s condition id is python's`, (await m.kalshiCid(ticker)) === want);
+const P = (s) => JSON.stringify(m.pastedOf(s));
+check("pasted: whose market a story names", P("link:some-market") === '{"site":"Polymarket","slug":"some-market"}' && P("link:kalshi:kxa-1.5") === '{"site":"Kalshi","slug":"kxa-1.5"}');
+check("pasted: a card's story is none", [P("kalshi:some story"), P("some story"), P("link:kalshi:Bad"), P("link:kalshi:")].every((x) => x === "null"));
+const S = (status, value) => Object.values(m.settled({ status, settlement_value_dollars: value })).join();
+check("kalshi state: finalized at 1, 0 or between", S("finalized", "1.0000") === "resolved,Yes" && S("finalized", "0.0000") === "resolved,No" && S("finalized", "0.5000") === "void,");
+check("kalshi state: closed and not settled, and open", ["closed", "determined", "disputed", "amended"].every((s) => S(s) === "closed,") && S("finalized", "") === "closed," && S("active") === "open," && S("initialized") === "open,");
 
 // the site's two totals are refused before a lookup, a daily limit or a run is spent on the click
 globalThis.fetch = async () => Response.json({ success: true });

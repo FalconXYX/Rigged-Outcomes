@@ -24,14 +24,15 @@ import re
 import sys
 import time
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 from backend import outcomes
 from pipeline import polymarket_api
 from pipeline.polymarket_api import PolymarketAPIError
 from watchlist import filters, kinds, net, upsets
-from watchlist.common import ROOT, local_bounds, to_epoch
+from watchlist.common import MONTH, MONTH_NUM, ROOT, local_bounds, to_epoch
 
 KALSHI_API = "https://external-api-read.kalshi.com/trade-api/v2"
 
@@ -48,6 +49,10 @@ CRYPTO_PRICE = re.compile(r"\bprice (?:on|at)\b", re.I)       # "XRP price on Ja
 WIDE_SPREAD = 0.5                                   # dollars between the best buy and sell offers
 CLOSED_STATUSES = ("closed", "determined", "disputed", "amended", "finalized")
 OUT_DIR = os.path.join(ROOT, "reports", "kalshi")
+# A period a market's words name: "before Jan 1, 2027", "by June 30, 2027", "in 2026".
+PERIOD = re.compile(rf"\b(?P<word>on or before|in or before|before|by|in)\s+"
+                    rf"(?:(?P<month>{MONTH})\.?(?:\s+(?P<day>\d{{1,2}}))?,?\s+)?(?P<year>20\d\d)(?![-/]?\d)", re.I)
+NEW_YORK = ZoneInfo("America/New_York")
 
 
 def get(path, params=None, cost=100):
@@ -62,20 +67,22 @@ def pages(path, params, key, cost=100, state=None):
     stops making progress (no list under `key`, a repeated cursor, empty pages
     that claim more) raises."""
     state = {} if state is None else state
-    cursor, empty_run = state.get("cursor"), 0
+    url, cursor, empty_run = KALSHI_API + path, state.get("cursor"), 0
     seen = {cursor} if cursor else set()
     while True:
         payload = get(path, {**params, "cursor": cursor} if cursor else params, cost)
         if not isinstance(payload, dict) or not isinstance(payload.get(key), list):
-            raise PolymarketAPIError(f"{path}: unexpected response shape: {str(payload)[:200]}", payload=payload)
+            raise PolymarketAPIError(f"{path}: unexpected response shape: {str(payload)[:200]}", payload=payload,
+                                     url=url)
         page, cursor = payload[key], payload.get("cursor")
         if cursor:
             if cursor in seen:
-                raise PolymarketAPIError(f"{path}: repeated an earlier cursor; the feed is not advancing")
+                raise PolymarketAPIError(f"{path}: repeated an earlier cursor; the feed is not advancing", url=url)
             seen.add(cursor)
             empty_run = empty_run + 1 if not page else 0
             if empty_run >= polymarket_api.MAX_EMPTY_PAGES:
-                raise PolymarketAPIError(f"{path}: {empty_run} empty pages in a row that still carry a cursor")
+                raise PolymarketAPIError(f"{path}: {empty_run} empty pages in a row that still carry a cursor",
+                                         url=url)
         state["cursor"] = cursor or None
         yield page
         if not cursor:
@@ -86,6 +93,11 @@ def pages(path, params, key, cost=100, state=None):
 
 def condition_id(ticker):
     return "0x" + hashlib.sha256(f"kalshi:{ticker}".encode()).hexdigest()
+
+
+def is_kalshi(slug, cid):
+    """True when `cid` is the condition id of the ticker `slug` names."""
+    return condition_id(str(slug or "").upper()) == str(cid or "").lower()
 
 
 def load_series(ticker=None):
@@ -124,6 +136,37 @@ def _prices(m):
     return json.dumps([f"{round(p, 4):g}" for p in (yes, 1 - yes)])
 
 
+def _deadline(text, close=None, before_only=False):
+    """The end, in New York time, of the latest period `text` names, or None. `close` (epoch seconds) drops an "in"
+    period that ends more than 10 days before it: a report on a year comes out months later."""
+    ends = []
+    for found in PERIOD.finditer(text):
+        word, day = found["word"].lower(), found["day"]
+        month = MONTH_NUM[found["month"].lower()] if found["month"] else None
+        if (before_only and word != "before") or (word == "in" and day) or (word not in ("before", "in") and not day):
+            continue
+        try:
+            end = datetime(int(found["year"]), month or 1, int(day or 1), tzinfo=NEW_YORK)
+        except ValueError:
+            continue
+        if word == "in":
+            end = end.replace(year=end.year + (month in (None, 12)), month=month % 12 + 1 if month else 1)
+            if close and close - end.timestamp() > 10 * 86400:
+                continue
+        elif word != "before":
+            end += timedelta(days=1)
+        ends.append(end)
+    return max(ends, default=None)
+
+
+def _step(m):
+    """The limit of a number step, larger the harder it is to reach ("Above 20" 20, "Below 35" -35), or None."""
+    kind, low, high = str(m.get("strike_type")), m.get("floor_strike"), m.get("cap_strike")
+    if kind.startswith("greater"):
+        return low
+    return -high if kind.startswith("less") and high is not None else None
+
+
 def as_market(m, event, series):
     """Kalshi's market as today's market fields. `event` is its event ({} when
     Kalshi returns none), `series` is load_series()'s answer."""
@@ -134,13 +177,25 @@ def as_market(m, event, series):
             for slug in (SLUGS.get(c) or _dashed(c) for c in info.get("categories") or [])]
     question = m.get("title") or event.get("title") or ""
     name = m.get("yes_sub_title") or ""
+    # "Yes", or the title's own deadline again, tells a reader nothing
+    repeats = name.lower() == "yes" or (PERIOD.fullmatch(name) and _deadline(name) is not None
+                                        and _deadline(name) == _deadline(question))
     # whole words: "2" is not in "2026"
-    if name and not re.search(rf"(?<!\w){re.escape(name)}(?!\w)", question, re.I):
+    if name and not repeats and not re.search(rf"(?<!\w){re.escape(name)}(?!\w)", question, re.I):
         question = f"{question}: {name}"
     path = (series_ticker, _dashed(info.get("title") or ""), event_ticker)
     url = "https://kalshi.com/markets/" + "/".join(p.lower() for p in path if p)
     status = m["status"]
     closed = status in CLOSED_STATUSES
+    # close_time becomes the real closing time when a market ends early
+    end = (m.get("expected_expiration_time") if closed else None) or m.get("close_time")
+    if not closed and end:
+        # many open markets stay open long after the deadline their words name
+        close = to_epoch(end)
+        rules = html.unescape(m.get("rules_primary") or "").split(", then")[0]
+        deadline = _deadline(question, close) or _deadline(rules, before_only=True)
+        if deadline and deadline.timestamp() < close:
+            end = deadline.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     out = {
         "id": ticker, "ticker": ticker, "slug": ticker.lower(), "conditionId": condition_id(ticker),
         "question": question,
@@ -148,10 +203,9 @@ def as_market(m, event, series):
         "outcomes": '["Yes", "No"]', "outcomePrices": _prices(m),
         "closed": closed, "active": status == "active",
         "volumeNum": float(m["volume_fp"]),
-        # close_time becomes the real closing time when a market ends early
-        "endDate": (m.get("expected_expiration_time") if closed else None) or m.get("close_time"),
+        "endDate": end,
         "startDate": m.get("open_time"), "createdAt": m.get("created_time"), "updatedAt": m.get("updated_time"),
-        "groupItemTitle": name, "tags": tags,
+        "groupItemTitle": name, "step": _step(m), "tags": tags,
         "source": "kalshi", "frequency": info.get("frequency"), "url": url,
         "events": [{"id": event_ticker, "slug": event_ticker.lower(), "title": event.get("title") or "",
                     "negRisk": bool(event.get("mutually_exclusive")), "seriesSlug": series_ticker.lower(),

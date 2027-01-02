@@ -35,7 +35,7 @@ const graphRows = (kind: RunKind) =>
  * The graph's jobs (part '0') for runs of one kind, by id: only runs made in this same batch (queued, created at
  * `at`), so making a run again never adds jobs to one that already ran.
  */
-export const graphJobs = (env: Env, kind: RunKind, ids: string[], at: number, input: Record<string, unknown> = {}) =>
+export const graphJobs = (env: Env, kind: RunKind, ids: string[], at: number, input: Record<string, unknown> = {}, priority: number = C.run_priority[kind]) =>
   env.DB.prepare(
     `INSERT OR IGNORE INTO jobs (id, run_id, kind, part, lane, heavy, need_s, final, priority, after, state, run_after, input, created_at, updated_at)
      SELECT r.id || '|' || json_extract(g.value, '$.kind') || '|0', r.id, json_extract(g.value, '$.kind'), '0',
@@ -43,7 +43,7 @@ export const graphJobs = (env: Env, kind: RunKind, ids: string[], at: number, in
             json_extract(g.value, '$.final'), ?1, json_extract(g.value, '$.after'), 'queued', ?2, ?3, ?2, ?2
      FROM runs r, json_each(?4) g
      WHERE r.id IN (SELECT value FROM json_each(?5)) AND r.state = 'queued' AND r.created_at = ?2`,
-  ).bind(C.run_priority[kind], at, JSON.stringify(input), JSON.stringify(graphRows(kind)), JSON.stringify(ids));
+  ).bind(priority, at, JSON.stringify(input), JSON.stringify(graphRows(kind)), JSON.stringify(ids));
 
 export interface NewRun {
   kind: RunKind;
@@ -56,6 +56,8 @@ export interface NewRun {
   input?: Record<string, unknown>;
   /** The run's meta to start with (an add's {condition_id}). */
   meta?: Record<string, unknown>;
+  /** Every graph job's priority, when not the kind's own (Kalshi's runs). */
+  priority?: number;
 }
 
 /** The statements that make a run and its graph's jobs; a run already made (its kind and slot) is left as it is. */
@@ -67,7 +69,7 @@ export function makeRun(env: Env, r: NewRun): D1PreparedStatement[] {
       `INSERT INTO runs (id, kind, slot, state, meta, created_at, deadline, finished_at) VALUES (?1, ?2, ?3, ?4, ?8, ?5, ?6, ?7)
        ON CONFLICT DO NOTHING`,
     ).bind(id, r.kind, r.slot, state, r.at, r.deadline, state === "queued" ? null : r.at, JSON.stringify(r.meta ?? {})),
-    ...(state === "queued" ? [graphJobs(env, r.kind, [id], r.at, r.input)] : []),
+    ...(state === "queued" ? [graphJobs(env, r.kind, [id], r.at, r.input, r.priority)] : []),
   ];
 }
 

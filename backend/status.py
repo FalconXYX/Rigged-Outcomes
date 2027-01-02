@@ -10,7 +10,9 @@ environment, then ../.env). Times are Toronto's.
 Runs: a run whose Open now steps waited for a free model ends with the longest wait (its meta's "waited", which
 open.publish sends): "(Open now waited 6 h 40 min for gemma-4-31b-it)". Waiting (only while a step waits): one line
 for each step of a run still going whose model is busy now, with when its busy spell began, its checks, the last
-one, the next, and when it stops waiting. --json prints the Worker's answer with "waiting": {run: {kind: record}}.
+one, the next, and when it stops waiting. Kalshi's daily runs are named daily:kalshi-<day>, and their reports start
+"Kalshi: "; its failed steps and adds are marked "Kalshi".
+--json prints the Worker's answer with "waiting": {run: {kind: record}}.
 """
 import argparse
 import json
@@ -79,14 +81,21 @@ def text(doc, waiting=None):
     lines = [f"Budget: {b.get('level', 'ok')}, {used:.0%} of Vercel's 30-day allowance used "
              f"(work slows at {B['level_at']['tight']:.0%}, adds wait at {B['level_at']['low']:.0%}, "
              f"everything stops at {B['level_at']['stop']:.0%})", "", "Runs:"]
+    # a Kalshi daily run's id and report say so themselves; an add's says it only by its request's link
+    added = {f"add:{r.get('condition_id')}" for r in doc.get("requests") or []
+             if str(r.get("url")).startswith("https://kalshi.com/")}
     lines += [f"  {_at(r.get('created_at'))}  {r.get('state', ''):<9} {r.get('id')}{_waited(r)}"
+              + ("  (Kalshi)" if str(r.get("id")).rsplit(":", 1)[0] in added else "")
               for r in doc.get("runs") or []] or ["  none"]
     busy = waiting_lines(waiting)
     if busy:
         lines += ["", "Waiting:"] + busy
     lines += ["", "Failed steps (last 14 days):"]
     first = lambda e: ((e or "").splitlines() or [""])[0][:160]  # noqa: E731
-    lines += [f"  {_at(j.get('updated_at'))}  {j.get('kind')}: {first(j.get('error'))}"
+    def whose(job_id):
+        run = str(job_id or "").partition("|")[0]
+        return "Kalshi " if C.site_of(run) == "kalshi" or run.rsplit(":", 1)[0] in added else ""
+    lines += [f"  {_at(j.get('updated_at'))}  {whose(j.get('id'))}{j.get('kind')}: {first(j.get('error'))}"
               for j in doc.get("failed_jobs") or []] or ["  none"]
     lines += ["", "Reports:"]
     lines += [f"  {_at(r.get('finished_at'))}  {r.get('status')}: {r.get('summary') or ''}"

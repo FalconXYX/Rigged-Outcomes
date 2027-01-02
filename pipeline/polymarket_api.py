@@ -183,7 +183,7 @@ def get_json(url, params=None, timeout=30, retry=RETRY):
         retryable = isinstance(payload, dict) and payload.get("retryable") is True
 
         if status == 410 or (err and "retired" in err.lower()):
-            raise RetiredEndpointError(f"{url} has been retired by Polymarket: {err or resp.text[:200]}",
+            raise RetiredEndpointError(f"{url} has been retired: {err or resp.text[:200]}",
                                        status=status, payload=payload, url=url)
         if status == 429 or status >= 500 or (retryable and not resp.ok):
             last = PolymarketAPIError(f"HTTP {status} from {url}: {err or resp.text[:200]}",

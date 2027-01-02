@@ -104,7 +104,7 @@ NEWS_MAX_AGE_HOURS = 3      # a search this recent is not asked again (a re-run 
 STORED_NEWS_HOURS = 30      # a catch-up rebuilds the day from searches up to this old
 STEP_HEADLINES = 12         # on-topic headlines one step reading is given, at most (step words only order them)
 SECOND_READINGS = 8         # second readings (in reverse order) a run asks at most: the stories that would take places
-CONFIRM_SPARE = 2           # ... the best PER_DAY and this many more, in case an "already out" reading holds one back
+CONFIRM_SPARE = 2           # ... the best per_day and this many more, in case an "already out" reading holds one back
 STEP_WORKERS = 3            # step readings asked at once (the step model takes 20-90 s an answer)
 STEP_DOWN_AFTER = 3         # step readings failing in a row that mean the step model is down for the day (its readings
                             # stop; the list is made without them)
@@ -136,7 +136,7 @@ CARD_DAYS_LEFT = 3
 # by December 31 (32 days away), then 2027. Five weeks always hold the next month end's deadlines, so a step can
 # move a story due then up past one due tomorrow, and never two months' worth
 SOON_DAYS = 35
-OUT_SPARE = 2               # the "already out" rounds read the best PER_DAY and this many more, in case one is held
+OUT_SPARE = 2               # the "already out" rounds read the best per_day and this many more, in case one is held
 # Why a card holds its place (open_cards.place; the page does not read it): a live step that counts moved it up,
 # its answer is due soon (no step needed), or it is a dated answer
 PLACE_STEP, PLACE_DEADLINE, PLACE_DATED = "new step", "deadline", "dated"
@@ -253,35 +253,59 @@ def _is_date_label(label):
                                                       r"august|september|october|november|december)\b", label, re.I))
 
 
+_NUMBER_STEP = re.compile(r"(?:(?:above|below|over|under|at least|at most|more than|less than|fewer than|exactly|up to)"
+                          r"\s+)?[-−]?[$€£]?\d", re.I)
+
+
+def _outcome_labels(gamma_event):
+    """The names of an event's open outcomes, the rungs of a date ladder left out."""
+    labels = {" ".join(str(m.get("groupItemTitle") or "").split()) for m in gamma_event.get("markets") or []
+              if not m.get("closed")}
+    return {x for x in labels if x and not _is_date_label(x)}
+
+
+def asks_a_number(gamma_event):
+    """A Kalshi event whose outcomes are all number steps ("Above 10", "Above 20")."""
+    names = _outcome_labels(gamma_event)
+    return gamma_event.get("source") == "kalshi" and bool(names) and all(_NUMBER_STEP.match(x) for x in names)
+
+
 def outcome_shape(gamma_event):
     """How an event's open markets relate: "several" (outcomes that can each
     happen: "Who will Trump pardon?"), "one of" (exactly one wins:
     Polymarket's negRisk, "Next James Bond actor?"), or "one" (one question,
     or a ladder of dates). Read on all its open markets, whatever their
-    volume, so the pool's money rule never decides it."""
-    labels = {" ".join(str(m.get("groupItemTitle") or "").split()) for m in gamma_event.get("markets") or []
-              if not m.get("closed")}
-    names = {x for x in labels if x and not _is_date_label(x)}
-    if len(names) < 2:
+    volume, so the pool's money rule never decides it. Number steps are "one
+    of" (asks_a_number): one number settles them all."""
+    if len(_outcome_labels(gamma_event)) < 2:
         return "one"
-    return "one of" if gamma_event.get("negRisk") else "several"
+    return "one of" if gamma_event.get("negRisk") or asks_a_number(gamma_event) else "several"
 
 
 def pool_event(e, kept):
     """What the rest of the run keeps of a pool event: no prices, no volumes.
     shape: outcome_shape(); rules: the rules a question about the whole
-    event reads (the event's own, else its first market's)."""
+    event reads (the event's own, else its first market's, which on Kalshi
+    names the outcome it is about)."""
     ms = []
     for m in kept:
         end = to_epoch(m.get("endDate"))
         rules = " ".join(str(m.get("description") or "").split())
+        # Kalshi's end is the deadline or closing time itself, so its day is the last second's
+        until = _day(end - 1) if end and m.get("source") == "kalshi" else named_day(m.get("question"), end, rules)
         ms.append({"id": str(m.get("id")), "question": m.get("question") or "", "slug": m.get("slug"),
-                   "end_ts": end, "until": named_day(m.get("question"), end, rules), "description": rules,
+                   "end_ts": end, "until": until, "description": rules,
                    "label": " ".join(str(m.get("groupItemTitle") or "").split()), "gamma": m})
     ms.sort(key=lambda x: (x["end_ts"], x["question"]))
-    return {"id": str(e.get("id")), "event_id": str(e.get("id")), "slug": e.get("slug"),
-            "title": e.get("title") or ms[0]["question"], "markets": ms, "gamma": e, "shape": outcome_shape(e),
-            "rules": " ".join(str(e.get("description") or "").split()) or ms[0]["description"]}
+    out = {"id": str(e.get("id")), "event_id": str(e.get("id")), "slug": e.get("slug"),
+           "title": e.get("title") or ms[0]["question"], "markets": ms, "gamma": e, "shape": outcome_shape(e),
+           "rules": " ".join(str(e.get("description") or "").split())}
+    if not out["rules"]:
+        out["rules"] = ms[0]["description"]
+        # one outcome's rules must not read as the whole event's
+        if whole(out) and e.get("source") == "kalshi" and ms[0]["label"] and out["rules"]:
+            out["rules"] = f'For "{ms[0]["label"]}": {out["rules"]}'
+    return out
 
 
 def split_event(e):
@@ -415,16 +439,11 @@ def names_identity(kind, names):
     the model calls the outcome ("a new CEO", "a permanent chief
     executive"), and so is a person leaving, whatever the post is called."""
     n = names or {}
-    if kind in _LEAVING:                         # a person leaving is one story however the post is worded
+    if kind in K.LEAVING_KINDS:                  # a person leaving is one story however the post is worded
         return ("leaves", K.normalise_title(n.get("subject")).lower(), "")
     rest = "" if kind == "company_exec_pick" else (n.get("post") or n.get("what") or n.get("other") or
                                                    n.get("question") or "")
     return (kind, K.normalise_title(n.get("subject")).lower(), K.normalise_title(rest).lower())
-
-
-# Kinds about a person leaving a post: "Lutnick out as Secretary of Commerce" and "Will Lutnick leave the Trump
-# administration?" are settled by the same news.
-_LEAVING = frozenset({"us_official", "elected_head", "party_leader", "us_politician", "company_exec", "judge"})
 
 
 def _filing_names(stored, event, kind):
@@ -677,7 +696,8 @@ def clean_question(question, until=None):
     return re.sub(r"\s+([?,.:;!])", r"\1", q).strip()
 
 
-_SENTENCE = re.compile(r"(?<=[.!?])[\"”']?\s+(?=[A-Z\"“])")
+# never cut after an abbreviation ("U.S.", "Donald J.", "Jr.")
+_SENTENCE = re.compile(r"(?<!\b[A-Z]\.)(?<!\b[JS]r\.)(?<=[.!?])[\"”']?\s+(?=[A-Z\"“])")
 _RESOLVES_YES = re.compile(r"\bresolves?\s+(?:to\s+)?[\"“']?yes\b|\bresolve\s+to\s+[\"“']?yes\b", re.I)
 _RESOLVES = re.compile(r"\bresolves?\b|\bresolution\b", re.I)
 
@@ -1791,7 +1811,8 @@ def _rank(r):
 
 
 def select(rows, dated, prev_cards, now, per_decider=K.MAX_PER_DECIDER, places=K.PER_DAY):
-    """The day's places, best first: [{"id", "place", "entered"}].
+    """The day's places, best first: [{"id", "place", "entered", "rank"}]
+    (rank: the _rank() it was chosen by, as a list).
 
     One ranking for every candidate, the last list's cards included: a card
     stays only while it is still among the best, and no place is kept for a
@@ -1836,7 +1857,8 @@ def select(rows, dated, prev_cards, now, per_decider=K.MAX_PER_DECIDER, places=K
         family.update(r.get("family") or ())
         used_news.update(r.get("step_keys") or ())
         picks.append({"id": r["id"], "place": place,
-                      "entered": None if place == PLACE_DATED else prev_entered.get(r["id"]) or today})
+                      "entered": None if place == PLACE_DATED else prev_entered.get(r["id"]) or today,
+                      "rank": list(_rank(r))})
 
     cands = [dict(r, ring=ring(max(0, _days_between(today, _due_day(r)))))
              for r in list(rows) + [dict(d, dated=True) for d in dated] if takes_a_place(r)]
@@ -2072,7 +2094,8 @@ def polymarket_block(story, now):
                    {merged.get(until, until)})
     question, rules = (ev["title"], ev.get("rules")) if whole(ev) else (first["question"], first.get("description"))
     return {"question": clean_question(question, until), "other_dates": dates, "until": until,
-            "url": f"https://polymarket.com/event/{ev.get('slug') or ''}", "rules": rules or "",
+            "url": filters.link(ev.get("gamma") or {}, f"https://polymarket.com/event/{ev.get('slug') or ''}"),
+            "rules": rules or "",
             "end_ts": first.get("end_ts"), "slug": None if whole(ev) else first.get("slug") or None}
 
 
@@ -2304,7 +2327,9 @@ def build_card(story, pick, label, listed_since, steps, reveal, now, checked_at=
     dated answer's reveal date and the start of that day, when the list was
     written (written_at, else the run's time) and the seconds from then to
     the answer's due moment (due_at: the market's end; a dated answer's
-    reveal, or its market's end when that comes first)."""
+    reveal, or its market's end when that comes first). rank: the pick's
+    place in the ranking (_rank), so two sites' cards can be put in one
+    order; source: "kalshi" on Kalshi's cards only."""
     text = sentences(story, now)
     live = [s for s in steps if _live_ts(s, now) is not None]
     counted = [s for s in live if step_tier(s, steps) is not None]
@@ -2327,19 +2352,21 @@ def build_card(story, pick, label, listed_since, steps, reveal, now, checked_at=
         "checked_at": _iso_z(checked_at) if checked_at else None,
         "event_ids": ids, "slugs": slugs,
         "entered": pick.get("entered"),
+        "rank": pick.get("rank"),
+        **({"source": "kalshi"} if (story["head"].get("gamma") or {}).get("source") == "kalshi" else {}),
     }
 
 
-def open_doc(conn, now, keep_days=KEEP_DAYS):
+def open_doc(conn, now, keep_days=KEEP_DAYS, per_day=K.PER_DAY, site="polymarket"):
     """open.json from the stored days, newest first: the newest keep_days
     (KEEP_DAYS: the page reads the newest, the catalog the newest two), and,
     when none of them is "updated", the newest day that is (the page's
     "Updated" time is that list's run, OpenNow.tsx). Each day's cards are cut
-    to PER_DAY (as upsets.make_doc does), so a day stored under the older
+    to per_day (as upsets.make_doc does), so a day stored under the older
     five places is published as its best three, and carry no
     INTERNAL_CARD_KEYS. Days before the first one with a card are left out:
     until a list has a card, the page has nothing to show (it says "Coming
-    soon")."""
+    soon"). site: whose markets the cards ask about, for the timing rule."""
     stored = store.open_days(conn)
     first = min((d["day"] for d in stored if d["cards"]), default=None)
     shown = [d for d in stored if first is not None and d["day"] >= first]
@@ -2349,21 +2376,26 @@ def open_doc(conn, now, keep_days=KEEP_DAYS):
     days = []
     for d in kept:
         info = d.get("info") or {}
-        cards = [{k: v for k, v in c.items() if k not in INTERNAL_CARD_KEYS} for c in d["cards"][:K.PER_DAY]]
+        cards = [{k: v for k, v in c.items() if k not in INTERNAL_CARD_KEYS} for c in d["cards"][:per_day]]
         new = int(info.get("new_today") or 0)
         days.append({"day": d["day"], "status": d["status"], "run_at": _iso_z(d["run_at"]), "cards": cards,
                      "new_today": min(new, sum(1 for c in cards if c.get("label") == "new")),
                      "held_back": int(info.get("held_back") or 0)})
+    timing = TIMING_RULE
+    if site == "kalshi":
+        timing = timing.replace("Polymarket's endDate of the card's market,", "the deadline the card's Kalshi market "
+                                "names, or its closing time when it names none,")
     return {
         "generated_at": local_iso(now),
         # dated_days: the page's "How these were picked" says one place can go to an answer decided in advance that
         # comes out within this many days; since 2026-11-30 that is the horizon (SOON_DAYS), no longer 3. timing: what
         # a card's timing fields mean (card_timing), for the page; TIMING_RULE says what changed on 2026-11-30
-        "rules": {"min_volume": K.MIN_VOLUME, "per_day": K.PER_DAY, "at_least": K.AT_LEAST, "live_days": K.LIVE_DAYS,
+        "rules": {"min_volume": K.MIN_VOLUME, "per_day": per_day, "at_least": min(K.AT_LEAST, per_day),
+                  "live_days": K.LIVE_DAYS,
                   "fresh_days": K.FRESH_DAYS, "dated_days": SOON_DAYS, "held_back_days": K.HELD_BACK_DAYS,
                   "soon_days": SOON_DAYS, "step_needed": False,
                   "prompt_version": f"{PROMPT_VERSION} / {OUT_VERSION}", "model": f"{K.STEP_MODEL} / {K.OPEN_MODEL}",
-                  "timing": TIMING_RULE},
+                  "timing": timing},
         "days": days,
     }
 
@@ -2392,8 +2424,9 @@ class Run:
                  news_cache=None, news_limit=None, sleep=time.sleep, step_client=None, workers=STEP_WORKERS,
                  read_steps=True, budget=None, catch_up=False, cached_news=False, naming=True,
                  label_cache_only=False, reads_left=None, out_left=None, on_answer=None,
-                 out_reserve_minutes=OUT_RESERVE_MINUTES, pool=None, gate=None, written_at=None):
+                 out_reserve_minutes=OUT_RESERVE_MINUTES, pool=None, gate=None, written_at=None, per_day=K.PER_DAY):
         self.conn = conn
+        self.per_day = per_day           # cards a day, at most
         self.written_at = written_at     # when the cards are written (the publish's clock): their time left counts
                                          # from it (card_timing); None: from the run's time
         self.gate = gate                 # watchlist.steps.Gate: the model checked before the first request (None: never)
@@ -2518,6 +2551,9 @@ class Run:
             if filing.how == "excluded":
                 self.left_out[filing.kind] += 1
                 continue
+            if filing.how == "rule" and asks_a_number(e["gamma"]):
+                # its words name no act: "Target foot traffic" is no strike. The model files it, or nobody
+                filing = K.Filing(None, K.UNFILED_GROUP, None, "unfiled")
             # outcomes that can each happen are one story each, unless one reveal settles them all (dated)
             parts = [e] if filing.place == "dated" else split_event(e)
             if len(parts) > 1 or parts[0] is not e:
@@ -3208,7 +3244,7 @@ class Run:
             readings = {k: self.history(k) for k in self.stories if self.due_of(k) is not None}
             top = {p["id"] for p in select(*self.rows(readings, provisional=True, listable=True)[:2],
                                            (latest_day(self.conn) or {}).get("cards") or [], self.now,
-                                           places=K.PER_DAY + CONFIRM_SPARE)}
+                                           places=self.per_day + CONFIRM_SPARE)}
         # the day's cap takes the cards, the places and the likeliest steps first (step_order), never the order
         # Polymarket lists events in
         jobs1 = sorted(self.step_jobs(keys, 1, hist), key=lambda j: self.step_order(j, cards, top))
@@ -3245,7 +3281,7 @@ class Run:
     def confirm_places(self, hist):
         """The second step reading, the same headlines in reverse order, of
         the stories that would take the places on the first readings' steps
-        (a step counts only when both readings mark it): the best PER_DAY and
+        (a step counts only when both readings mark it): the best per_day and
         CONFIRM_SPARE more of the list made on those steps (select; the
         "already out" readings stored so far hold stories back), then of the
         ones that come up as others drop, at most SECOND_READINGS a run (a
@@ -3264,7 +3300,7 @@ class Run:
             self.model_steps = {k: step_verdicts(h) for k, h in hist.items() if h}
             rows, dated, _ = self.rows(readings, provisional=True, listable=True)
             rows = [r for r in rows if r["id"] not in failed]
-            ids = [p["id"] for p in select(rows, dated, prev_cards, self.now, places=K.PER_DAY + CONFIRM_SPARE)
+            ids = [p["id"] for p in select(rows, dated, prev_cards, self.now, places=self.per_day + CONFIRM_SPARE)
                    if p["place"] != PLACE_DATED]
             jobs = self.one_a_story([j for j in self.step_jobs(ids, 2, hist) if (j["key"], j["sha"]) not in asked],
                                     hist)
@@ -3646,7 +3682,7 @@ class Run:
     def lists(self, readings, prev_cards):
         """The day's list: only stories the "already out" readings checked."""
         rows, dated, _ = self.rows(readings, only_checked=True)
-        return select(rows, dated, prev_cards, self.now)
+        return select(rows, dated, prev_cards, self.now, places=self.per_day)
 
     def build(self, prev, prev_updated=None):
         """Steps 5-7: the step reading, then rounds of the list, with the
@@ -3667,11 +3703,11 @@ class Run:
             if self.down or self.wait:
                 break
             picks = self.lists(readings, prev_cards)
-            # the stories that would be listed, whatever their reading, are read (the best PER_DAY and OUT_SPARE
+            # the stories that would be listed, whatever their reading, are read (the best per_day and OUT_SPARE
             # more, in case one is held back): on the steps both readings marked, and on those the first marked so
             # far (so a step only the first marked, whose second reading failed or never came, never keeps a
             # confirmed story below it from being read and listed)
-            n = K.PER_DAY + OUT_SPARE
+            n = self.per_day + OUT_SPARE
             sure = select(*self.rows(readings, listable=True)[:2], prev_cards, self.now, places=n)
             prov = select(*self.rows(readings, provisional=True, listable=True)[:2], prev_cards, self.now, places=n)
             ids = list(dict.fromkeys([p["id"] for p in picks + sure + prov]))
@@ -3697,15 +3733,15 @@ class Run:
         that can still take a place on every reading stored (Run.rows: still a
         candidate, its market open after today; takes_a_place: nothing holds
         it back), none added, in their order, each with its place as the
-        stored steps give it. Such a day is "not updated today": no reading
+        stored steps give it and the rank its last card had. Such a day is "not updated today": no reading
         could be made, so each card keeps its last check."""
         if not prev:
             return [], []
         rows, dated, held = self.rows(readings)
         live = {r["id"]: r for r in rows + dated if takes_a_place(r)}
-        picks = [{"id": c["id"], "place": place_of(live[c["id"]]), "entered": c.get("entered")}
+        picks = [{"id": c["id"], "place": place_of(live[c["id"]]), "entered": c.get("entered"), "rank": c.get("rank")}
                  for c in prev["cards"] if c["id"] in live]
-        return picks[:K.PER_DAY], held
+        return picks[:self.per_day], held
 
     def cards(self, picks, prev, readings):
         """The cards of the picks; each says when its "already out" check last ran."""
@@ -3728,7 +3764,7 @@ def make_run(conn, now=None, client=None, walk=None, search=None, news_limit=Non
     searches' store (default a NewsCache); before_news(run): called just before the news is gathered (the daily run's
     steps load the stored searches then). gate: a daily-run step's watchlist.steps.Gate (Run's; its default clients
     are then the gated ones). knobs: Run's other settings (cached_news, naming, label_cache_only, reads_left,
-    out_left, on_answer, out_reserve_minutes, pool, written_at)."""
+    out_left, on_answer, out_reserve_minutes, pool, written_at, per_day)."""
     g = {"gated": True} if gate is not None else {}
     names_client = client or open_client(**g)
     steps_client = step_client if step_client is not None else client if client is not None else make_step_client(**g)
@@ -3820,7 +3856,7 @@ def daily(conn=None, now=None, client=None, walk=None, search=None, out_path=Non
         log(f"catch-up: nothing read changes the {r.today} list; it stays as it was")
     elif kept:
         if out_path:
-            write_json(open_doc(conn, r.now), out_path)
+            write_json(open_doc(conn, r.now, per_day=r.per_day), out_path)
     else:
         info = {"new_today": summary["new_today"], "held_back": len(held), "held_back_stories": held,
                 "counts": dict(r.counts), "requests": dict(r.requests), "model_down": r.down,
@@ -3833,7 +3869,7 @@ def daily(conn=None, now=None, client=None, walk=None, search=None, out_path=Non
                 "searched": sorted(r.searched)}
         store.save_open_day(conn, r.today, status, r.now, cards, version=PROMPT_VERSION, info=info)
         if out_path:
-            write_json(open_doc(conn, r.now), out_path)
+            write_json(open_doc(conn, r.now, per_day=r.per_day), out_path)
             log(f"open list -> {out_path}")
     st = r.step_stats
     log(f"open list {r.today}: {status}, {len(picks)} card(s), {summary['new_today']} new, "

@@ -24,8 +24,6 @@ LISTS = ("closed", "open")
 def put_list(c, name, data, made_at=None, by="vercel"):
     """Publish a list's bytes as site:<name>.json (backend.site.put_list); returns the new head."""
     from backend import site
-    if name not in LISTS:
-        raise ValueError(f"no list {name!r}: closed or open")
     head = site.put_list(c, name, data, {"by": by, "made_at": local_iso(made_at or now_epoch())})
     log(f"{name}.json published ({len(data):,} bytes, version {head['version'][:8]})")
     return head

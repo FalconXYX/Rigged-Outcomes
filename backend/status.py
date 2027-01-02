@@ -51,6 +51,12 @@ def _waited(run):
     return f"  (Open now waited {_dur(best['waited_s'])} for {best.get('model') or 'its model'})"
 
 
+def _unmatched(run):
+    """What watchlist.pairs noted in a run, a line each: it goes on after the run's report is sent."""
+    meta = run.get("meta") if isinstance(run.get("meta"), dict) else {}
+    return [f"                  {p}" for p in meta.get("problems") or [] if str(p).startswith("matching markets:")]
+
+
 def _last(last):
     """"last 10:42, HTTP 503 in 0.5 s" (or "no answer within 30 s") of a gate record's last check."""
     if not isinstance(last, dict) or not last.get("at"):
@@ -84,9 +90,11 @@ def text(doc, waiting=None):
     # a Kalshi daily run's id and report say so themselves; an add's says it only by its request's link
     added = {f"add:{r.get('condition_id')}" for r in doc.get("requests") or []
              if str(r.get("url")).startswith("https://kalshi.com/")}
-    lines += [f"  {_at(r.get('created_at'))}  {r.get('state', ''):<9} {r.get('id')}{_waited(r)}"
-              + ("  (Kalshi)" if str(r.get("id")).rsplit(":", 1)[0] in added else "")
-              for r in doc.get("runs") or []] or ["  none"]
+    for r in doc.get("runs") or []:
+        lines.append(f"  {_at(r.get('created_at'))}  {r.get('state', ''):<9} {r.get('id')}{_waited(r)}"
+                     + ("  (Kalshi)" if str(r.get("id")).rsplit(":", 1)[0] in added else ""))
+        lines += _unmatched(r)
+    lines += [] if doc.get("runs") else ["  none"]
     busy = waiting_lines(waiting)
     if busy:
         lines += ["", "Waiting:"] + busy

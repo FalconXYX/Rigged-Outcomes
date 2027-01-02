@@ -41,7 +41,7 @@ partial (its cursor), and the job is claimed again.
   open.out        one "already out" reading per story: the current cards
                   every day, then the candidates, up to the cap
   open.publish    the readings into the state, the day's list, site:open.json
-  daily.end       the catalog, the run's report
+  daily.end       the catalog, the run's report; with KALSHI on, Polymarket's daily run then starts pairs.find
 
 open.name, open.read and open.out wait for a free model (Gate): before a
 claim's first request a 5-word probe checks the model, and while it is busy
@@ -1005,7 +1005,7 @@ def closed_news(ctx):
                             raw = news.search(sq, after=after, before=before)
                     except news.NewsError as e:
                         log(f"  ! {m.get('question')}: {e}")
-                        fails = fails + 1 if e.transient else fails
+                        fails += 1
                         if fails >= NEWS_FAILS:
                             raise news_later(ctx)
                         missed = True
@@ -1692,6 +1692,8 @@ def daily_end(ctx):
         return
     watched = (result(ctx, "watch:done") or {}).get("finished") or []
     _report(ctx, State(ctx).load().conn, "full", watched)
+    if ctx.kalshi and site_of(ctx) == "polymarket":         # it looks up both sites' markets
+        ctx.child("pairs.find", "0")
 
 
 __all__ = ["daily_begin", "watch_check", "closed_scan", "closed_label", "closed_query", "closed_news", "closed_judge",

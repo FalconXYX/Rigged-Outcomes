@@ -6,7 +6,7 @@
 
 import { CONTRACT, JOB_KINDS, type JobKind, type Lane, RUN_GRAPHS, type RunKind, isJobKind, toronto } from "./contract";
 import { addUsage, blockedText, capsOf, readBudget } from "./ledger";
-import { type Ctx, type Env, fail, int, json, list, noContent, obj, oneOf, randomHex, readBody, text } from "./lib";
+import { type Ctx, type Env, fail, int, json, kalshiOn, list, noContent, obj, oneOf, randomHex, readBody, text } from "./lib";
 import { BACKGROUND, BLOCKED_NOW, foregroundReady, wakeReady } from "./wake";
 
 const C = CONTRACT;
@@ -281,6 +281,7 @@ export async function claim(ctx: Ctx): Promise<Response> {
       open_reads: caps.open_reads,
       open_out: caps.open_out,
     },
+    kalshi: kalshiOn(env),
   });
 }
 

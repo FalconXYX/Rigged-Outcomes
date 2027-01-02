@@ -936,6 +936,7 @@ async function queue() {
   );
   check("claim: the lease is left_s plus 30 s", begin?.lease_until === c.body?.now + 300 && begin.run_deadline === iso("2026-12-02T04:00:00Z"), [begin?.lease_until, c.body?.now]);
   check("claim: the budget comes with it", JSON.stringify(c.body?.budget) === JSON.stringify({ level: "ok", add_whales_left: 800, open_searches: 300, open_reads: 30, open_out: 60 }), c.body?.budget);
+  check("claim: says KALSHI is off", c.body?.kalshi === false, c.body?.kalshi);
   check("claim: the run is running", (await runOf("daily:2026-12-01"))?.run?.state === "running");
   check("lanes: a claim answers the lane's wake-ups", (await backend())?.lanes?.find((l) => l.lane === "main")?.unanswered === 0);
   expect("claim: one lease a lane (204)", await claim("main"), 204);
@@ -1386,6 +1387,12 @@ async function kalshiOnly() {
   let ids = await made();
   check("kalshi: Polymarket's run is made first, alone", ids.includes("daily:2027-12-07") && mine(ids).length === 0, ids);
   check("kalshi: no run while Polymarket's is live", mine(await made()).length === 0);
+  const begin = (await claim("main")).body;
+  check("claim: says KALSHI is on", begin?.kalshi === true, begin?.kalshi);
+  await complete(begin?.job, "done", { children: [{ kind: "pairs.find", part: "0", input: { name: `p-${RUN}` } }] });
+  const pairs = (await claim("model")).body?.job;
+  check("pairs: a spawned pairs.find is a model job", pairs?.kind === "pairs.find" && pairs.run_id === "daily:2027-12-07" && pairs.input?.name === `p-${RUN}`, pairs);
+  await complete(pairs, "done");
   await drain();
   check("kalshi: Polymarket's run is done", (await runOf("daily:2027-12-07"))?.run?.state === "done");
   ids = await made();
@@ -1475,6 +1482,11 @@ async function dataFiles() {
   check("data: the added markets' index", (await (await get("/api/data/index.json")).text()) === index);
   expect("data: the page removed", await call("DELETE", `/api/job/blobs/${name(`site:markets/${page}.json`)}`, { auth: JOB }), 204);
   expect("data: ...is 404 after", await call("GET", `/api/data/markets/${page}.json`), 404, "no_file");
+
+  expect("data: no pairs yet is 404 no_file", await call("GET", "/api/data/pairs.json"), 404, "no_file");
+  const pairs = JSON.stringify({ updated_at: "2026-11-19T04:12:00-05:00", pairs: [], checked: [`0x${RUN}`] });
+  await save("site:pairs.json", pairs);
+  check("data: the pairs, byte for byte", (await (await get("/api/data/pairs.json")).text()) === pairs);
 }
 
 /** The job's data (watchlist/blobs.py): parts, commits, the pointer, and every refusal. Only market:<name> blobs this run names. */

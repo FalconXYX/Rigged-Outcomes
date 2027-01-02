@@ -53,6 +53,7 @@ from watchlist.common import ROOT, SITE_DATA_DIR, iso, local_day, local_iso, loc
 
 TIMEOUT = 20
 RETRY_WAITS = (2, 8, 30)          # seconds before each retry of a 429, a 5xx or a network error
+SEND_MAX = 200                    # watched markets one call may send (worker/src/job.ts WATCHED_SENT)
 OPEN_DAYS = 2                     # open-list days whose cards visitors may watch
 MARKETS_FILE = os.path.join(ROOT, "markets.json")
 CLOSED_JSON = os.path.join(SITE_DATA_DIR, "closed.json")
@@ -331,7 +332,8 @@ def send_watched(c, stories, on_main, markets_of):
     if not sent:
         return [], finished
     try:
-        got = c.request("POST", "/api/job/requests", {"requests": [r for r, _ in sent.values()]}) or {}
+        batch = [r for r, _ in sent.values()][:SEND_MAX]           # the rest stay watched for the next daily run
+        got = c.request("POST", "/api/job/requests", {"requests": batch}) or {}
     except ApiError as e:
         if e.refused:
             raise

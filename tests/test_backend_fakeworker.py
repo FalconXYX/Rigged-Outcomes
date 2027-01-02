@@ -39,6 +39,7 @@ class FakeWorker:
         self.offset = 0 if now is None else int(now - time.time())
         self.runs, self.jobs, self.results, self.news = {}, {}, {}, {}
         self.budget = dict(BUDGET)
+        self.kalshi = False                      # the Worker's KALSHI, in each claim's answer
         self.blobs = fake_api.FakeApi()
         self.requests, self.done, self.catalog, self.calls = [], [], [], []
         self.claims, self.completes, self.checkpoints = [], [], []
@@ -120,7 +121,7 @@ class FakeWorker:
                                                 "partials", "lease_token", "lease_until")}
         out.update(run_kind=run["kind"], run_slot=run["slot"], run_deadline=run["deadline"],
                    run_meta=copy.deepcopy(run["meta"]), missing=missing)
-        return {"now": now, "job": out, "budget": dict(self.budget)}
+        return {"now": now, "job": out, "budget": dict(self.budget), "kalshi": self.kalshi}
 
     def _leased(self, body):
         j = self.jobs.get(body.get("job_id"))

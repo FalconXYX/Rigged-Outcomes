@@ -18,6 +18,7 @@ flowchart LR
     turnstile["Cloudflare Turnstile"]
     gamma["Polymarket Gamma API"]
     dataapi["Polymarket Data API v2"]
+    kalshi["Kalshi API"]
     news["Google News RSS"]
     gemini["Gemini API: gemini-3.5-flash-lite, gemini-3.1-flash-lite, gemini-3-flash-preview, gemma-4-31b-it, gemini-decision-1"]
   end
@@ -27,11 +28,13 @@ flowchart LR
   cron -->|"tick: schedule, watchdog"| worker
   worker -->|"verify token"| turnstile
   worker -->|"look up a pasted link"| gamma
+  worker -->|"look up a pasted link"| kalshi
   worker -->|"runs, jobs, files, visitors' rows"| d1
   worker -->|"wake: POST /api/step signed with WAKE_SECRET"| step
   step -->|"claim job / report result, read and save files (JOB_TOKEN)"| worker
   step -->|"markets, events"| gamma
   step -->|"trades, wallet histories"| dataapi
+  step -->|"markets, events, trades"| kalshi
   step -->|"headline searches"| news
   step -->|"labels, verdicts, readings, scores"| gemini
 ```
@@ -64,6 +67,7 @@ flowchart LR
   3. **Open now:** `open.walk` (Gamma) → `open.name` → `open.news` → `open.read` (step readings) → `open.out` ("already out") → `open.publish` saves `site:open.json` (`/api/data/open.json`), up to 3 open markets ending soonest.
   4. `daily.end` sends the catalog (`PUT /api/job/catalog`: what visitors may add, mark or watch) and the run's report (`POST /api/job/done`).
 - **10:00 to 12:00:** a `catchup` run, only when the daily run left Open now readings and the budget level is `ok`: `open.read` → `open.out` → `open.publish` → `daily.end` (catalog only), deadline 3 h.
+- **Kalshi:** its own `daily` run (slot `kalshi-<day>`) and `catchup`, described below.
 
 | Step | Models, first choice first |
 |---|---|
@@ -72,9 +76,19 @@ flowchart LR
 | `open.name`, `open.out` | gemini-3.5-flash-lite |
 | `open.read` | gemma-4-31b-it, gemini-3.1-flash-lite |
 
+## Kalshi
+
+`KALSHI = "on"` in `worker/wrangler.toml` turns it on. The same jobs and code handle both sites; `pipeline/kalshi_api.py` and `worker/src/kalshi.ts` turn Kalshi's markets and trades into the form Polymarket's have.
+
+- **Daily run:** slot `kalshi-<day>`, the same 15 jobs. The cron makes it once Polymarket's run has ended, from 04:00 to 20:00, only at budget level `ok`. Open now gets half of Polymarket's daily searches and readings.
+- **Add:** `add.fetch` reads the market and every trade from Kalshi, and `add.export` saves the page. Kalshi never says who made a trade, so there is no `add.whales` and no `wallets.score`: the page shows large purchases, picked by the whale rule.
+- **Watch and pasted links:** a pasted market is watched as `link:kalshi:<ticker>` and an Open now card as `kalshi:<story>`. `watch.check` in Kalshi's run looks them up.
+- **Files:** `state:kalshi` and `site:kalshi/index.json`, `closed.json` and `open.json`, served at `/api/data/kalshi/`. Market pages sit with Polymarket's at `/api/data/markets/`.
+- **Same story:** a Kalshi pick or card whose story is on Polymarket's lists too names it in `same_story`.
+
 ## The Insider Score
 
-1. `add.export` spawns `wallets.score` when Vercel's settings have `WALLET_SCORES=on` and `GEMINI_API_KEY`, and `rubric/wallet_rubric.toml` has `score_on_add = true`. It runs in the background on the `add` lane and gives way when another job is ready for that lane or the heavy slot.
+1. For a Polymarket market, `add.export` spawns `wallets.score` when Vercel's settings have `WALLET_SCORES=on` and `GEMINI_API_KEY`, and `rubric/wallet_rubric.toml` has `score_on_add = true`. It runs in the background on the `add` lane and gives way when another job is ready for that lane or the heavy slot.
 2. It reads the add's saved trades, fetches each whale's history from Data API v2, builds the facts and asks the rubric's questions on gemini-decision-1 (Decisions API). When the Decisions quota is spent for the day, the step waits for the reset.
 3. It saves the answers in `rubric:<name>` and publishes the market's page and index entry again with the scores (`#/m/<name>/score`).
 
@@ -84,6 +98,6 @@ flowchart LR
 |---|---|
 | Queue | `runs`, `jobs`: each run and job with its lane, lease and cursor; `job_results`: what a step hands to later steps; `news_cache`: the latest Google News search per query; `job_runs`: run reports |
 | Budget | `usage`: Vercel use per Toronto day and job kind; `lanes`: pauses and wake-up back-off; `settings`: the budget level and small flags |
-| Files | `job_blobs`, `job_blob_parts`, `job_blob_versions`: the state, the `site:*` files, `market:<name>`, `rubric:<name>`, scratch, gzipped |
+| Files | `job_blobs`, `job_blob_parts`, `job_blob_versions`: each site's state, the `site:*` files, `market:<name>`, `rubric:<name>`, scratch, gzipped |
 | Visitors | `requests`: adds and their status; `watches`; `markers`; `quota`: the daily limits; `catalog`: what visitors may write to |
 | Unused | `open_queue`, `open_decisions` |

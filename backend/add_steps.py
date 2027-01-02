@@ -20,7 +20,7 @@ pipeline/ modules, cut where a Vercel call can stop and carry on.
                and site:index.json (backend.site.put_market), the catalog, and reports the request added. Then it
                spawns wallets.score for the market (backend/rubric/steps.py: the wallet rubric's insider score)
                where the step function's settings turn it on (WALLET_SCORES=on, with GEMINI_API_KEY) and the
-               rubric's [backend] score_on_add is true.
+               rubric's [backend] score_on_add is true, and with KALSHI on pairs.find (watchlist/pairs.py).
 
 A Kalshi market (kalshi_api.is_kalshi; a resumed or later step reads the entry's "source") goes the same way, its
 market and trades from kalshi_api. Kalshi never says who made a trade: no add.whales, no whale limit, no rubric
@@ -318,6 +318,8 @@ def export(ctx):
     ctx.meta(name=entry["name"])
     if not kalshi and score_on_add():
         ctx.child("wallets.score", "0", {"name": entry["name"]})
+    if ctx.kalshi:
+        ctx.child("pairs.find", "0", {"name": entry["name"]})         # its match on the other site
     return ctx.done()
 
 

@@ -201,7 +201,7 @@ def chunks(results, news, limit):
 
 
 class StepContext:
-    """What a handler gets (docs/BACKEND.md): ctx.job, ctx.budget, ctx.now(), ctx.deadline,
+    """What a handler gets (docs/BACKEND.md): ctx.job, ctx.budget, ctx.kalshi, ctx.now(), ctx.deadline,
     ctx.left(), ctx.tmp, ctx.api, ctx.checkpoint(), ctx.give_way(), ctx.results(), ctx.news_get(), ctx.child(),
     ctx.meta(), ctx.units(), ctx.done(), ctx.partial(), and scratch blobs for data over a result's 200 KB."""
 
@@ -209,6 +209,7 @@ class StepContext:
         self.job = dict(claim["job"])
         self.job.setdefault("missing", [])
         self.budget = dict(claim.get("budget") or {})
+        self.kalshi = claim.get("kalshi") is True            # the Worker's KALSHI; one from before pairs.find says nothing
         self.api, self.deadline, self.tmp = api, deadline, tmp
         self._mono, self._log = mono, log
         self._now0, self._mono0 = int(claim.get("now") or time.time()), mono()

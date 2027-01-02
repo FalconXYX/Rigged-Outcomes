@@ -510,6 +510,20 @@ def test_the_cli_scores_and_publishes():
         sync.client = lambda: w.blobs
         try:
             assert cli.main(["publish", "--market", name] + args) == 0
+            # a scoring stopped early never replaces fuller scores
+            path, before = os.path.join(out, f"{name}.json"), store.read(w.blobs, name)[0]["version"]
+            with open(path) as f:
+                whole = f.read()
+            part = json.loads(whole)
+            for x in part["whales"][1:]:
+                x["score"] = None
+            part["stats"]["unscored"] = len(part["whales"]) - 1
+            with open(path, "w") as f:
+                json.dump(part, f)
+            assert cli.main(["publish", "--market", name] + args) == 0
+            assert store.read(w.blobs, name)[0]["version"] == before
+            with open(path, "w") as f:
+                f.write(whole)
         finally:
             sync.client = saved
     h, pg = page(w, name)

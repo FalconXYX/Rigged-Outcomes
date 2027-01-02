@@ -260,6 +260,11 @@ def cmd_publish(rubric, a):
         if got is None:
             print(f"{name}: not on the site", file=sys.stderr)
             continue
+        _, saved = store.read(c, name)
+        kept = len(((saved or {}).get("page") or {}).get("whales") or {})
+        if res["stats"]["unscored"] and len(part["whales"]) < kept:          # as the wallets.score step
+            print(f"{name}: {len(part['whales'])} whales scored, the site has {kept}; score it again", file=sys.stderr)
+            continue
         import time
         store.write(c, name, {"market": name, "condition_id": got[3], "version": rubric["version"],
                               "scored_at": int(time.time()), "scorer": res["scorer"], "stats": res["stats"],

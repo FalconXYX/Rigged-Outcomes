@@ -63,6 +63,8 @@ class StepCtx:
     """What daily.begin and daily.end use of a step's context (backend.runtime.StepContext): the job, the Worker's
     clock, the time left (a number, or a function), a folder of its own, the API, checkpoints, results, run_meta."""
 
+    kalshi = False
+
     def __init__(self, api, kind="daily.begin", left=250.0, run_meta=None, results=None):
         self.api, self._left = api, left
         self.job = {"id": f"{RUN}|{kind}|0", "run_id": RUN, "run_kind": "daily", "kind": kind, "part": "0",

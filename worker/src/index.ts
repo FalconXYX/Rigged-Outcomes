@@ -16,8 +16,8 @@ type Handler = (ctx: Ctx) => Promise<Response>;
 
 const health: Handler = async () => json({ ok: true });
 
-/** The files /api/data/ serves: the index, the two lists and each added market's page. */
-const DATA = /^\/api\/data\/((?:kalshi\/)?(?:index|closed|open)\.json|markets\/[^/]+\.json)$/;
+/** The files /api/data/ serves: the index, the two lists, each added market's page and the matching pairs. */
+const DATA = /^\/api\/data\/((?:kalshi\/)?(?:index|closed|open)\.json|pairs\.json|markets\/[^/]+\.json)$/;
 
 /** [method, path, who may call it, handler]; a path's groups become ctx.params. "dev": the job's token, and only with DEV=on (404 otherwise). */
 const ROUTES: [string, RegExp, "visitor" | "job" | "dev", Handler][] = [

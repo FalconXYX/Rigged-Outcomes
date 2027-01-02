@@ -606,8 +606,8 @@ def kalshi(fx, fail=None):
         api.get_json = orig
 
 
-def kalshi_run(fx, fail=None, turns=20):
-    w = F.FakeWorker()
+def kalshi_run(fx, fail=None, turns=20, worker=None):
+    w = worker or F.FakeWorker()
     rid = w.add_run("add", f"{KCID}:1", input={"condition_id": KCID, "slug": TICKER.lower(), "winner": "Yes"})
     saved = {k: os.environ.get(k) for k in ("WALLET_SCORES", "GEMINI_API_KEY")}
     os.environ.update(WALLET_SCORES="on", GEMINI_API_KEY="not-a-key")
@@ -652,6 +652,16 @@ def test_a_kalshi_market_is_added():
     w, rid = kalshi_run(fx, fail=fail)
     assert [c["outcome"] for c in w.completes if "|add.fetch|" in c["job_id"]] == ["partial", "done"]
     assert page_of(w, name)[1] == data
+
+
+def test_an_add_starts_the_search_for_its_match():
+    for run in (lambda w: steps_run(fixture(), worker=w), lambda w: kalshi_run(kalshi_fixture(), worker=w)):
+        w = F.FakeWorker()
+        w.kalshi = True
+        w, rid = run(w)
+        assert w.job("pairs.find", run=rid)["input"] == {"name": w.done[-1]["requests"][0]["name"]}
+        w, rid = run(F.FakeWorker())                                    # KALSHI off
+        assert w.runs[rid]["state"] == "done" and not [j for j in w.jobs.values() if j["kind"] == "pairs.find"]
 
 
 def test_a_kalshi_market_that_cannot_be_added():

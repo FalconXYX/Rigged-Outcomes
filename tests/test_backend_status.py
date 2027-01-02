@@ -68,6 +68,14 @@ def test_the_text_shows_the_waits_and_what_waits_now():
     assert [status._dur(s) for s in (40, 1500, 3600, 24000)] == ["40 s", "25 min", "1 h", "6 h 40 min"]
 
 
+def test_what_matching_noted_is_under_its_run():
+    runs = [{"id": RUN, "kind": "daily", "state": "done", "created_at": t("04:00"),
+             "meta": {"problems": ["matching markets: KeyError: 'choice'", "in the run's own report"]}}]
+    lines = status.text(doc(runs)).splitlines()
+    assert lines[lines.index("Runs:") + 2].strip() == "matching markets: KeyError: 'choice'"
+    assert not any("own report" in line for line in lines)
+
+
 def test_no_section_when_nothing_waits():
     for waiting in (None, {}, {RUN: {"open.read": dict(BUSY, state="free", busy_since=None)}},
                     {RUN: {"open.name": dict(BUSY, kind="open.name", state="unavailable")}}):

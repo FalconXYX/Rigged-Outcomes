@@ -52,14 +52,15 @@ class Ctx:
     """A StepContext stand-in: the claim's job and budget, the clock, the step's time left, checkpoints and reads."""
 
     def __init__(self, api, worker, kind, run="daily:2026-11-19", left=250.0, now=NOW, budget=None, cursor=None,
-                 run_kind="daily", tmp=None, inp=None, deadline=None, laters=0):
-        self.api, self.worker = api, worker
+                 run_kind="daily", tmp=None, inp=None, deadline=None, laters=0, kalshi=False):
+        self.api, self.worker, self.kalshi = api, worker, kalshi
         self.job = {"id": f"{run}|{kind}|0", "run_id": run, "run_kind": run_kind, "kind": kind, "part": "0",
                     "input": inp or {}, "cursor": cursor, "attempt": 0, "laters": laters, "partials": 0,
                     "run_deadline": deadline or to_epoch("2026-11-19T14:30:00Z"), "run_meta": {}, "missing": []}
         self.budget = dict({"level": "ok"}, **(budget or C.BUDGET["caps"]["ok"]))
         self._left, self._now, self.tmp = left, now, tmp or tempfile.mkdtemp(prefix="step-", dir=_TMP.name)
         self.meta_sent, self.units_sent, self.cursor = {}, 0, cursor
+        self.children = []
 
     def now(self):
         return self._now
@@ -94,6 +95,9 @@ class Ctx:
 
     def units(self, n):
         self.units_sent += int(n)
+
+    def child(self, kind, part, input=None):
+        self.children.append((kind, part, input or {}))
 
     def partial(self, cursor, results=()):
         return ("partial", cursor)
@@ -535,6 +539,33 @@ def test_a_failed_closed_search_brings_the_step_back():
         assert raises(lambda: steps.closed_news(Ctx(api, w, "closed.news")), outcomes.Later).reason == "news_limited"
         assert found in w.results[run]                                      # the others are searched all the same
         assert steps.closed_news(Ctx(api, w, "closed.news", laters=3)) is None
+
+
+def test_google_refusing_every_search_stops_after_three():
+    api, w = _fresh()
+    ms = [_closed_market(i, "2026-11-18T20:00:00Z", 50_000 + i) for i in range(steps.NEWS_FAILS + 3)]
+    _closed_run(api, w, NOW, "daily:2026-11-19", ms, _found, kinds=CLOSED_KINDS[:3])
+    searched = []
+    with Patch((news, "search", _news_down_for("", searched=searched))):
+        assert raises(lambda: steps.closed_news(Ctx(api, w, "closed.news")), outcomes.Later).reason == "news_limited"
+    assert len(searched) == steps.NEWS_FAILS
+
+
+def test_the_judge_goes_on_where_its_last_claim_stopped():
+    api, w = _fresh()
+    QUIET.clear()
+    ms = [_closed_market(i, "2026-11-18T20:00:00Z", 50_000 + i) for i in range(judge.JUDGE_BATCH + 2)]
+    _closed_run(api, w, NOW, "daily:2026-11-19", ms, _found, kinds=CLOSED_KINDS[:4])
+    judged = []
+
+    def ask(client, prompt, items, schema, key):
+        judged.append([x["id"] for x in items])
+        return _fake_ask(client, prompt, items, schema, key)
+    with Patch((judge, "_ask", ask)):
+        clock = iter([300, 10])                                     # time for one batch
+        assert steps.closed_judge(Ctx(api, w, "closed.judge", left=lambda: next(clock)))[0] == "partial"
+        assert steps.closed_judge(Ctx(api, w, "closed.judge")) is None
+    assert [len(b) for b in judged] == [judge.JUDGE_BATCH, 2] and len({i for b in judged for i in b}) == len(ms)
 
 
 def test_the_runs_report_counts_every_market_it_could_not_check():
@@ -1928,6 +1959,17 @@ def test_kalshi_not_answering_publishes_no_open_list():
         with Patch((kalshi_api, "open_events", reader)):
             e = raises(lambda: steps.open_walk(_octx(api, w, "open.walk", run, now=TO.NOW)), Later)
         assert e.reason == "polymarket_down" and not _names(api, "site:"), e
+
+
+def test_only_polymarkets_daily_run_starts_the_pairs():
+    polymarket = "daily:2026-11-19"
+    for run, on, kw, want in ((polymarket, True, {}, [("pairs.find", "0", {})]), (polymarket, False, {}, []),
+                              (KRUN, True, {}, []),
+                              ("catchup:2026-11-19", True, {"run_kind": "catchup", "inp": {"catch_up": True}}, [])):
+        ctx = Ctx(FakeApi(), FakeWorker(), "daily.end", run=run, kalshi=on, **kw)
+        with contextlib.redirect_stdout(io.StringIO()):
+            steps.daily_end(ctx)
+        assert ctx.children == want, (run, ctx.children)
 
 
 def test_closed_publish_sends_its_picks_to_the_catalog():

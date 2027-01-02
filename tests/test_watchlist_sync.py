@@ -539,6 +539,14 @@ def kalshi(markets, down=False):
         polymarket_api.get_json = orig
 
 
+def test_more_watched_markets_than_one_call_takes():
+    api, n = RequestsApi([]), sync.SEND_MAX + 1
+    closed = {f"s{i:03}": [gm(f"0x{i:x}", f"Will {i} be sold?", "2026-11-14", "Yes", D14)] for i in range(n)}
+    with captured():
+        rows, _ = sync.send_watched(api, sorted(closed), set(), closed.get)
+    assert len(rows) == sync.SEND_MAX                               # the last one goes with the next daily run
+
+
 def test_kalshis_watched_markets_are_looked_up_on_kalshi():
     assert sync.link_slug("link:kalshi:kxfoo-27jan01-t3.5") == "kxfoo-27jan01-t3.5"
     for not_link in ("link:kxfoo-27jan01-t3.5", "link:kalshi:KXFOO", "link:kalshi:", "kalshi:fed"):

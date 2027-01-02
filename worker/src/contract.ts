@@ -51,7 +51,8 @@ export const CONTRACT = {
     "add.fetch":      { "lane": "add",   "heavy": true,  "need_s": 120, "final": false, "handler": "backend.add_steps:fetch" },
     "add.whales":     { "lane": "add",   "heavy": false, "need_s": 60,  "final": false, "handler": "backend.add_steps:whales" },
     "add.export":     { "lane": "add",   "heavy": true,  "need_s": 60,  "final": true,  "handler": "backend.add_steps:export" },
-    "wallets.score":  { "lane": "add",   "heavy": true,  "need_s": 120, "final": false, "handler": "backend.rubric.steps:score" }
+    "wallets.score":  { "lane": "add",   "heavy": true,  "need_s": 120, "final": false, "handler": "backend.rubric.steps:score" },
+    "pairs.find":     { "lane": "model", "heavy": false, "need_s": 130, "final": false, "handler": "watchlist.pairs:find" }
   },
   "background_kinds": ["wallets.score"],
   "run_graphs": {
@@ -179,7 +180,7 @@ export const CONTRACT = {
   },
   "data": {
     "prefix": "/api/data/",
-    "files": ["index.json", "closed.json", "open.json", "kalshi/index.json", "kalshi/closed.json", "kalshi/open.json"],
+    "files": ["index.json", "closed.json", "open.json", "kalshi/index.json", "kalshi/closed.json", "kalshi/open.json", "pairs.json"],
     "market_path": "markets/",
     "blob_prefix": "site:",
     "list_cache": "public, max-age=0, must-revalidate",
@@ -189,7 +190,7 @@ export const CONTRACT = {
   },
   "blob_names": {
     "state": "^state(:kalshi)?$",
-    "site": "^site:(kalshi/)?(index|closed|open)\\.json$",
+    "site": "^site:((kalshi/)?(index|closed|open)|pairs)\\.json$",
     "site_market": "^site:markets/[a-z0-9][a-z0-9-]{1,31}\\.json$",
     "market": "^market:[a-z0-9][a-z0-9-]{1,31}$",
     "scratch": "^scratch:[0-9a-f]{16}:[a-z0-9_.-]{1,40}$",
